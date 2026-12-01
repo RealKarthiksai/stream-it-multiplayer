@@ -2,6 +2,63 @@ export const MAX_PLAYERS = 16;
 export const ROOM_CODE_LENGTH = 6;
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
+export type GameId = 'duel-1v1' | 'quad-clash' | 'octo-scramble' | 'mega-arena';
+
+export interface GameDefinition {
+  id: GameId;
+  name: string;
+  tagline: string;
+  badge: string;
+  maxPlayers: number;
+  accentColor: string;
+  arenaLabel: string;
+}
+
+export const GAME_CATALOG: readonly GameDefinition[] = [
+  {
+    id: 'duel-1v1',
+    name: 'Duel 1v1',
+    tagline: 'Ricochet maze duel: 1-hit lasers with 2 wall bounces. First to 5 wins.',
+    badge: 'RICOCHET • 2 PLAYERS',
+    maxPlayers: 2,
+    accentColor: '#FF6400',
+    arenaLabel: 'DUEL 1V1 // RICOCHET',
+  },
+  {
+    id: 'quad-clash',
+    name: 'Quad Clash',
+    tagline: 'Tactical laser tag across cover pillars. 3 HP, rapid shots & dash.',
+    badge: 'LASER TAG • 4 PLAYERS',
+    maxPlayers: 4,
+    accentColor: '#FF8A2B',
+    arenaLabel: 'QUAD CLASH // LASER TAG',
+  },
+  {
+    id: 'octo-scramble',
+    name: 'Octo Scramble',
+    tagline: 'Rebounding plasma discs & speed dashes for 8 players. First to 10.',
+    badge: 'DISC BRAWL • 8 PLAYERS',
+    maxPlayers: 8,
+    accentColor: '#1C1C1C',
+    arenaLabel: 'OCTO SCRAMBLE // DISC BRAWL',
+  },
+  {
+    id: 'mega-arena',
+    name: 'Mega Arena',
+    tagline: '16-player knockout blaster with dash knockback & shrinking ring.',
+    badge: 'KNOCKOUT • 16 PLAYERS',
+    maxPlayers: 16,
+    accentColor: '#FF6400',
+    arenaLabel: 'MEGA ARENA // KNOCKOUT',
+  },
+] as const;
+
+export const DEFAULT_GAME_ID: GameId = 'mega-arena';
+
+export function getGameDefinition(gameId?: string | null): GameDefinition {
+  return GAME_CATALOG.find((g) => g.id === gameId) ?? GAME_CATALOG[GAME_CATALOG.length - 1]!;
+}
+
 export const TICK_RATE = 35;
 export const TICK_INTERVAL_MS = 1000 / TICK_RATE;
 export const INPUT_STALE_MS = 350;
@@ -59,12 +116,43 @@ export interface PlayerPublicState {
   vy: number;
   angle: number;
   connected: boolean;
+  score: number;
+  deaths: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  respawnMs: number;
+  ammo: number;
+  maxAmmo: number;
+  dashCooldownMs: number;
+  invulnMs: number;
   lastInputSeq: number;
   lastInputSentAt?: number;
 }
 
+export interface ProjectilePublicState {
+  id: string;
+  ownerId: string;
+  colorHex: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  bouncesLeft: number;
+}
+
+export interface ArenaObstacle {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface RoomPublicState {
   roomCode: string;
+  gameId: GameId;
+  gameName: string;
   phase: RoomPhase;
   hostConnected: boolean;
   selectedHostIp: string | null;
@@ -78,15 +166,25 @@ export interface RoomPublicState {
 
 export interface GameSnapshot {
   roomCode: string;
+  gameId: GameId;
+  gameName: string;
+  arenaLabel: string;
   phase: RoomPhase;
   tick: number;
   serverTime: number;
+  scoreLimit: number;
+  ringInset: number;
+  winnerId: string | null;
+  winnerName: string | null;
   arena: {
     width: number;
     height: number;
     padding: number;
     playerRadius: number;
+    maxPlayers: number;
   };
+  obstacles: ArenaObstacle[];
+  projectiles: ProjectilePublicState[];
   players: PlayerPublicState[];
 }
 

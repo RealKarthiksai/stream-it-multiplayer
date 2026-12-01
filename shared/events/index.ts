@@ -1,4 +1,5 @@
 import type {
+  GameId,
   GameSnapshot,
   JoinErrorCode,
   PlayerPublicState,
@@ -18,6 +19,9 @@ export type PlayerJoinResponse =
   | {
       ok: true;
       roomCode: string;
+      gameId: GameId;
+      gameName: string;
+      maxPlayers: number;
       roomPhase: RoomPhase;
       player: PlayerPublicState;
       reconnectToken: string;
@@ -41,9 +45,11 @@ export interface ServerToClientEvents {
   'room:closed': (payload: { roomCode: string; reason: string }) => void;
 }
 
+export type PlayerActionKind = 'fire' | 'dash';
+
 export interface ClientToServerEvents {
   'host:create_room': (
-    payload: { preferredIp?: string },
+    payload: { preferredIp?: string; gameId?: GameId },
     callback: (res: HostRoomResponse) => void
   ) => void;
   'host:reclaim_room': (
@@ -52,6 +58,10 @@ export interface ClientToServerEvents {
   ) => void;
   'host:select_ip': (
     payload: { roomCode: string; hostToken: string; ip: string },
+    callback: (res: HostActionResponse) => void
+  ) => void;
+  'host:select_game': (
+    payload: { roomCode: string; hostToken: string; gameId: GameId },
     callback: (res: HostActionResponse) => void
   ) => void;
   'host:start_game': (
@@ -80,6 +90,11 @@ export interface ClientToServerEvents {
     dy: number;
     seq: number;
     sentAt?: number;
+  }) => void;
+  'player:action': (payload: {
+    roomCode: string;
+    action: PlayerActionKind;
+    seq: number;
   }) => void;
   'player:leave': (
     payload: { roomCode: string },

@@ -1,4 +1,4 @@
-/* Disable every native browser mouse cursor across all states */
+/* Disable native cursor on fine-pointer desktops so PlayBit precision pointer takes over */
 html,
 body,
 *,
@@ -32,7 +32,7 @@ canvas,
   display: block;
   overflow: visible;
   transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
-  animation: doodleCursorFloat 2.8s ease-in-out infinite;
+  filter: drop-shadow(0 4px 8px rgba(20, 20, 20, 0.18));
 }
 
 .doodle-cursor--default > svg {
@@ -41,8 +41,8 @@ canvas,
 }
 
 .doodle-cursor--pointer > svg {
-  margin-left: -11px;
-  margin-top: -8px;
+  margin-left: -10px;
+  margin-top: -4px;
 }
 
 .doodle-cursor--text > svg {
@@ -53,21 +53,15 @@ canvas,
 .doodle-cursor--disabled > svg {
   margin-left: -13px;
   margin-top: -13px;
-  animation: doodleCursorShake 1.4s ease-in-out infinite;
 }
 
 .doodle-cursor--arena > svg {
-  margin-left: -14px;
-  margin-top: -14px;
-}
-
-.cursor-action-ticks {
-  animation: doodleTicksPulse 1.6s ease-in-out infinite;
+  margin-left: -15px;
+  margin-top: -15px;
 }
 
 .doodle-cursor.is-pressed > svg {
-  transform: scale(0.88) rotate(-5deg) !important;
-  animation: none;
+  transform: scale(0.86) !important;
 }
 
 .doodle-click-burst {
@@ -76,165 +70,43 @@ canvas,
   pointer-events: none;
   margin-left: -18px;
   margin-top: -18px;
-  animation: doodleBurstPop 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes doodleTicksPulse {
-  0%,
-  100% {
-    opacity: 0.72;
-    transform: translateY(0);
-  }
-  50% {
-    opacity: 1;
-    transform: translateY(-1px);
-  }
-}
-
-/* Calm minimalist interactive doodle feedback */
-.btn,
-.ctrl-btn {
-  transition:
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 180ms ease,
-    background-color 180ms ease;
-}
-
-.network-input:focus,
-.network-select:focus,
-.ctrl-input:focus {
-  animation: doodleInputWiggle 280ms cubic-bezier(0.22, 1, 0.36, 1) 1;
-}
-
-.player-slot.filled:hover {
-  transform: translate(-1px, -2px);
-  box-shadow: 4px 4px 0 #1e1d1a;
-}
-
-details.troubleshoot-card[open] > ul {
-  animation: doodleUnfold 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.qr-modal-card,
-.ended-card {
-  animation: doodleModalPop 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: pbClickRing 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .doodle-stick-pulse {
   position: absolute;
-  width: 254px;
-  height: 254px;
+  width: 210px;
+  height: 210px;
   border-radius: 50%;
-  border: 2.5px dashed #ff4d88;
+  border: 2px dashed #ff6400;
   pointer-events: none;
-  animation: doodleStickPulse 950ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: pbStickPulse 950ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
-@keyframes doodleCursorFloat {
-  0%,
-  100% {
-    transform: rotate(-1.5deg) translateY(0px) scale(1);
-  }
-  50% {
-    transform: rotate(1.8deg) translateY(-2px) scale(1.03);
-  }
-}
-
-@keyframes doodleCursorShake {
-  0%,
-  100% {
-    transform: translate(0, 0) rotate(-3deg);
-  }
-  50% {
-    transform: translate(0, -1px) rotate(3deg);
-  }
-}
-
-@keyframes doodleSpin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes doodleBurstPop {
+@keyframes pbClickRing {
   0% {
     opacity: 1;
-    transform: scale(0.25) rotate(-18deg);
-  }
-  45% {
-    opacity: 1;
-    transform: scale(1.08) rotate(10deg);
+    transform: scale(0.35);
   }
   100% {
     opacity: 0;
-    transform: scale(1.42) rotate(24deg);
+    transform: scale(1.45);
   }
 }
 
-@keyframes doodleBtnJiggle {
-  0%,
-  100% {
-    transform: translate(-1px, -1px) rotate(-0.9deg);
-  }
-  50% {
-    transform: translate(-1px, -3px) rotate(0.9deg);
-  }
-}
-
-@keyframes doodleInputWiggle {
-  0% {
-    transform: scale(0.99) rotate(-0.7deg);
-  }
-  55% {
-    transform: scale(1.01) rotate(0.5deg);
-  }
-  100% {
-    transform: scale(1) rotate(0deg);
-  }
-}
-
-@keyframes doodleUnfold {
-  0% {
-    opacity: 0;
-    transform: translateY(-6px) rotate(-1deg);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) rotate(0deg);
-  }
-}
-
-@keyframes doodleModalPop {
-  0% {
-    opacity: 0;
-    transform: scale(0.86) rotate(-2.5deg);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) rotate(0deg);
-  }
-}
-
-@keyframes doodleStickPulse {
+@keyframes pbStickPulse {
   0% {
     opacity: 0.9;
-    transform: scale(0.95) rotate(0deg);
+    transform: scale(0.94);
   }
   100% {
     opacity: 0;
-    transform: scale(1.18) rotate(18deg);
+    transform: scale(1.16);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .doodle-cursor > svg,
-  .cursor-halo,
   .doodle-click-burst,
-  .btn:hover:not(:disabled),
-  .ctrl-btn:hover:not(:disabled),
   .doodle-stick-pulse {
     animation: none;
   }

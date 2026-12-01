@@ -110,4 +110,57 @@ describe('ArenaSimulation', () => {
     expect(stopped.vx).toBe(0);
     expect(stopped.vy).toBe(0);
   });
+
+  it('fires projectiles, ricochets in duel-1v1, eliminates opponents, and awards score', () => {
+    const registry = new PlayerRegistry(2, 'duel-1v1');
+    const sim = new ArenaSimulation(registry, 'duel-1v1');
+    const p1 = registry.joinPlayer({ socketId: 's1', name: 'One' });
+    const p2 = registry.joinPlayer({ socketId: 's2', name: 'Two' });
+    if (!p1.ok || !p2.ok) throw new Error('join failed');
+
+    sim.resetPlayerPositions();
+    // Place players in a clear sightline without invulnerability
+    const i1 = registry.getInternalById(p1.player.id)!;
+    const i2 = registry.getInternalById(p2.player.id)!;
+    i1.x = 300;
+    i1.y = 100;
+    i1.angle = 0;
+    i1.invulnMs = 0;
+    i2.x = 460;
+    i2.y = 100;
+    i2.invulnMs = 0;
+
+    expect(sim.triggerAction(p1.player.id, 'fire', 0)).toBe(true);
+    expect(sim.getProjectiles()).toHaveLength(1);
+    expect(registry.getPlayerById(p1.player.id)!.ammo).toBe(3);
+
+    for (let i = 0; i < 15; i++) {
+      sim.step('playing', 1 / 30);
+    }
+
+    const updatedTarget = registry.getPlayerById(p2.player.id)!;
+    const updatedShooter = registry.getPlayerById(p1.player.id)!;
+    expect(updatedTarget.alive).toBe(false);
+    expect(updatedShooter.score).toBe(1);
+  });
+
+  it('supports dashing without tunneling through arena walls', () => {
+    const registry = new PlayerRegistry(2, 'duel-1v1');
+    const sim = new ArenaSimulation(registry, 'duel-1v1');
+    const p1 = registry.joinPlayer({ socketId: 's1', name: 'Dasher' });
+    if (!p1.ok) throw new Error('join failed');
+
+    sim.resetPlayerPositions();
+    const internal = registry.getInternalById(p1.player.id)!;
+    internal.invulnMs = 0;
+    const startX = internal.x;
+
+    sim.applyInput(p1.player.id, 1, 0, 1);
+    expect(sim.triggerAction(p1.player.id, 'dash', 0)).toBe(true);
+    sim.step('playing', 0.12);
+
+    const afterDash = registry.getPlayerById(p1.player.id)!;
+    expect(afterDash.x).toBeGreaterThan(startX + PLAYER_SPEED * 0.12);
+    expect(afterDash.x).toBeLessThanOrEqual(ARENA_WIDTH - ARENA_PADDING - PLAYER_RADIUS);
+  });
 });

@@ -1,11 +1,14 @@
 import crypto from 'node:crypto';
 import {
+  DEFAULT_GAME_ID,
   MAX_PLAYERS,
   PLAYER_PALETTE,
+  type GameId,
   type JoinErrorCode,
   type PlayerPublicState,
 } from '../../shared/types/index.js';
-import { getSpawnPoint } from '../game/ArenaSimulation.js';
+import { getModeRules } from '../../shared/game/layouts.js';
+import { getSpawnPoint } from '../../shared/game/spawns.js';
 
 export interface InternalPlayer extends PlayerPublicState {
   socketId: string;
@@ -13,6 +16,13 @@ export interface InternalPlayer extends PlayerPublicState {
   inputDx: number;
   inputDy: number;
   lastInputReceivedAt: number;
+  fireCooldownMs: number;
+  ammoRegenTimerMs: number;
+  dashActiveMs: number;
+  dashDirX: number;
+  dashDirY: number;
+  ringHitCooldownMs: number;
+  lastActionSeq: number;
 }
 
 export type JoinPlayerResult =
@@ -33,6 +43,51 @@ export class PlayerRegistry {
   private readonly playersById = new Map<string, InternalPlayer>();
   private readonly idBySocketId = new Map<string, string>();
   private readonly idByReconnectToken = new Map<string, string>();
+  private maxPlayers: number;
+  private gameId: GameId;
+
+  constructor(maxPlayers: number = MAX_PLAYERS, gameId: GameId = DEFAULT_GAME_ID) {
+    this.maxPlayers = Math.max(1, Math.min(MAX_PLAYERS, maxPlayers));
+    this.gameId = gameId;
+  }
+
+  getMaxPlayers(): number {
+    return this.maxPlayers;
+  }
+
+  setMaxPlayers(maxPlayers: number, gameId?: GameId): void {
+    this.maxPlayers = Math.max(1, Math.min(MAX_PLAYERS, maxPlayers));
+    if (gameId) {
+      this.gameId = gameId;
+    }
+  }
+
+  setGameId(gameId: GameId): void {
+    this.gameId = gameId;
+  }
+
+  resetCombatState(gameId: GameId = this.gameId): void {
+    this.gameId = gameId;
+    const rules = getModeRules(gameId);
+    for (const player of this.playersById.values()) {
+      player.score = 0;
+      player.deaths = 0;
+      player.hp = rules.maxHp;
+      player.maxHp = rules.maxHp;
+      player.alive = true;
+      player.respawnMs = 0;
+      player.ammo = rules.maxAmmo;
+      player.maxAmmo = rules.maxAmmo;
+      player.ammoRegenTimerMs = 0;
+      player.fireCooldownMs = 0;
+      player.dashCooldownMs = 0;
+      player.dashActiveMs = 0;
+      player.dashDirX = 0;
+      player.dashDirY = 0;
+      player.invulnMs = 900;
+      player.ringHitCooldownMs = 0;
+    }
+  }
 
   private toPublicState(player: InternalPlayer): PlayerPublicState {
     return {
@@ -47,6 +102,16 @@ export class PlayerRegistry {
       vy: player.vy,
       angle: player.angle,
       connected: player.connected,
+      score: player.score,
+      deaths: player.deaths,
+      hp: player.hp,
+      maxHp: player.maxHp,
+      alive: player.alive,
+      respawnMs: Math.round(player.respawnMs),
+      ammo: player.ammo,
+      maxAmmo: player.maxAmmo,
+      dashCooldownMs: Math.round(player.dashCooldownMs),
+      invulnMs: Math.round(player.invulnMs),
       lastInputSeq: player.lastInputSeq,
       ...(player.lastInputSentAt !== undefined
         ? { lastInputSentAt: player.lastInputSentAt }
@@ -59,7 +124,7 @@ export class PlayerRegistry {
     for (const player of this.playersById.values()) {
       usedSlots.add(player.slotIndex);
     }
-    for (let slot = 0; slot < MAX_PLAYERS; slot++) {
+    for (let slot = 0; slot < this.maxPlayers; slot++) {
       if (!usedSlots.has(slot)) return slot;
     }
     return null;
@@ -72,7 +137,6 @@ export class PlayerRegistry {
   }): JoinPlayerResult {
     const cleanName = params.name.trim();
 
-    // Reconnect existing player by token (never creates a duplicate)
     if (params.reconnectToken) {
       const existingId = this.idByReconnectToken.get(params.reconnectToken);
       if (existingId) {
@@ -88,7 +152,9 @@ export class PlayerRegistry {
           existing.inputDy = 0;
           existing.vx = 0;
           existing.vy = 0;
+          existing.dashActiveMs = 0;
           existing.lastInputSeq = 0;
+          existing.lastActionSeq = -1;
           this.idBySocketId.set(params.socketId, existing.id);
 
           return {
@@ -104,7 +170,6 @@ export class PlayerRegistry {
       }
     }
 
-    // Idempotent guard if same socket emits player:join twice
     const existingBySocketId = this.idBySocketId.get(params.socketId);
     if (existingBySocketId) {
       const existing = this.playersById.get(existingBySocketId);
@@ -119,11 +184,11 @@ export class PlayerRegistry {
       }
     }
 
-    if (this.playersById.size >= MAX_PLAYERS) {
+    if (this.playersById.size >= this.maxPlayers) {
       return {
         ok: false,
         code: 'ROOM_FULL',
-        error: `Room is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`,
+        error: `Room is full (${this.maxPlayers}/${this.maxPlayers} players).`,
       };
     }
 
@@ -143,12 +208,13 @@ export class PlayerRegistry {
       return {
         ok: false,
         code: 'ROOM_FULL',
-        error: `Room is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`,
+        error: `Room is full (${this.maxPlayers}/${this.maxPlayers} players).`,
       };
     }
 
     const palette = PLAYER_PALETTE[slotIndex]!;
-    const spawn = getSpawnPoint(slotIndex);
+    const spawn = getSpawnPoint(slotIndex, this.maxPlayers);
+    const rules = getModeRules(this.gameId);
     const id = crypto.randomUUID();
     const reconnectToken = crypto.randomBytes(24).toString('hex');
 
@@ -164,12 +230,29 @@ export class PlayerRegistry {
       vy: 0,
       angle: spawn.angle,
       connected: true,
+      score: 0,
+      deaths: 0,
+      hp: rules.maxHp,
+      maxHp: rules.maxHp,
+      alive: true,
+      respawnMs: 0,
+      ammo: rules.maxAmmo,
+      maxAmmo: rules.maxAmmo,
+      dashCooldownMs: 0,
+      invulnMs: 900,
       lastInputSeq: 0,
       socketId: params.socketId,
       reconnectToken,
       inputDx: 0,
       inputDy: 0,
       lastInputReceivedAt: Date.now(),
+      fireCooldownMs: 0,
+      ammoRegenTimerMs: 0,
+      dashActiveMs: 0,
+      dashDirX: 0,
+      dashDirY: 0,
+      ringHitCooldownMs: 0,
+      lastActionSeq: -1,
     };
 
     this.playersById.set(id, created);
@@ -195,6 +278,7 @@ export class PlayerRegistry {
     player.inputDy = 0;
     player.vx = 0;
     player.vy = 0;
+    player.dashActiveMs = 0;
     this.idBySocketId.delete(socketId);
     return this.toPublicState(player);
   }
@@ -266,6 +350,10 @@ export class PlayerRegistry {
   getPlayerById(playerId: string): PlayerPublicState | null {
     const player = this.playersById.get(playerId);
     return player ? this.toPublicState(player) : null;
+  }
+
+  getInternalById(playerId: string): InternalPlayer | null {
+    return this.playersById.get(playerId) ?? null;
   }
 
   getAllInternal(): IterableIterator<InternalPlayer> {

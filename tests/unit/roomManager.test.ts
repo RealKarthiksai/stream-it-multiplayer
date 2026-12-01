@@ -47,4 +47,45 @@ describe('RoomManager', () => {
       expect(backToLobby.room.phase).toBe('lobby');
     }
   });
+
+  it('sets maxPlayers based on the selected game and enforces the game cap', async () => {
+    const manager = new RoomManager({ port: 3000, primaryIp: '192.168.1.44' });
+    const created = await manager.createRoom({ hostSocketId: 'host_1', gameId: 'duel-1v1' });
+
+    expect(created.room.gameId).toBe('duel-1v1');
+    expect(created.room.gameName).toBe('Duel 1v1');
+    expect(created.room.maxPlayers).toBe(2);
+
+    const managed = manager.getRoom(created.room.roomCode)!;
+    expect(managed.players.joinPlayer({ socketId: 'p1', name: 'One' }).ok).toBe(true);
+    expect(managed.players.joinPlayer({ socketId: 'p2', name: 'Two' }).ok).toBe(true);
+    const p3 = managed.players.joinPlayer({ socketId: 'p3', name: 'Three' });
+    expect(p3.ok).toBe(false);
+    if (!p3.ok) {
+      expect(p3.code).toBe('ROOM_FULL');
+    }
+
+    // Switching up to Quad Clash increases capacity to 4
+    const switchedUp = manager.selectGame({
+      roomCode: created.room.roomCode,
+      hostSocketId: 'host_1',
+      hostToken: created.hostToken,
+      gameId: 'quad-clash',
+    });
+    expect(switchedUp.ok).toBe(true);
+    if (switchedUp.ok) {
+      expect(switchedUp.room.maxPlayers).toBe(4);
+    }
+
+    expect(managed.players.joinPlayer({ socketId: 'p3', name: 'Three' }).ok).toBe(true);
+
+    // Switching down below current player count (3 > 2) is rejected
+    const switchedDown = manager.selectGame({
+      roomCode: created.room.roomCode,
+      hostSocketId: 'host_1',
+      hostToken: created.hostToken,
+      gameId: 'duel-1v1',
+    });
+    expect(switchedDown.ok).toBe(false);
+  });
 });

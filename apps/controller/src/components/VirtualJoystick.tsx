@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { DoodleBolt, DoodleBurst, DoodleJoystickArrows } from './Doodles.js';
+import { DoodleJoystickArrows, HardwareVents, SpeakerMatrix } from './Doodles.js';
 
 interface VirtualJoystickProps {
   accentColor: string;
@@ -8,7 +8,7 @@ interface VirtualJoystickProps {
   onVectorChange: (dx: number, dy: number) => void;
 }
 
-const MAX_TRAVEL_PX = 76;
+const MAX_TRAVEL_PX = 62;
 const DEADZONE = 0.08;
 
 export function VirtualJoystick({
@@ -151,8 +151,14 @@ export function VirtualJoystick({
       onContextMenu={(e) => e.preventDefault()}
       data-testid="joystick-zone"
     >
-      <DoodleBurst color="#FFE14D" size={22} className="doodle-corner-tl" />
-      <DoodleBolt color="#FF4D88" size={20} className="doodle-corner-br" />
+      <div className="joystick-top-hardware">
+        <HardwareVents />
+        <div className="start-select-pills" aria-hidden="true">
+          <span className="pill-decal">SELECT</span>
+          <span className="pill-decal">START</span>
+        </div>
+        <SpeakerMatrix rows={3} cols={5} />
+      </div>
       <div className="joystick-stage">
         <DoodleJoystickArrows active={isActive} />
         {isActive && <div className="doodle-stick-pulse" />}
@@ -173,7 +179,7 @@ export function VirtualJoystick({
         </div>
       </div>
       <div className="joystick-caption" data-testid="joystick-status">
-        {isActive ? 'MOVING — RELEASE TO STOP' : 'DRAG STICK TO MOVE'}
+        {isActive ? 'ACTIVE • RELEASE TO BRAKE' : 'DRAG THUMBSTICK TO STEER'}
       </div>
     </div>
   );

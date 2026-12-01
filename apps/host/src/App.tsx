@@ -5,22 +5,30 @@ import type {
   ServerToClientEvents,
 } from '../../../shared/events/index.js';
 import {
+  DEFAULT_GAME_ID,
+  GAME_CATALOG,
   MAX_PLAYERS,
+  type GameDefinition,
+  type GameId,
   type GameSnapshot,
   type NetworkInterfaceInfo,
   type RoomPublicState,
 } from '../../../shared/types/index.js';
 import { ArenaCanvas } from './components/ArenaCanvas.js';
+import { LandingHero } from './components/LandingHero.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import {
-  DoodleBolt,
-  DoodleBurst,
-  DoodleCurvedArrow,
-  DoodleSparkleCluster,
-  DoodleSquiggle,
+  HardwareVents,
+  PixelGameThumbnail,
+  PlayBitDpadLogo,
+  SketchCurvedArrow,
+  SketchSparkles,
+  SketchSquiggle,
+  SpeakerMatrix,
 } from './components/Doodles.js';
 
 type HostSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+type HostView = 'landing' | 'games' | 'room';
 
 const HOST_SESSION_KEY = 'pulse-arena:host-session';
 
@@ -34,6 +42,10 @@ export function App() {
   const hostTokenRef = useRef<string | null>(null);
 
   const [socketConnected, setSocketConnected] = useState(false);
+  const [view, setView] = useState<HostView>(() =>
+    typeof window !== 'undefined' && window.location.pathname === '/host' ? 'games' : 'landing'
+  );
+  const [selectedGameId, setSelectedGameId] = useState<GameId>(DEFAULT_GAME_ID);
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [interfaces, setInterfaces] = useState<NetworkInterfaceInfo[]>([]);
@@ -54,28 +66,72 @@ export function App() {
       };
       setInterfaces(data.interfaces);
     } catch {
-      // Ignore transient fetch errors; server banner handles disconnect state
+      // Ignore transient fetch errors; status pill handles disconnect state
     }
   }, []);
 
-  const createNewRoom = useCallback((preferredIp?: string) => {
-    const socket = socketRef.current;
-    if (!socket) return;
-    setErrorMsg(null);
-    socket.emit('host:create_room', { preferredIp }, (res) => {
-      if (!res.ok) {
-        setErrorMsg(res.error);
+  const createNewRoom = useCallback(
+    (preferredIp?: string, gameId?: GameId) => {
+      const socket = socketRef.current;
+      if (!socket) return;
+      const targetGameId = gameId ?? selectedGameId;
+      setErrorMsg(null);
+      setSelectedGameId(targetGameId);
+      socket.emit('host:create_room', { preferredIp, gameId: targetGameId }, (res) => {
+        if (!res.ok) {
+          setErrorMsg(res.error);
+          return;
+        }
+        hostTokenRef.current = res.hostToken;
+        sessionStorage.setItem(
+          HOST_SESSION_KEY,
+          JSON.stringify({ roomCode: res.room.roomCode, hostToken: res.hostToken })
+        );
+        setRoom(res.room);
+        setSnapshot(null);
+        setView('room');
+      });
+    },
+    [selectedGameId]
+  );
+
+  const handleChooseGame = useCallback(
+    (game: GameDefinition) => {
+      const socket = socketRef.current;
+      const hostToken = hostTokenRef.current;
+      setSelectedGameId(game.id);
+      setErrorMsg(null);
+
+      if (
+        socket &&
+        room &&
+        hostToken &&
+        room.phase === 'lobby' &&
+        room.players.length <= game.maxPlayers
+      ) {
+        if (room.gameId === game.id) {
+          setView('room');
+          return;
+        }
+        socket.emit(
+          'host:select_game',
+          { roomCode: room.roomCode, hostToken, gameId: game.id },
+          (res) => {
+            if (!res.ok) {
+              createNewRoom(room.selectedHostIp ?? undefined, game.id);
+              return;
+            }
+            setRoom(res.room);
+            setView('room');
+          }
+        );
         return;
       }
-      hostTokenRef.current = res.hostToken;
-      sessionStorage.setItem(
-        HOST_SESSION_KEY,
-        JSON.stringify({ roomCode: res.room.roomCode, hostToken: res.hostToken })
-      );
-      setRoom(res.room);
-      setSnapshot(null);
-    });
-  }, []);
+
+      createNewRoom(room?.selectedHostIp ?? undefined, game.id);
+    },
+    [createNewRoom, room]
+  );
 
   useEffect(() => {
     void fetchNetworkInterfaces();
@@ -102,9 +158,12 @@ export function App() {
             (res) => {
               if (res.ok) {
                 hostTokenRef.current = saved.hostToken;
+                setSelectedGameId(res.room.gameId);
                 setRoom(res.room);
+                setView('room');
               } else {
-                createNewRoom();
+                sessionStorage.removeItem(HOST_SESSION_KEY);
+                setView('games');
               }
             }
           );
@@ -113,8 +172,6 @@ export function App() {
           sessionStorage.removeItem(HOST_SESSION_KEY);
         }
       }
-
-      createNewRoom();
     });
 
     socket.on('disconnect', () => {
@@ -133,7 +190,7 @@ export function App() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [createNewRoom, fetchNetworkInterfaces]);
+  }, [fetchNetworkInterfaces]);
 
   const sendHostCommand = useCallback(
     (
@@ -189,398 +246,604 @@ export function App() {
     }
   }, [room?.joinUrl]);
 
+  const maxPlayers = room?.maxPlayers ?? MAX_PLAYERS;
+
   const slots = useMemo(() => {
     const bySlot = new Map(
       (room?.players ?? []).map((p) => [p.slotIndex, p])
     );
-    return Array.from({ length: MAX_PLAYERS }, (_, i) => bySlot.get(i) ?? null);
-  }, [room?.players]);
+    return Array.from({ length: maxPlayers }, (_, i) => bySlot.get(i) ?? null);
+  }, [maxPlayers, room?.players]);
 
   const totalJoined = room?.players.length ?? 0;
   const connectedCount = room?.connectedCount ?? 0;
   const phase = room?.phase ?? 'lobby';
+  const activeStep =
+    view === 'landing'
+      ? 'landing'
+      : view === 'games'
+        ? 'games'
+        : phase === 'lobby'
+          ? 'lobby'
+          : 'arena';
 
   return (
-    <div className="host-shell" data-phase={phase}>
+    <div
+      className="host-studio-outer"
+      data-phase={view === 'landing' ? 'landing' : view === 'games' ? 'games' : phase}
+    >
       <DoodleCursor />
-      <header className="top-bar">
-        <div className="brand-group">
-          <div className="brand-emblem">PA</div>
-          <div>
-            <h1 className="brand-title">PULSE ARENA</h1>
-            <div className="brand-sub">Local Wi-Fi Party Arcade</div>
-          </div>
-          <DoodleBolt color="#FFE14D" size={22} />
+      <div className={`host-shell ${view === 'landing' ? 'host-shell-landing' : ''}`}>
+        <div className="pb-grid-overlay" aria-hidden="true" />
+        <div className="pb-watermark" aria-hidden="true">
+          {view === 'landing'
+            ? 'PULSEBIT'
+            : view === 'games'
+              ? 'RETRO'
+              : phase === 'lobby'
+                ? 'LOBBY'
+                : 'ARENA'}
         </div>
 
-        <div className="hud-pills">
-          <div className="pill" data-testid="server-status">
-            <span className={`status-dot ${socketConnected ? '' : 'offline'}`} />
-            <span>{socketConnected ? 'SERVER LIVE' : 'RECONNECTING...'}</span>
+        <header className="top-bar">
+          <nav className="pb-nav-track" aria-label="Session Stages">
+            <button
+              type="button"
+              className={`pb-nav-item ${activeStep === 'landing' ? 'active' : ''}`}
+              onClick={() => setView('landing')}
+              data-testid="nav-home-btn"
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              className={`pb-nav-item ${activeStep === 'games' ? 'active' : ''}`}
+              onClick={() => setView('games')}
+              data-testid="change-game-btn"
+            >
+              Games
+            </button>
+            <button
+              type="button"
+              className={`pb-nav-item ${activeStep === 'lobby' ? 'active' : ''}`}
+              disabled={!room}
+              onClick={() => {
+                if (room && phase !== 'lobby') {
+                  sendHostCommand('host:back_to_lobby');
+                }
+                setView('room');
+              }}
+            >
+              Lobby
+            </button>
+            <button
+              type="button"
+              className={`pb-nav-item ${activeStep === 'arena' ? 'active' : ''}`}
+              disabled={!room || totalJoined === 0}
+              onClick={() => {
+                if (room && phase === 'lobby' && totalJoined > 0) {
+                  sendHostCommand('host:start_game');
+                }
+                setView('room');
+              }}
+            >
+              Arena
+            </button>
+          </nav>
+
+          <div className="brand-group">
+            <PlayBitDpadLogo size={28} />
+            <h1 className="brand-title">PULSEBIT</h1>
+            <span className="campus-sticker">CAMPUS ARCADE</span>
           </div>
-          {room && (
-            <>
-              <div className="pill pill-mono" data-testid="room-code-pill">
-                ROOM {room.roomCode}
-              </div>
-              <div className="pill" data-testid="player-count-pill">
-                {connectedCount} / {MAX_PLAYERS} ONLINE
-              </div>
-            </>
-          )}
-        </div>
 
-        <div className="top-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => createNewRoom(room?.selectedHostIp ?? undefined)}
-            data-testid="create-room-btn"
-          >
-            Create Room
-          </button>
+          <div className="top-right-cluster">
+            <div className="pill" data-testid="server-status">
+              <span className={`status-dot ${socketConnected ? '' : 'offline'}`} />
+              <span>{socketConnected ? 'LIVE' : 'SYNC...'}</span>
+            </div>
 
-          {phase === 'lobby' ? (
-            <>
-              <button
-                type="button"
-                className="btn"
-                disabled
-                data-testid="back-to-lobby-btn"
-              >
-                Back to Lobby
-              </button>
-              <button
-                type="button"
-                className="btn btn-gold"
-                disabled={!room || totalJoined === 0}
-                onClick={() => sendHostCommand('host:start_game')}
-                data-testid="start-game-btn"
-              >
-                Start Game
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setShowQrModal((prev) => !prev)}
-                data-testid="toggle-qr-btn"
-              >
-                Join QR
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => sendHostCommand('host:restart_game')}
-                data-testid="restart-game-btn"
-              >
-                Restart
-              </button>
-              {phase === 'playing' && (
+            {view === 'landing' ? (
+              <>
+                {room && (
+                  <button
+                    type="button"
+                    className="btn-pill-cream"
+                    onClick={() => setView('room')}
+                    data-testid="resume-room-btn"
+                  >
+                    ROOM {room.roomCode}
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="btn btn-danger"
-                  onClick={() => sendHostCommand('host:end_game')}
-                  data-testid="end-game-btn"
+                  className="btn-chamfer btn-chamfer-orange"
+                  onClick={() => setView('games')}
+                  data-testid="header-play-btn"
                 >
-                  End Game
+                  PLAY NOW
                 </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => sendHostCommand('host:back_to_lobby')}
-                data-testid="back-to-lobby-btn"
-              >
-                Back to Lobby
-              </button>
-            </>
-          )}
-        </div>
-      </header>
+              </>
+            ) : view === 'games' ? (
+              room ? (
+                <button
+                  type="button"
+                  className="btn-pill-cream"
+                  onClick={() => setView('room')}
+                  data-testid="resume-room-btn"
+                >
+                  ROOM {room.roomCode}
+                </button>
+              ) : (
+                <span className="pb-year-tag">/ 2026</span>
+              )
+            ) : (
+              <>
+                {room && (
+                  <div className="pill pill-mono" data-testid="room-code-pill">
+                    {room.roomCode}
+                  </div>
+                )}
+                {room && (
+                  <div className="pill" data-testid="player-count-pill">
+                    {connectedCount}/{maxPlayers}P
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn-pill-cream"
+                  onClick={() => createNewRoom(room?.selectedHostIp ?? undefined, room?.gameId)}
+                  data-testid="create-room-btn"
+                >
+                  NEW ROOM
+                </button>
 
-      {errorMsg && (
-        <div style={{ padding: '8px 24px 0', zIndex: 10 }}>
-          <div className="warning-banner" role="alert">
-            {errorMsg}
+                {phase === 'lobby' ? (
+                  <button
+                    type="button"
+                    className="btn-chamfer btn-chamfer-orange"
+                    disabled={!room || totalJoined === 0}
+                    onClick={() => sendHostCommand('host:start_game')}
+                    data-testid="start-game-btn"
+                  >
+                    START GAME
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-pill-cream"
+                      onClick={() => setShowQrModal((prev) => !prev)}
+                      data-testid="toggle-qr-btn"
+                    >
+                      JOIN QR
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-pill-cream"
+                      onClick={() => sendHostCommand('host:restart_game')}
+                      data-testid="restart-game-btn"
+                    >
+                      RESTART
+                    </button>
+                    {phase === 'playing' && (
+                      <button
+                        type="button"
+                        className="btn-chamfer btn-chamfer-orange"
+                        onClick={() => sendHostCommand('host:end_game')}
+                        data-testid="end-game-btn"
+                      >
+                        END GAME
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-chamfer btn-chamfer-white"
+                      onClick={() => sendHostCommand('host:back_to_lobby')}
+                      data-testid="back-to-lobby-btn"
+                    >
+                      LOBBY
+                    </button>
+                  </>
+                )}
+              </>
+            )}
           </div>
-        </div>
-      )}
+        </header>
 
-      {phase === 'lobby' ? (
-        <main className="lobby-stage">
-          <section className="panel qr-panel" aria-label="Room QR Code and Network Setup">
-            <div>
-              <div className="room-code-box">
+        {errorMsg && (
+          <div style={{ padding: '4px 28px 0', zIndex: 10 }}>
+            <div className="warning-banner" role="alert">
+              {errorMsg}
+            </div>
+          </div>
+        )}
+
+        {view === 'landing' ? (
+          <LandingHero
+            onLaunchGames={(preselectGameId) => {
+              if (preselectGameId) {
+                setSelectedGameId(preselectGameId);
+              }
+              setView('games');
+            }}
+          />
+        ) : view === 'games' ? (
+          <main className="game-select-stage" data-testid="game-selection-screen">
+            <div className="game-select-hero">
+              <div className="game-hero-left">
+                <div className="hero-tag-row">
+                  <span className="pb-year-tag">/ 2026 • WI-FI PARTY EDITION</span>
+                  <span className="campus-sticker campus-sticker-mint">NO APP NEEDED</span>
+                </div>
+                <h2 className="game-hero-title">
+                  A POCKET-SIZED
+                  <span className="indent-1">PARTY CONSOLE</span>
+                  <span className="indent-2">FOR YOUR SQUAD</span>
+                </h2>
+                <SketchSquiggle width={190} color="#FF6400" />
+              </div>
+              <div className="game-hero-right">
+                <SketchSparkles />
+                <p className="game-hero-sub">
+                  Pick a cartridge below before opening the waiting room. Lobby slots, QR capacity, and arena spawn pads adapt automatically.
+                </p>
+                <div className="game-hero-display-word">PLAY</div>
+              </div>
+            </div>
+
+            <div className="game-catalog-grid">
+              {GAME_CATALOG.map((game) => {
+                const isSelected = selectedGameId === game.id;
+                const isActiveRoomGame = room?.gameId === game.id;
+                return (
+                  <article
+                    key={game.id}
+                    className={`game-card ${isSelected ? 'selected' : ''}`}
+                    data-testid={`game-card-${game.id}`}
+                  >
+                    <div className="game-card-top-row">
+                      <span className="pb-year-tag">{game.badge}</span>
+                      {isActiveRoomGame && <span className="game-active-tag">LOADED</span>}
+                    </div>
+
+                    <PixelGameThumbnail maxPlayers={game.maxPlayers} accentColor={game.accentColor} />
+
+                    <div className="game-card-head">
+                      <h3 className="game-card-title">{game.name}</h3>
+                      <p className="game-card-tagline">{game.tagline}</p>
+                    </div>
+
+                    <div className="game-card-hardware-footer">
+                      <HardwareVents />
+                      <SpeakerMatrix rows={3} cols={5} />
+                    </div>
+
+                    <button
+                      type="button"
+                      className={`btn-chamfer ${
+                        isSelected ? 'btn-chamfer-orange' : 'btn-chamfer-white'
+                      } game-card-cta`}
+                      disabled={!socketConnected}
+                      onClick={() => handleChooseGame(game)}
+                      data-testid={`select-game-${game.id}`}
+                    >
+                      {!socketConnected
+                        ? 'SYNCING...'
+                        : isActiveRoomGame && room?.phase === 'lobby'
+                          ? `OPEN ${game.maxPlayers}P LOBBY`
+                          : `PLAY ${game.maxPlayers}P`}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          </main>
+        ) : phase === 'lobby' ? (
+          <main className="lobby-stage">
+            <section className="panel console-panel" aria-label="Room QR Code and Network Setup">
+              <div className="console-panel-head">
                 <div>
-                  <div className="room-code-label">Room Code</div>
-                  <div className="room-code-value" data-testid="room-code-display">
+                  <span className="pb-year-tag">/ {room?.gameName?.toUpperCase() ?? 'ARENA'} • {maxPlayers}P</span>
+                  <div className="room-code-display" data-testid="room-code-display">
                     {room?.roomCode ?? '------'}
                   </div>
                 </div>
                 <button
                   type="button"
-                  className="btn"
+                  className="btn-chamfer btn-chamfer-white"
                   disabled={!room?.joinUrl}
                   onClick={() => void handleCopyUrl()}
                 >
-                  {copiedUrl ? 'Copied' : 'Copy Link'}
+                  {copiedUrl ? 'COPIED' : 'COPY LINK'}
                 </button>
               </div>
-            </div>
 
-            {room?.qrDataUrl && room.joinUrl ? (
-              <div className="qr-placard">
-                <div className="doodle-qr-sticker">
-                  <span>SCAN ME!</span>
+              {room?.qrDataUrl && room.joinUrl ? (
+                <div className="qr-lcd-bezel">
+                  <span className="campus-sticker qr-float-sticker">SCAN ME!</span>
+                  <SketchCurvedArrow className="qr-float-arrow" />
+                  <div className="qr-lcd-bar">
+                    <span>SCAN TO CONNECT</span>
+                    <span className="qr-lcd-dot" />
+                  </div>
+                  <div className="qr-img-well">
+                    <img
+                      src={room.qrDataUrl}
+                      alt={`QR code to join room ${room.roomCode}`}
+                      data-testid="qr-code-image"
+                    />
+                  </div>
+                  <div className="join-url-pill" data-testid="join-url-text">
+                    {room.joinUrl}
+                  </div>
                 </div>
-                <DoodleCurvedArrow className="doodle-qr-arrow" />
-                <img
-                  src={room.qrDataUrl}
-                  alt={`QR code to join room ${room.roomCode}`}
-                  data-testid="qr-code-image"
-                />
-                <div
-                  style={{
-                    fontWeight: 800,
-                    fontSize: 12,
-                    letterSpacing: '0.06em',
-                    textAlign: 'center',
-                    textTransform: 'uppercase',
+              ) : (
+                <div className="warning-banner" data-testid="no-lan-warning">
+                  <strong>No reachable Wi-Fi/LAN IPv4 address detected.</strong>
+                  <br />
+                  Connect this laptop to a local Wi-Fi router or hotspot, then select the interface
+                  below or enter your LAN IP manually.
+                </div>
+              )}
+
+              <div className="console-detail-strip">
+                <HardwareVents />
+                <span className="console-detail-label">NO APP REQUIRED</span>
+                <SpeakerMatrix rows={4} cols={5} />
+              </div>
+
+              <div className="network-box">
+                <div className="network-box-head">
+                  <label htmlFor="iface-select">LAN ADAPTER</label>
+                  <button
+                    type="button"
+                    className="btn-pill-cream btn-mini"
+                    onClick={() => void fetchNetworkInterfaces(true)}
+                  >
+                    REFRESH
+                  </button>
+                </div>
+
+                <select
+                  id="iface-select"
+                  className="network-select"
+                  value={room?.selectedHostIp ?? ''}
+                  onChange={(e) => {
+                    if (e.target.value) handleSelectIp(e.target.value);
                   }}
                 >
-                  SCAN WITH PHONE CAMERA — NO APP NEEDED
-                </div>
-                <div className="join-url-pill" data-testid="join-url-text">
-                  {room.joinUrl}
-                </div>
-                <DoodleBurst color="#FFE14D" size={26} className="doodle-burst-corner" />
-              </div>
-            ) : (
-              <div className="warning-banner" data-testid="no-lan-warning">
-                <strong>No reachable Wi-Fi/LAN IPv4 address detected.</strong>
-                <br />
-                Connect this laptop to a local Wi-Fi router or hotspot, then select the interface
-                below or enter your LAN IP manually. QR codes will never use{' '}
-                <code>localhost</code> or <code>127.0.0.1</code>.
-              </div>
-            )}
+                  {interfaces.length === 0 && <option value="">No LAN interface found</option>}
+                  {interfaces.map((iface) => (
+                    <option key={`${iface.name}-${iface.address}`} value={iface.address}>
+                      {iface.name} — {iface.address}
+                      {iface.recommended ? ' (Recommended)' : iface.reason ? ` (${iface.reason})` : ''}
+                    </option>
+                  ))}
+                </select>
 
-            <div className="network-box">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <label htmlFor="iface-select">Host LAN Network Adapter</label>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: '4px 10px', fontSize: 11 }}
-                  onClick={() => void fetchNetworkInterfaces(true)}
-                >
-                  Refresh
-                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    id="manual-lan-ip"
+                    name="manualLanIp"
+                    type="text"
+                    className="network-input"
+                    placeholder="Manual LAN IP (e.g. 192.168.1.10)"
+                    value={customIp}
+                    onChange={(e) => setCustomIp(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-pill-cream btn-mini"
+                    onClick={() => {
+                      if (customIp.trim()) handleSelectIp(customIp.trim());
+                    }}
+                  >
+                    USE IP
+                  </button>
+                </div>
               </div>
 
-              <select
-                id="iface-select"
-                className="network-select"
-                value={room?.selectedHostIp ?? ''}
-                onChange={(e) => {
-                  if (e.target.value) handleSelectIp(e.target.value);
-                }}
+              <details className="troubleshoot-card">
+                <summary>Phone cannot connect? LAN guide</summary>
+                <ul>
+                  <li>Confirm phone &amp; laptop share the same Wi-Fi (disable mobile data / VPN).</li>
+                  <li>Switch the LAN Adapter above if a virtual/Bluetooth IP was selected.</li>
+                  <li>Allow Node.js / TCP port {window.location.port || '3000'} in Windows Firewall.</li>
+                  <li>Disable AP / Client Isolation on guest routers.</li>
+                </ul>
+              </details>
+            </section>
+
+            <section className="panel roster-panel" aria-label="Connected Players Roster">
+              <div className="roster-header">
+                <div>
+                  <span className="pb-year-tag">/ WAITING LOBBY</span>
+                  <h2 className="roster-title">
+                    {room?.gameName?.toUpperCase() ?? 'ARENA'} ({totalJoined} / {maxPlayers})
+                  </h2>
+                  <SketchSquiggle width={170} color="#FF6400" />
+                </div>
+                <div className="roster-meta-pills">
+                  <SketchSparkles />
+                  <span className="pill">
+                    {connectedCount} READY • {Math.max(0, maxPlayers - totalJoined)} OPEN
+                  </span>
+                </div>
+              </div>
+
+              <div
+                className="slot-grid"
+                data-max-players={maxPlayers}
+                data-testid="player-roster-grid"
               >
-                {interfaces.length === 0 && <option value="">No LAN interface found</option>}
-                {interfaces.map((iface) => (
-                  <option key={`${iface.name}-${iface.address}`} value={iface.address}>
-                    {iface.name} — {iface.address}
-                    {iface.recommended ? ' (Recommended)' : iface.reason ? ` (${iface.reason})` : ''}
-                  </option>
-                ))}
-              </select>
+                {slots.map((player, index) =>
+                  player ? (
+                    <div
+                      key={player.id}
+                      className={`player-slot filled ${player.connected ? '' : 'disconnected'}`}
+                      data-testid={`roster-player-${player.slotIndex}`}
+                    >
+                      <div className="slot-top">
+                        <span className="slot-num">P{String(index + 1).padStart(2, '0')}</span>
+                        <span
+                          className="color-orb"
+                          style={{ backgroundColor: player.colorHex }}
+                        />
+                      </div>
+                      <div className="slot-name" title={player.name}>
+                        {player.name}
+                      </div>
+                      <div className="slot-meta">
+                        <span>{player.colorName}</span>
+                        <span className={`conn-badge ${player.connected ? 'online' : 'offline'}`}>
+                          {player.connected ? 'ONLINE' : 'OFFLINE'}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div key={`empty-${index}`} className="player-slot">
+                      <div className="slot-top">
+                        <span className="slot-num">P{String(index + 1).padStart(2, '0')}</span>
+                        <span className="slot-open-tag">OPEN BAY</span>
+                      </div>
+                      <div className="slot-open-hint">Scan QR to sync controller</div>
+                    </div>
+                  )
+                )}
+              </div>
 
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  id="manual-lan-ip"
-                  name="manualLanIp"
-                  type="text"
-                  className="network-input"
-                  placeholder="Manual LAN IP (e.g. 192.168.1.10)"
-                  value={customIp}
-                  onChange={(e) => setCustomIp(e.target.value)}
-                />
+              <div className="lobby-footer">
+                <div className="lobby-hint">
+                  {totalJoined === 0
+                    ? `Scan the QR screen on a phone to join (${maxPlayers} slots max).`
+                    : `${connectedCount} player${connectedCount === 1 ? '' : 's'} synced. Ready to launch ${room?.gameName ?? 'Arena'}.`}
+                </div>
                 <button
                   type="button"
-                  className="btn"
-                  style={{ padding: '6px 12px', fontSize: 12 }}
-                  onClick={() => {
-                    if (customIp.trim()) handleSelectIp(customIp.trim());
-                  }}
+                  className="btn-chamfer btn-chamfer-orange"
+                  disabled={!room || totalJoined === 0}
+                  onClick={() => sendHostCommand('host:start_game')}
                 >
-                  Use IP
+                  LAUNCH ARENA ({connectedCount})
                 </button>
               </div>
-            </div>
-
-            <details className="troubleshoot-card">
-              <summary>Phone cannot connect? LAN troubleshooting</summary>
-              <ul>
-                <li>Confirm phone &amp; laptop are on the exact same Wi-Fi (disable mobile data / VPN).</li>
-                <li>Switch the Host LAN Adapter above if a virtual or Bluetooth IP was chosen.</li>
-                <li>Allow Node.js / TCP port {window.location.port || '3000'} in Windows Firewall (Private profile).</li>
-                <li>Disable AP / Client Isolation on guest routers if phones time out.</li>
-              </ul>
-            </details>
-          </section>
-
-          <section className="panel roster-panel" aria-label="Connected Players Roster">
-            <div className="roster-header">
-              <div>
-                <h2 className="roster-title">PLAYER ROSTER ({totalJoined} / {MAX_PLAYERS})</h2>
-                <DoodleSquiggle width={180} color="#2F5DFF" />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <DoodleSparkleCluster />
-                <span className="pill">
-                  {connectedCount} Connected • {MAX_PLAYERS - totalJoined} Open Slots
-                </span>
-              </div>
-            </div>
-
-            <div className="slot-grid" data-testid="player-roster-grid">
-              {slots.map((player, index) =>
-                player ? (
+            </section>
+          </main>
+        ) : (
+          <main className="arena-stage">
+            <div className="arena-strip">
+              <div className="arena-player-chips" data-testid="arena-player-strip">
+                {(snapshot?.players ?? room?.players ?? []).map((player) => (
                   <div
                     key={player.id}
-                    className={`player-slot filled ${player.connected ? '' : 'disconnected'}`}
-                    style={{ borderColor: player.colorHex }}
-                    data-testid={`roster-player-${player.slotIndex}`}
+                    className={`mini-chip ${player.connected ? '' : 'offline'} ${
+                      !player.alive ? 'eliminated' : ''
+                    }`}
                   >
-                    <div className="slot-top">
-                      <span className="slot-num">P{String(index + 1).padStart(2, '0')}</span>
-                      <span
-                        className="color-orb"
-                        style={{
-                          backgroundColor: player.colorHex,
-                        }}
-                      />
-                    </div>
-                    <div className="slot-name" title={player.name}>
-                      {player.name}
-                    </div>
-                    <div className="slot-meta">
-                      <span>{player.colorName}</span>
-                      <span className={`conn-badge ${player.connected ? 'online' : 'offline'}`}>
-                        {player.connected ? 'ONLINE' : 'OFFLINE'}
-                      </span>
-                    </div>
+                    <span
+                      className="mini-dot"
+                      style={{ backgroundColor: player.colorHex }}
+                    />
+                    <span>{player.name}</span>
+                    <span className="mini-score-pill">{player.score}</span>
+                    {!player.connected && (
+                      <span className="mini-offline-tag">OFFLINE</span>
+                    )}
                   </div>
-                ) : (
-                  <div key={`empty-${index}`} className="player-slot">
-                    <div className="slot-top">
-                      <span className="slot-num">P{String(index + 1).padStart(2, '0')}</span>
-                      <span className="slot-open-tag">OPEN</span>
-                    </div>
-                    <div className="slot-open-hint">Scan QR to join</div>
-                  </div>
-                )
-              )}
+                ))}
+              </div>
+              <div className="pill pill-mono">
+                {snapshot ? `FIRST TO ${snapshot.scoreLimit} • ` : ''}TICK{' '}
+                {snapshot?.tick ?? room?.tick ?? 0} • 35HZ
+              </div>
             </div>
 
-            <div className="lobby-footer">
-              <div className="lobby-hint">
-                {totalJoined === 0
-                  ? 'Scan the QR code on at least one smartphone to unlock Start Game.'
-                  : `${connectedCount} player${connectedCount === 1 ? '' : 's'} ready. Press Start Game to enter the shared arena.`}
+            <div className="arena-console-housing">
+              <div className="arena-canvas-frame">
+                <ArenaCanvas snapshot={snapshot} />
+
+                {phase === 'ended' && (
+                  <div className="ended-overlay">
+                    <div className="ended-card">
+                      <span className="pb-year-tag">/ SESSION COMPLETE</span>
+                      <h2>
+                        {snapshot?.winnerName
+                          ? `${snapshot.winnerName.toUpperCase()} WINS!`
+                          : 'ARENA ENDED'}
+                      </h2>
+                      <p>
+                        {snapshot?.winnerName
+                          ? `Reached ${snapshot.scoreLimit} eliminations in ${room?.gameName ?? 'Arena'}!`
+                          : `All ${totalJoined} player identities remain paired in room ${room?.roomCode}.`}
+                      </p>
+                      <div className="ended-scoreboard">
+                        {[...(snapshot?.players ?? room?.players ?? [])]
+                          .sort((a, b) => b.score - a.score)
+                          .slice(0, 6)
+                          .map((p, idx) => (
+                            <div key={p.id} className="ended-score-row">
+                              <span>
+                                #{idx + 1} {p.name}
+                              </span>
+                              <span>{p.score} PTS</span>
+                            </div>
+                          ))}
+                      </div>
+                      <div className="ended-actions">
+                        <button
+                          type="button"
+                          className="btn-chamfer btn-chamfer-orange"
+                          onClick={() => sendHostCommand('host:restart_game')}
+                        >
+                          PLAY AGAIN
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-chamfer btn-chamfer-white"
+                          onClick={() => sendHostCommand('host:back_to_lobby')}
+                        >
+                          BACK TO LOBBY
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-              <button
-                type="button"
-                className="btn btn-gold"
-                disabled={!room || totalJoined === 0}
-                onClick={() => sendHostCommand('host:start_game')}
-              >
-                Launch Arena ({connectedCount})
-              </button>
+              <div className="arena-console-chin">
+                <HardwareVents />
+                <span className="arena-chin-wordmark">
+                  PULSEBIT • {room?.gameName?.toUpperCase() ?? 'ARENA'} ({maxPlayers}P)
+                </span>
+                <SpeakerMatrix rows={2} cols={6} />
+              </div>
             </div>
-          </section>
-        </main>
-      ) : (
-        <main className="arena-stage">
-          <div className="arena-strip">
-            <div className="arena-player-chips" data-testid="arena-player-strip">
-              {(snapshot?.players ?? room?.players ?? []).map((player) => (
-                <div
-                  key={player.id}
-                  className={`mini-chip ${player.connected ? '' : 'offline'}`}
+          </main>
+        )}
+
+        {showQrModal && room?.qrDataUrl && (
+          <div className="qr-modal-backdrop" onClick={() => setShowQrModal(false)}>
+            <div className="qr-modal-card" onClick={(e) => e.stopPropagation()}>
+              <div className="qr-modal-head">
+                <span>ROOM {room.roomCode} • {room.gameName.toUpperCase()}</span>
+                <button
+                  type="button"
+                  className="btn-pill-cream btn-mini"
+                  onClick={() => setShowQrModal(false)}
                 >
-                  <span
-                    className="mini-dot"
-                    style={{
-                      backgroundColor: player.colorHex,
-                    }}
-                  />
-                  <span>{player.name}</span>
-                  {!player.connected && (
-                    <span className="mini-offline-tag">OFFLINE</span>
-                  )}
-                </div>
-              ))}
-            </div>
-            <div className="pill pill-mono" style={{ fontSize: 12 }}>
-              TICK {snapshot?.tick ?? room?.tick ?? 0} • 35HZ AUTHORITATIVE
-            </div>
-          </div>
-
-          <div className="arena-canvas-frame">
-            <ArenaCanvas snapshot={snapshot} />
-
-            {phase === 'ended' && (
-              <div className="ended-overlay">
-                <div className="ended-card">
-                  <h2>ARENA SESSION ENDED</h2>
-                  <p style={{ margin: 0, fontWeight: 700 }}>
-                    All {totalJoined} player identities are still preserved in room {room?.roomCode}.
-                  </p>
-                  <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
-                    <button
-                      type="button"
-                      className="btn btn-gold"
-                      onClick={() => sendHostCommand('host:restart_game')}
-                    >
-                      Play Again
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => sendHostCommand('host:back_to_lobby')}
-                    >
-                      Back to Lobby
-                    </button>
-                  </div>
-                </div>
+                  CLOSE
+                </button>
               </div>
-            )}
-          </div>
-        </main>
-      )}
-
-      {showQrModal && room?.qrDataUrl && (
-        <div className="qr-modal-backdrop" onClick={() => setShowQrModal(false)}>
-          <div className="qr-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontFamily: 'var(--font-display)', letterSpacing: '0.06em' }}>
-                JOIN ROOM {room.roomCode}
-              </strong>
-              <button type="button" className="btn" onClick={() => setShowQrModal(false)}>
-                Close
-              </button>
-            </div>
-            <div className="qr-placard">
-              <img src={room.qrDataUrl} alt={`QR code for room ${room.roomCode}`} />
-              <div className="join-url-pill">{room.joinUrl}</div>
+              <div className="qr-lcd-bezel">
+                <div className="qr-img-well">
+                  <img src={room.qrDataUrl} alt={`QR code for room ${room.roomCode}`} />
+                </div>
+                <div className="join-url-pill">{room.joinUrl}</div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

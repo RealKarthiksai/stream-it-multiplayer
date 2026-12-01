@@ -15,13 +15,13 @@ interface ClickBurst {
   color: string;
 }
 
-const BURST_COLORS = ['#FFE14D', '#FF4D88', '#34E87A', '#2F5DFF'];
+const BURST_COLORS = ['#FF6400', '#FFE14D', '#3CE582', '#FFFFFF'];
 
 function detectCursorVariant(target: EventTarget | null): DoodleCursorVariant {
   if (!(target instanceof Element)) return 'default';
 
   const disabledEl = target.closest(
-    'button:disabled, input:disabled, select:disabled, [aria-disabled="true"], .btn:disabled, .ctrl-btn:disabled'
+    'button:disabled, input:disabled, select:disabled, [aria-disabled="true"], .btn:disabled, .ctrl-btn:disabled, .btn-chamfer:disabled, .pb-nav-item:disabled'
   );
   if (disabledEl) return 'disabled';
 
@@ -81,7 +81,7 @@ export function DoodleCursor() {
       setBursts((prev) => [...prev.slice(-6), { id, x, y, color }]);
       window.setTimeout(() => {
         setBursts((prev) => prev.filter((item) => item.id !== id));
-      }, 420);
+      }, 380);
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -107,9 +107,7 @@ export function DoodleCursor() {
       setPressed(true);
     };
 
-    const onPointerUp = () => {
-      setPressed(false);
-    };
+    const onPointerUp = () => setPressed(false);
 
     const onMouseLeave = () => {
       setVisible(false);
@@ -142,19 +140,8 @@ export function DoodleCursor() {
           aria-hidden="true"
         >
           <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
-            <path
-              d="M18 3 L18 8.5 M18 27.5 L18 33 M3 18 L8.5 18 M27.5 18 L33 18 M7.4 7.4 L11.3 11.3 M24.7 24.7 L28.6 28.6 M28.6 7.4 L24.7 11.3 M11.3 24.7 L7.4 28.6"
-              stroke="#FFFFFF"
-              strokeWidth="4.4"
-              strokeLinecap="round"
-            />
-            <path
-              d="M18 3 L18 8.5 M18 27.5 L18 33 M3 18 L8.5 18 M27.5 18 L33 18 M7.4 7.4 L11.3 11.3 M24.7 24.7 L28.6 28.6 M28.6 7.4 L24.7 11.3 M11.3 24.7 L7.4 28.6"
-              stroke="#181715"
-              strokeWidth="2.3"
-              strokeLinecap="round"
-            />
-            <circle cx="18" cy="18" r="2.8" fill={burst.color} stroke="#181715" strokeWidth="1.6" />
+            <circle cx="18" cy="18" r="13" stroke={burst.color} strokeWidth="2.2" strokeDasharray="5 4" />
+            <circle cx="18" cy="18" r="3" fill="#FF6400" stroke="#181716" strokeWidth="1.4" />
           </svg>
         </div>
       ))}
@@ -168,122 +155,74 @@ export function DoodleCursor() {
           aria-hidden="true"
         >
           {variant === 'default' && (
-            <svg width="28" height="30" viewBox="0 0 34 36" fill="none">
+            <svg width="24" height="26" viewBox="0 0 28 30" fill="none">
               <path
-                d="M5.5 4.5 C5.4 3.4, 6.4 3.0, 7.6 3.7 L26.5 15.2 C28.1 16.2, 27.6 18.6, 25.8 18.9 L18.2 20.0 L21.8 27.4 C22.4 28.7, 21.6 30.1, 20.2 30.7 L18.3 31.4 C16.9 31.9, 15.6 31.1, 15.0 29.8 L11.4 22.3 L6.8 27.1 C5.5 28.4, 3.8 27.5, 4.0 25.7 Z"
+                d="M4.5 3.5 L23 15.2 L14.5 17.2 L18.5 25.5 L14.8 27.2 L10.8 18.8 L5 23.8 Z"
                 fill="#FFFFFF"
-                stroke="#181715"
-                strokeWidth="2.5"
-                strokeLinecap="round"
+                stroke="#181716"
+                strokeWidth="2.1"
                 strokeLinejoin="round"
               />
-              {pressed && (
-                <path
-                  d="M2.5 2.2 L4.5 4.2 M1.2 7.5 L3.8 7.5 M7.2 1.2 L7.2 3.8"
-                  stroke="#181715"
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                />
-              )}
+              <circle cx="6.5" cy="5.5" r="2" fill="#FF6400" />
             </svg>
           )}
 
           {variant === 'pointer' && (
-            <svg width="30" height="32" viewBox="0 0 38 40" fill="none" className="cursor-hand-svg">
-              {/* Radiating doodle click lines around index fingertip */}
+            <svg width="26" height="28" viewBox="0 0 30 32" fill="none">
+              <circle cx="12" cy="5.5" r="3.5" fill="#FF6400" opacity="0.28" />
               <path
-                d="M14.5 1.8 L14.5 5.4 M7.8 4.4 L10.3 7.1 M21.2 4.4 L18.7 7.1"
-                stroke="#181715"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                className="cursor-action-ticks"
-              />
-              {/* Hand-drawn ink pointing hand */}
-              <path
-                d="M12.2 10.6 C12.1 8.1, 16.9 8.1, 16.9 10.6 L16.9 18.2 C18.2 17.2, 20.9 17.3, 21.0 19.6 C22.5 18.6, 25.2 18.9, 25.3 21.3 C26.7 20.7, 29.0 21.4, 28.8 24.0 L27.6 31.0 C26.9 34.4, 24.4 36.4, 20.4 36.4 L14.8 36.4 C11.4 36.4, 9.0 34.2, 7.6 30.8 L5.0 24.4 C4.1 22.3, 6.4 20.6, 8.2 22.2 L12.1 25.5 Z"
-                fill="#FFFFFF"
-                stroke="#181715"
-                strokeWidth="2.5"
-                strokeLinecap="round"
+                d="M10.5 6 C10.5 4.2, 13.5 4.2, 13.5 6 L13.5 14 L16.2 13.5 C17.5 13.3, 18.6 14.3, 18.6 15.6 L19.8 15.2 C21.1 15.0, 22.2 16.0, 22.2 17.3 L23.2 17.3 C24.4 17.3, 25.4 18.3, 25.2 19.6 L24.2 26.2 C23.7 28.6, 21.5 30, 18.8 30 L12.5 30 C10.2 30, 8.2 28.5, 7.2 26.2 L4.8 20.5 C4.2 19, 5.8 17.6, 7.2 18.6 L10.5 21 Z"
+                fill="#F2EAE1"
+                stroke="#181716"
+                strokeWidth="2.1"
                 strokeLinejoin="round"
               />
-              <path
-                d="M16.9 22.0 L16.9 26.5 M21.0 22.6 L21.0 26.8 M25.2 23.6 L24.9 27.2"
-                stroke="#181715"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-              />
+              <circle cx="12" cy="6" r="1.8" fill="#FF6400" />
             </svg>
           )}
 
           {variant === 'text' && (
             <svg width="22" height="28" viewBox="0 0 26 32" fill="none">
               <path
-                d="M5.5 5.2 Q9.5 4.2 13 6.2 Q16.5 4.2 20.5 5.2 M5.5 26.8 Q9.5 27.8 13 25.8 Q16.5 27.8 20.5 26.8 M13 6.2 Q11.4 16 13 25.8 M9.5 16 Q13 15.4 16.5 16"
+                d="M7 5 H19 M7 27 H19 M13 5 V27"
                 stroke="#FFFFFF"
-                strokeWidth="5"
+                strokeWidth="4.6"
                 strokeLinecap="round"
               />
               <path
-                d="M5.5 5.2 Q9.5 4.2 13 6.2 Q16.5 4.2 20.5 5.2 M5.5 26.8 Q9.5 27.8 13 25.8 Q16.5 27.8 20.5 26.8 M13 6.2 Q11.4 16 13 25.8 M9.5 16 Q13 15.4 16.5 16"
-                stroke="#181715"
-                strokeWidth="2.3"
+                d="M7 5 H19 M7 27 H19 M13 5 V27"
+                stroke="#181716"
+                strokeWidth="2.2"
                 strokeLinecap="round"
               />
+              <circle cx="13" cy="16" r="2.2" fill="#FF6400" />
             </svg>
           )}
 
           {variant === 'disabled' && (
             <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-              <circle
-                cx="16"
-                cy="16"
-                r="11.5"
-                fill="#FFFFFF"
-                stroke="#181715"
-                strokeWidth="2.5"
-              />
-              <path
-                d="M9.2 9.2 L22.8 22.8"
-                stroke="#E63946"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-              />
-              <circle
-                cx="16"
-                cy="16"
-                r="11.5"
-                fill="none"
-                stroke="#181715"
-                strokeWidth="2.4"
-              />
+              <circle cx="16" cy="16" r="11" fill="#F2EAE1" stroke="#181716" strokeWidth="2.2" />
+              <path d="M9.5 9.5 L22.5 22.5" stroke="#FF6400" strokeWidth="2.8" strokeLinecap="round" />
             </svg>
           )}
 
           {variant === 'arena' && (
-            <svg width="28" height="28" viewBox="0 0 34 34" fill="none">
-              <path
-                d="M17 4.2 Q16.2 10.5 17 13.5 M17 20.5 Q17.8 23.5 17 29.8 M4.2 17 Q10.5 17.8 13.5 17 M20.5 17 Q23.5 16.2 29.8 17"
-                stroke="#FFFFFF"
-                strokeWidth="5"
-                strokeLinecap="round"
-              />
+            <svg width="30" height="30" viewBox="0 0 34 34" fill="none">
               <circle
                 cx="17"
                 cy="17"
-                r="10"
-                fill="none"
-                stroke="#181715"
-                strokeWidth="1.9"
-                strokeDasharray="5 4"
+                r="10.5"
+                stroke="#FF6400"
+                strokeWidth="2"
+                strokeDasharray="4 3"
               />
               <path
-                d="M17 4.2 Q16.2 10.5 17 13.5 M17 20.5 Q17.8 23.5 17 29.8 M4.2 17 Q10.5 17.8 13.5 17 M20.5 17 Q23.5 16.2 29.8 17"
-                stroke="#181715"
-                strokeWidth="2.4"
+                d="M17 4 V11 M17 23 V30 M4 17 H11 M23 17 H30"
+                stroke="#FFFFFF"
+                strokeWidth="2"
                 strokeLinecap="round"
               />
-              <circle cx="17" cy="17" r="2.6" fill="#FF5C8D" stroke="#181715" strokeWidth="1.6" />
+              <circle cx="17" cy="17" r="2.4" fill="#FF6400" />
             </svg>
           )}
         </div>

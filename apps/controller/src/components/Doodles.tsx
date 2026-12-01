@@ -1,65 +1,61 @@
-export function DoodleBurst({
-  color = '#EBB8AE',
-  size = 24,
-  className = '',
-}: {
-  color?: string;
-  size?: number;
-  className?: string;
-}) {
+export function PlayBitDpadLogo({ size = 24 }: { size?: number }) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 64 64"
+      viewBox="0 0 36 36"
       fill="none"
       aria-hidden="true"
-      className={`doodle-svg doodle-boil ${className}`}
+      className="pb-logo-icon"
     >
-      <path
-        d="M32 6 L37 23 L56 20 L42 32 L54 46 L37 41 L31 58 L26 40 L9 44 L21 32 L10 18 L27 23 Z"
-        fill={color}
-        stroke="#1E1D1A"
-        strokeWidth="2.4"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
+      <defs>
+        <linearGradient id="ctrlLogoGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FF8533" />
+          <stop offset="100%" stopColor="#E65100" />
+        </linearGradient>
+      </defs>
+      <rect width="36" height="36" rx="9" fill="url(#ctrlLogoGrad)" stroke="#181716" strokeWidth="1.6" />
+      <path d="M15 9.5H21V15H26.5V21H21V26.5H15V21H9.5V15H15V9.5Z" fill="#F4EDE5" />
     </svg>
   );
 }
 
-export function DoodleBolt({
-  color = '#EFE4C4',
-  size = 20,
+export function HardwareVents({ className = '' }: { className?: string }) {
+  return (
+    <div className={`pb-vents ${className}`} aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </div>
+  );
+}
+
+export function SpeakerMatrix({
+  rows = 4,
+  cols = 5,
   className = '',
 }: {
-  color?: string;
-  size?: number;
+  rows?: number;
+  cols?: number;
   className?: string;
 }) {
+  const dots = Array.from({ length: rows * cols }, (_, i) => i);
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 48 48"
-      fill="none"
+    <div
+      className={`pb-speaker-matrix ${className}`}
+      style={{ gridTemplateColumns: `repeat(${cols}, 4px)` }}
       aria-hidden="true"
-      className={`doodle-svg doodle-boil-fast ${className}`}
     >
-      <path
-        d="M27 5 L11 26 H23 L19 43 L37 21 H25 Z"
-        fill={color}
-        stroke="#1E1D1A"
-        strokeWidth="2.4"
-        strokeLinejoin="round"
-      />
-    </svg>
+      {dots.map((i) => (
+        <span key={i} />
+      ))}
+    </div>
   );
 }
 
-export function DoodleSquiggle({
-  width = 140,
-  color = '#9BB2CB',
+export function SketchSquiggle({
+  width = 130,
+  color = '#FF6400',
   className = '',
 }: {
   width?: number;
@@ -73,37 +69,43 @@ export function DoodleSquiggle({
       viewBox="0 0 180 14"
       fill="none"
       aria-hidden="true"
-      className={`doodle-svg ${className}`}
+      className={`hybrid-svg ${className}`}
     >
       <path
         d="M3 9 Q14 3 25 9 T47 9 T69 9 T91 9 T113 9 T135 9 T157 9 T177 8"
         stroke={color}
         strokeWidth="3"
         strokeLinecap="round"
-        className="doodle-draw-path"
+        className="hybrid-draw-path"
       />
     </svg>
   );
 }
 
-export function DoodleCrown({ className = '' }: { className?: string }) {
+export function SketchSparkles({ className = '' }: { className?: string }) {
   return (
     <svg
-      width="34"
+      width="26"
       height="26"
-      viewBox="0 0 56 40"
+      viewBox="0 0 48 48"
       fill="none"
       aria-hidden="true"
-      className={`doodle-svg doodle-boil ${className}`}
+      className={`hybrid-svg hybrid-float ${className}`}
     >
       <path
-        d="M5 33 L9 10 L21 22 L28 5 L35 22 L47 10 L51 33 Z"
+        d="M16 4 Q17 15 28 16 Q17 17 16 28 Q15 17 4 16 Q15 15 16 4 Z"
         fill="#FFE14D"
-        stroke="#1E1D1A"
-        strokeWidth="2.4"
+        stroke="#181716"
+        strokeWidth="2"
         strokeLinejoin="round"
       />
-      <rect x="6" y="32" width="44" height="5" fill="#FF4D88" stroke="#1E1D1A" strokeWidth="2" />
+      <path
+        d="M36 24 Q37 31 44 32 Q37 33 36 40 Q35 33 28 32 Q35 31 36 24 Z"
+        fill="#FF6400"
+        stroke="#181716"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -116,14 +118,10 @@ export function DoodleJoystickArrows({ active }: { active: boolean }) {
       aria-hidden="true"
       className={`doodle-stick-arrows ${active ? 'active' : ''}`}
     >
-      {/* Top sketched arrow */}
-      <path d="M144 6 L136 17 M144 6 L152 17" stroke="#5A564D" strokeWidth="2.4" strokeLinecap="round" />
-      {/* Bottom sketched arrow */}
-      <path d="M144 282 L136 271 M144 282 L152 271" stroke="#5A564D" strokeWidth="2.4" strokeLinecap="round" />
-      {/* Left sketched arrow */}
-      <path d="M6 144 L17 136 M6 144 L17 152" stroke="#5A564D" strokeWidth="2.4" strokeLinecap="round" />
-      {/* Right sketched arrow */}
-      <path d="M282 144 L271 136 M282 144 L271 152" stroke="#5A564D" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M144 8 L137 18 M144 8 L151 18" stroke="#FF6400" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M144 280 L137 270 M144 280 L151 270" stroke="#FF6400" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M8 144 L18 137 M8 144 L18 151" stroke="#FF6400" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M280 144 L270 137 M280 144 L270 151" stroke="#FF6400" strokeWidth="2.4" strokeLinecap="round" />
     </svg>
   );
 }

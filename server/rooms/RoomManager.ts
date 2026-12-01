@@ -3,14 +3,16 @@ import {
   ARENA_HEIGHT,
   ARENA_PADDING,
   ARENA_WIDTH,
-  MAX_PLAYERS,
   PLAYER_RADIUS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  getGameDefinition,
+  type GameId,
   type GameSnapshot,
   type RoomPhase,
   type RoomPublicState,
 } from '../../shared/types/index.js';
+import { getModeRules } from '../../shared/game/layouts.js';
 import { ArenaSimulation } from '../game/ArenaSimulation.js';
 import {
   buildJoinUrl,
@@ -24,6 +26,8 @@ import { PlayerRegistry } from '../players/PlayerRegistry.js';
 
 export interface ManagedRoom {
   roomCode: string;
+  gameId: GameId;
+  maxPlayers: number;
   hostSocketId: string;
   hostToken: string;
   hostConnected: boolean;
@@ -87,14 +91,17 @@ export class RoomManager {
 
   toPublicState(room: ManagedRoom): RoomPublicState {
     const players = room.players.listPlayers();
+    const game = getGameDefinition(room.gameId);
     return {
       roomCode: room.roomCode,
+      gameId: game.id,
+      gameName: game.name,
       phase: room.phase,
       hostConnected: room.hostConnected,
       selectedHostIp: room.selectedHostIp,
       joinUrl: room.joinUrl,
       qrDataUrl: room.qrDataUrl,
-      maxPlayers: MAX_PLAYERS,
+      maxPlayers: room.maxPlayers,
       players,
       connectedCount: room.players.connectedCount(),
       tick: room.simulation.getTick(),
@@ -102,17 +109,30 @@ export class RoomManager {
   }
 
   toGameSnapshot(room: ManagedRoom): GameSnapshot {
+    const game = getGameDefinition(room.gameId);
+    const rules = getModeRules(game.id);
+    const winner = room.simulation.getWinner();
     return {
       roomCode: room.roomCode,
+      gameId: game.id,
+      gameName: game.name,
+      arenaLabel: game.arenaLabel,
       phase: room.phase,
       tick: room.simulation.getTick(),
       serverTime: Date.now(),
+      scoreLimit: rules.scoreLimit,
+      ringInset: room.simulation.getRingInset(),
+      winnerId: winner.winnerId,
+      winnerName: winner.winnerName,
       arena: {
         width: ARENA_WIDTH,
         height: ARENA_HEIGHT,
         padding: ARENA_PADDING,
         playerRadius: PLAYER_RADIUS,
+        maxPlayers: room.maxPlayers,
       },
+      obstacles: room.simulation.getObstacles(),
+      projectiles: room.simulation.getProjectiles(),
       players: room.players.listPlayers(),
     };
   }
@@ -120,6 +140,7 @@ export class RoomManager {
   async createRoom(params: {
     hostSocketId: string;
     preferredIp?: string;
+    gameId?: GameId;
   }): Promise<{ room: RoomPublicState; hostToken: string; managed: ManagedRoom }> {
     // If host already owns an old room on this socket, clean it up cleanly
     const previousCode = this.roomCodeBySocket.get(params.hostSocketId);
@@ -130,13 +151,16 @@ export class RoomManager {
       }
     }
 
+    const game = getGameDefinition(params.gameId);
     const roomCode = this.generateUniqueRoomCode();
     const hostToken = crypto.randomBytes(24).toString('hex');
-    const players = new PlayerRegistry();
-    const simulation = new ArenaSimulation(players);
+    const players = new PlayerRegistry(game.maxPlayers, game.id);
+    const simulation = new ArenaSimulation(players, game.id);
 
     const managed: ManagedRoom = {
       roomCode,
+      gameId: game.id,
+      maxPlayers: game.maxPlayers,
       hostSocketId: params.hostSocketId,
       hostToken,
       hostConnected: true,
@@ -219,6 +243,37 @@ export class RoomManager {
 
     room.selectedHostIp = params.ip.trim();
     await this.refreshRoomQr(room);
+    return { ok: true, room: this.toPublicState(room) };
+  }
+
+  selectGame(params: {
+    roomCode: string;
+    hostSocketId: string;
+    hostToken: string;
+    gameId: GameId;
+  }): { ok: true; room: RoomPublicState } | { ok: false; error: string } {
+    const room = this.getRoom(params.roomCode);
+    if (!room) return { ok: false, error: 'Room not found' };
+    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+      return { ok: false, error: 'Only the room host can change the game' };
+    }
+    if (room.phase !== 'lobby') {
+      return { ok: false, error: 'Return to lobby before changing games' };
+    }
+
+    const game = getGameDefinition(params.gameId);
+    const currentCount = room.players.listPlayers().length;
+    if (currentCount > game.maxPlayers) {
+      return {
+        ok: false,
+        error: `${game.name} supports up to ${game.maxPlayers} players, but ${currentCount} have already joined.`,
+      };
+    }
+
+    room.gameId = game.id;
+    room.maxPlayers = game.maxPlayers;
+    room.players.setMaxPlayers(game.maxPlayers, game.id);
+    room.simulation.setGameId(game.id);
     return { ok: true, room: this.toPublicState(room) };
   }
 

@@ -9,13 +9,15 @@ import type { ClientToServerEvents, ServerToClientEvents } from '../shared/event
 import {
   HostCreateRoomSchema,
   HostRoomActionSchema,
+  HostSelectGameSchema,
   HostSelectIpSchema,
+  PlayerActionSchema,
   PlayerInputSchema,
   PlayerJoinSchema,
   PlayerLeaveSchema,
   RoomCodeSchema,
 } from '../shared/schemas/index.js';
-import { MAX_PLAYERS, TICK_INTERVAL_MS } from '../shared/types/index.js';
+import { TICK_INTERVAL_MS, getGameDefinition } from '../shared/types/index.js';
 import { RoomManager } from './rooms/RoomManager.js';
 import { discoverLanInterfaces, pickPrimaryLanIp } from './networking/networkDiscovery.js';
 import { ServerLogger } from './networking/logger.js';
@@ -165,13 +167,16 @@ export async function createGameServer(
       res.status(404).json({ exists: false, error: 'Room not found' });
       return;
     }
+    const game = getGameDefinition(room.gameId);
     res.json({
       exists: true,
       roomCode: room.roomCode,
+      gameId: game.id,
+      gameName: game.name,
       phase: room.phase,
       connectedCount: room.players.connectedCount(),
       totalPlayers: room.players.listPlayers().length,
-      maxPlayers: MAX_PLAYERS,
+      maxPlayers: room.maxPlayers,
     });
   });
 
@@ -256,11 +261,14 @@ export async function createGameServer(
         const created = await roomManager.createRoom({
           hostSocketId: socket.id,
           preferredIp: parsed.data.preferredIp,
+          gameId: parsed.data.gameId,
         });
         await socket.join(`room:${created.room.roomCode}`);
         await socket.join(`room:${created.room.roomCode}:host`);
         logger.log('ROOM_CREATED', `Created room ${created.room.roomCode}`, {
           roomCode: created.room.roomCode,
+          gameId: created.room.gameId,
+          maxPlayers: created.room.maxPlayers,
           joinUrl: created.room.joinUrl,
           selectedIp: created.room.selectedHostIp,
         });
@@ -311,6 +319,30 @@ export async function createGameServer(
       }
       logger.log('HOST_IP_SELECTED', `Room ${parsed.data.roomCode} switched IP to ${parsed.data.ip}`, {
         joinUrl: res.room.joinUrl,
+      });
+      callback(res);
+      emitRoomUpdated(parsed.data.roomCode);
+    });
+
+    socket.on('host:select_game', (rawPayload, callback) => {
+      const parsed = HostSelectGameSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        callback({ ok: false, error: 'Invalid game selection payload' });
+        return;
+      }
+      const res = roomManager.selectGame({
+        roomCode: parsed.data.roomCode,
+        hostSocketId: socket.id,
+        hostToken: parsed.data.hostToken,
+        gameId: parsed.data.gameId,
+      });
+      if (!res.ok) {
+        callback(res);
+        return;
+      }
+      logger.log('HOST_GAME_SELECTED', `Room ${parsed.data.roomCode} switched game to ${res.room.gameName}`, {
+        gameId: res.room.gameId,
+        maxPlayers: res.room.maxPlayers,
       });
       callback(res);
       emitRoomUpdated(parsed.data.roomCode);
@@ -427,9 +459,13 @@ export async function createGameServer(
         }
       );
 
+      const game = getGameDefinition(room.gameId);
       callback({
         ok: true,
         roomCode,
+        gameId: game.id,
+        gameName: game.name,
+        maxPlayers: room.maxPlayers,
         roomPhase: room.phase,
         player: joinRes.player,
         reconnectToken: joinRes.reconnectToken,
@@ -475,6 +511,23 @@ export async function createGameServer(
             }
           );
         }
+      }
+    });
+
+    socket.on('player:action', (rawPayload) => {
+      const parsed = PlayerActionSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+
+      const { roomCode, action, seq } = parsed.data;
+      const room = roomManager.getRoom(roomCode);
+      if (!room || room.phase !== 'playing') return;
+
+      const player = room.players.getPlayerBySocket(socket.id);
+      if (!player) return;
+
+      const triggered = room.simulation.triggerAction(player.id, action, seq);
+      if (triggered) {
+        emitRoomUpdated(room.roomCode);
       }
     });
 
@@ -566,7 +619,25 @@ export async function createGameServer(
 
     for (const room of roomManager.listRooms()) {
       if (room.phase !== 'playing') continue;
-      room.simulation.step(room.phase, dtSeconds, nowWall);
+      const stepRes = room.simulation.step(room.phase, dtSeconds, nowWall);
+
+      if (stepRes.matchEnded) {
+        room.phase = 'ended';
+        const winner = room.simulation.getWinner();
+        logger.log('MATCH_ENDED', `Room ${room.roomCode} won by ${winner.winnerName ?? 'Player'}`, {
+          roomCode: room.roomCode,
+          winnerId: winner.winnerId,
+          winnerName: winner.winnerName,
+        });
+        io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
+        io.to(`room:${room.roomCode}:players`).emit('player:phase', {
+          roomCode: room.roomCode,
+          phase: 'ended',
+        });
+      } else if (stepRes.combatChanged) {
+        io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
+      }
+
       io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
     }
 

@@ -9,10 +9,11 @@ import type { PlayerPublicState, RoomPhase } from '../../../shared/types/index.j
 import { VirtualJoystick } from './components/VirtualJoystick.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import {
-  DoodleBolt,
-  DoodleBurst,
-  DoodleCrown,
-  DoodleSquiggle,
+  HardwareVents,
+  PlayBitDpadLogo,
+  SketchSparkles,
+  SketchSquiggle,
+  SpeakerMatrix,
 } from './components/Doodles.js';
 
 type ControllerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -38,6 +39,8 @@ export function App() {
 
   const socketRef = useRef<ControllerSocket | null>(null);
   const seqRef = useRef(0);
+  const actionSeqRef = useRef(0);
+  const fireHoldTimerRef = useRef<number | null>(null);
   const activeVectorRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const lastEmitAtRef = useRef(0);
   const sessionRef = useRef<SavedControllerSession | null>(null);
@@ -50,6 +53,11 @@ export function App() {
   const [player, setPlayer] = useState<PlayerPublicState | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [roomPhase, setRoomPhase] = useState<RoomPhase>('lobby');
+  const [roomGameInfo, setRoomGameInfo] = useState<{
+    gameName: string;
+    maxPlayers: number;
+    connectedCount?: number;
+  } | null>(null);
 
   const saveSession = useCallback((session: SavedControllerSession) => {
     sessionRef.current = session;
@@ -96,6 +104,11 @@ export function App() {
         setRoomCodeInput(res.roomCode);
         setPlayer(res.player);
         setRoomPhase(res.roomPhase);
+        setRoomGameInfo((prev) => ({
+          gameName: res.gameName,
+          maxPlayers: res.maxPlayers,
+          connectedCount: prev?.connectedCount,
+        }));
       });
     },
     [clearSession, saveSession]
@@ -151,6 +164,11 @@ export function App() {
 
     socket.on('room:updated', (room) => {
       setRoomPhase(room.phase);
+      setRoomGameInfo({
+        gameName: room.gameName,
+        maxPlayers: room.maxPlayers,
+        connectedCount: room.connectedCount,
+      });
       const current = sessionRef.current;
       if (current) {
         const updatedPlayer = room.players.find((p) => p.id === current.player.id);
@@ -184,9 +202,23 @@ export function App() {
     if (!initialRoomCode || player) return;
     fetch(`/api/rooms/${initialRoomCode}`)
       .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as {
+          exists?: boolean;
+          gameName?: string;
+          maxPlayers?: number;
+          connectedCount?: number;
+          error?: string;
+        };
         if (!res.ok) {
-          const data = (await res.json().catch(() => ({}))) as { error?: string };
           if (data.error) setErrorMsg(data.error);
+          return;
+        }
+        if (data.exists && data.gameName && data.maxPlayers) {
+          setRoomGameInfo({
+            gameName: data.gameName,
+            maxPlayers: data.maxPlayers,
+            connectedCount: data.connectedCount,
+          });
         }
       })
       .catch(() => {
@@ -235,6 +267,64 @@ export function App() {
     [emitInput]
   );
 
+  const emitAction = useCallback(
+    (action: 'fire' | 'dash') => {
+      const socket = socketRef.current;
+      if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
+      actionSeqRef.current += 1;
+      socket.emit('player:action', {
+        roomCode: activeRoomCode,
+        action,
+        seq: actionSeqRef.current,
+      });
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(action === 'fire' ? 10 : 18);
+      }
+    },
+    [activeRoomCode, roomPhase]
+  );
+
+  const stopFireHold = useCallback(() => {
+    if (fireHoldTimerRef.current !== null) {
+      window.clearInterval(fireHoldTimerRef.current);
+      fireHoldTimerRef.current = null;
+    }
+  }, []);
+
+  const startFireHold = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      emitAction('fire');
+      stopFireHold();
+      fireHoldTimerRef.current = window.setInterval(() => {
+        emitAction('fire');
+      }, 240);
+    },
+    [emitAction, stopFireHold]
+  );
+
+  useEffect(() => {
+    if (roomPhase !== 'playing') {
+      stopFireHold();
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code === 'Space' || e.code === 'KeyJ') {
+        e.preventDefault();
+        emitAction('fire');
+      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') {
+        e.preventDefault();
+        emitAction('dash');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      stopFireHold();
+    };
+  }, [emitAction, roomPhase, stopFireHold]);
+
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const code = roomCodeInput.trim().toUpperCase();
@@ -268,21 +358,32 @@ export function App() {
       <div className="controller-shell" data-screen="join">
         <DoodleCursor />
         <header className="ctrl-header">
-          <div className="ctrl-brand">PULSE ARENA</div>
+          <div className="ctrl-brand-row">
+            <PlayBitDpadLogo size={22} />
+            <div className="ctrl-brand">PULSEBIT</div>
+          </div>
           <div className="status-pill" data-testid="controller-conn-status">
             <span className={`dot ${socketConnected ? '' : 'offline'}`} />
-            <span>{socketConnected ? 'READY' : 'CONNECTING'}</span>
+            <span>{socketConnected ? 'READY' : 'SYNCING'}</span>
           </div>
         </header>
 
         <form className="ctrl-card" onSubmit={handleJoinSubmit}>
-          <DoodleBurst color="#FFE14D" size={22} className="doodle-corner-tl" />
-          <DoodleBolt color="#34E87A" size={20} className="doodle-corner-br" />
+          <div className="ctrl-hardware-strip">
+            <HardwareVents />
+            <span className="pb-year-tag">/ 2026 • HANDHELD</span>
+            <SpeakerMatrix rows={3} cols={5} />
+          </div>
+
           <div className="join-hero">
-            <span className="join-sticker">NO APP NEEDED</span>
+            <span className="join-sticker">
+              {roomGameInfo
+                ? `${roomGameInfo.gameName.toUpperCase()} • ${roomGameInfo.maxPlayers}P MAX`
+                : 'NO APP NEEDED'}
+            </span>
             <h1>JOIN ARENA</h1>
-            <DoodleSquiggle width={130} color="#2F5DFF" />
-            <p>Enter your nickname to turn your phone into a live game controller.</p>
+            <SketchSquiggle width={140} color="#FF6400" />
+            <p>Enter the room code to pair your phone as a pocket controller.</p>
           </div>
 
           {errorMsg && (
@@ -326,7 +427,7 @@ export function App() {
             disabled={joining || !socketConnected}
             data-testid="join-submit-btn"
           >
-            {joining ? 'Joining...' : 'Join Game'}
+            {joining ? 'PAIRING...' : 'JOIN GAME'}
           </button>
         </form>
       </div>
@@ -339,55 +440,67 @@ export function App() {
       <div className="controller-shell" data-screen="waiting">
         <DoodleCursor />
         <header className="ctrl-header">
-          <div className="ctrl-brand">ROOM {activeRoomCode}</div>
+          <div className="ctrl-brand-row">
+            <PlayBitDpadLogo size={22} />
+            <div className="ctrl-brand">ROOM {activeRoomCode}</div>
+          </div>
           <div className="status-pill" data-testid="controller-conn-status">
             <span className={`dot ${socketConnected ? '' : 'offline'}`} />
-            <span>{socketConnected ? 'CONNECTED' : 'RECONNECTING'}</span>
+            <span>{socketConnected ? 'PAIRED' : 'RECONNECTING'}</span>
           </div>
         </header>
 
         <section className="ctrl-card">
-          <div className="identity-showcase">
-            <DoodleCrown />
-            <div
-              className="player-avatar-badge"
-              style={{
-                backgroundColor: player.colorHex,
-              }}
-              data-testid="assigned-color-badge"
-            >
-              {player.name.slice(0, 2).toUpperCase()}
+          <div className="ctrl-lcd-showcase">
+            <div className="identity-showcase">
+              <SketchSparkles />
+              <div
+                className="player-avatar-badge"
+                style={{ backgroundColor: player.colorHex }}
+                data-testid="assigned-color-badge"
+              >
+                {player.name.slice(0, 2).toUpperCase()}
+              </div>
+
+              <h2 className="waiting-title" data-testid="controller-player-name">
+                {player.name}
+              </h2>
+
+              <div className="status-pill" style={{ background: 'rgba(255,255,255,0.1)' }}>
+                <span
+                  className="dot"
+                  style={{ backgroundColor: player.colorHex }}
+                />
+                <span>
+                  {player.colorName}
+                  {roomGameInfo
+                    ? ` • ${roomGameInfo.gameName.toUpperCase()} (${
+                        roomGameInfo.connectedCount ?? 1
+                      }/${roomGameInfo.maxPlayers})`
+                    : ''}
+                </span>
+              </div>
+
+              <p className="waiting-sub" data-testid="waiting-message">
+                {roomPhase === 'ended'
+                  ? 'Match ended! Waiting for host to restart or return to lobby...'
+                  : 'Controller synced! Waiting for the host to launch the arena...'}
+              </p>
             </div>
+          </div>
 
-            <h2 className="waiting-title" data-testid="controller-player-name">
-              {player.name}
-            </h2>
-
-            <div className="status-pill" style={{ background: '#FFF' }}>
-              <span
-                className="dot"
-                style={{
-                  backgroundColor: player.colorHex,
-                }}
-              />
-              <span>{player.colorName}</span>
-            </div>
-
-            <p className="waiting-sub" data-testid="waiting-message">
-              {roomPhase === 'ended'
-                ? 'Match ended! Waiting for host to restart or return to lobby...'
-                : 'You are in! Waiting for the host to start the game on the laptop...'}
-            </p>
+          <div className="ctrl-hardware-strip">
+            <HardwareVents />
+            <SpeakerMatrix rows={3} cols={6} />
           </div>
 
           <button
             type="button"
-            className="ctrl-btn ctrl-btn-danger"
-            style={{ padding: '13px 16px', fontSize: 14 }}
+            className="ctrl-btn ctrl-btn-white"
             onClick={handleLeave}
             data-testid="leave-game-btn"
           >
-            Leave Room
+            LEAVE ROOM
           </button>
         </section>
       </div>
@@ -395,6 +508,9 @@ export function App() {
   }
 
   // Screen 3: Active Virtual Joystick Controller
+  const hpHearts = Array.from({ length: Math.max(1, player.maxHp) }, (_, i) => i < player.hp);
+  const ammoSlots = Array.from({ length: Math.max(1, player.maxAmmo) }, (_, i) => i < player.ammo);
+
   return (
     <div className="controller-shell" data-screen="controller">
       <DoodleCursor />
@@ -402,35 +518,92 @@ export function App() {
         <div className="player-id-cluster">
           <span
             className="player-dot"
-            style={{
-              backgroundColor: player.colorHex,
-            }}
+            style={{ backgroundColor: player.colorHex }}
           />
           <div style={{ minWidth: 0 }}>
             <div className="player-name-label" data-testid="controller-player-name">
               {player.name}
             </div>
             <div className="player-room-sub">
-              ROOM {activeRoomCode} • {socketConnected ? 'LIVE' : 'RECONNECTING'}
+              ROOM {activeRoomCode} • {player.score} PTS
             </div>
           </div>
         </div>
 
-        <button
-          type="button"
-          className="ctrl-btn ctrl-btn-danger"
-          onClick={handleLeave}
-          data-testid="leave-game-btn"
-        >
-          Leave
-        </button>
+        <div className="player-combat-pills">
+          <div className="hp-hearts-pill" aria-label={`HP ${player.hp} of ${player.maxHp}`}>
+            {hpHearts.map((filled, idx) => (
+              <span key={idx} className={`hp-pip ${filled ? 'on' : ''}`}>
+                ♥
+              </span>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="ctrl-btn ctrl-btn-white ctrl-btn-compact"
+            onClick={handleLeave}
+            data-testid="leave-game-btn"
+          >
+            LEAVE
+          </button>
+        </div>
       </div>
+
+      {!player.alive && (
+        <div className="respawn-banner" data-testid="controller-respawn-banner">
+          ELIMINATED • RESPAWNING IN {(player.respawnMs / 1000).toFixed(1)}S
+        </div>
+      )}
 
       <VirtualJoystick
         accentColor={player.colorHex}
-        disabled={!socketConnected}
+        disabled={!socketConnected || !player.alive}
         onVectorChange={handleVectorChange}
       />
+
+      <div className="action-console-deck">
+        <div className="ammo-telemetry-box">
+          <span className="ammo-label">BLASTER CHARGE</span>
+          <div className="ammo-led-row" aria-label={`Ammo ${player.ammo} of ${player.maxAmmo}`}>
+            {ammoSlots.map((charged, idx) => (
+              <span key={idx} className={`ammo-led ${charged ? 'charged' : ''}`} />
+            ))}
+          </div>
+          <span className="ammo-hint">HOLD A TO AUTO-FIRE</span>
+        </div>
+
+        <div className="ab-button-cluster">
+          <button
+            type="button"
+            className="ab-btn ab-btn-b"
+            disabled={!socketConnected || !player.alive}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              emitAction('dash');
+            }}
+            onContextMenu={(e) => e.preventDefault()}
+            data-testid="dash-btn"
+          >
+            <span className="ab-letter">B</span>
+            <span className="ab-sub">DASH</span>
+          </button>
+
+          <button
+            type="button"
+            className="ab-btn ab-btn-a"
+            disabled={!socketConnected || !player.alive}
+            onPointerDown={startFireHold}
+            onPointerUp={stopFireHold}
+            onPointerCancel={stopFireHold}
+            onPointerLeave={stopFireHold}
+            onContextMenu={(e) => e.preventDefault()}
+            data-testid="fire-btn"
+          >
+            <span className="ab-letter">A</span>
+            <span className="ab-sub">FIRE</span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

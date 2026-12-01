@@ -27,7 +27,7 @@ export function ArenaCanvas({ snapshot }: ArenaCanvasProps) {
       parent: containerRef.current,
       width: ARENA_WIDTH,
       height: ARENA_HEIGHT,
-      backgroundColor: '#EFE9DC',
+      backgroundColor: '#141518',
       antialias: true,
       scale: {
         mode: Phaser.Scale.FIT,

@@ -5,6 +5,13 @@ function sanitizeControlChars(value: string): string {
   return value.replace(/[\u0000-\u001F\u007F]/g, '').trim();
 }
 
+export const GameIdSchema = z.enum([
+  'duel-1v1',
+  'quad-clash',
+  'octo-scramble',
+  'mega-arena',
+]);
+
 export const RoomCodeSchema = z
   .string()
   .transform((val) => sanitizeControlChars(val).toUpperCase())
@@ -20,6 +27,7 @@ export const NicknameSchema = z
 
 export const HostCreateRoomSchema = z.object({
   preferredIp: z.string().trim().optional(),
+  gameId: GameIdSchema.optional(),
 });
 
 export const HostRoomActionSchema = z.object({
@@ -31,6 +39,12 @@ export const HostSelectIpSchema = z.object({
   roomCode: RoomCodeSchema,
   hostToken: z.string().trim().min(1),
   ip: z.string().trim().min(1),
+});
+
+export const HostSelectGameSchema = z.object({
+  roomCode: RoomCodeSchema,
+  hostToken: z.string().trim().min(1),
+  gameId: GameIdSchema,
 });
 
 export const PlayerJoinSchema = z.object({
@@ -45,6 +59,12 @@ export const PlayerInputSchema = z.object({
   dy: z.number().finite(),
   seq: z.number().int().min(0),
   sentAt: z.number().finite().optional(),
+});
+
+export const PlayerActionSchema = z.object({
+  roomCode: RoomCodeSchema,
+  action: z.enum(['fire', 'dash']),
+  seq: z.number().int().min(0),
 });
 
 export const PlayerLeaveSchema = z.object({
