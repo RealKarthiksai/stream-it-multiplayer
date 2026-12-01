@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Look boards A, B, C</title>
+<link rel="stylesheet" href="/nm/@fontsource/familjen-grotesk/500.css">
+<link rel="stylesheet" href="/nm/@fontsource/familjen-grotesk/700.css">
+<link rel="stylesheet" href="common.css">
+<style>
+body { width: 2240px; padding: 40px; font: 500 24px/1.35 'Familjen Grotesk', sans-serif; color: #111; }
+main { display: grid; grid-template-columns: repeat(3, 683px); gap: 55px; }
+h2 { font-size: 40px; line-height: 1.2; }
+.hostShot { width: 683px; height: 384px; margin-top: 20px; }
+.phones { display: flex; justify-content: space-between; margin-top: 20px; }
+.phones img { width: 330px; height: 714px; }
+.test { margin-top: 24px; }
+.test div { display: flex; gap: 28px; align-items: end; height: 56px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main></main>
+<script type="module">
+import { PLAYERS } from './common.js';
+import { CRITTER_CSS, critterSvg } from './critters.js';
+
+document.head.insertAdjacentHTML('beforeend', `<style>${CRITTER_CSS}</style>`);
+const silhouettes = PLAYERS.map((p) => critterSvg(p.kind, 48, { ink: true })).join('');
+const NEEDS_PACK = (pack) => `Not run: characters need ${pack}, download blocked (HTTP 403). Dashed slots mark where they go.`;
+const BOARDS = [
+  ['a', 'A  Crate Label', `48 px ink test<div>${silhouettes}</div>`],
+  ['b', 'B  Gym Class', `48 px ink test<br>${NEEDS_PACK('Kenney Shape Characters')}`],
+  ['c', 'C  Wind-up Shelf', `48 px ink test<br>${NEEDS_PACK('Kenney Toy Car Kit')}`],
+];
+document.querySelector('main').innerHTML = BOARDS.map(([id, name, test]) => `<article><h2>${name}</h2>
+  <img class="hostShot" src="out/${id}-lobby.png" alt="${name} lobby"><img class="hostShot" src="out/${id}-brawl.png" alt="${name} brawl">
+  <div class="phones"><img src="out/${id}-phone.png" alt="${name} controller"><img src="out/${id}-secret.png" alt="${name} secret choice"></div>
+  <div class="test">${test}</div></article>`).join('');
+
+await Promise.all([...document.images].map((img) => img.decode()));
+await document.fonts.ready;
+window.__ready = true;
+</script>
+</body>
+</html>

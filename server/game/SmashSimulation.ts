@@ -110,7 +110,7 @@ export class SmashSimulation implements GameSimulation {
     this.pickups = [];
     this.fx = [];
 
-    const players = this.registry.listPlayers();
+    const players = this.registry.listActivePlayers();
     this.fighters = [];
 
     const spawnXs = [280, 920, 420, 780, 520, 680, 340, 860];
@@ -244,8 +244,8 @@ export class SmashSimulation implements GameSimulation {
     if (f.hitstunMs > 0 || f.attackCooldownMs > 0) return false;
     f.shielding = false;
 
-    const dx = reg ? reg.inputDx : f.aiDx;
-    const dy = reg ? reg.inputDy : f.aiDy;
+    const dx = f.isVirtualCpu ? f.aiDx : reg?.inputDx ?? 0;
+    const dy = f.isVirtualCpu ? f.aiDy : reg?.inputDy ?? 0;
 
     if (action === 'dash') {
       f.attackKind = 'dodge';

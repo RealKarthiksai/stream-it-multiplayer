@@ -4,6 +4,8 @@ import confetti from 'canvas-confetti';
 import { motion } from 'motion/react';
 import type {
   ClientToServerEvents,
+  ConsoleNavDirection,
+  PlayerSlotActionKind,
   ServerToClientEvents,
 } from '../../../shared/events/index.js';
 import {
@@ -11,11 +13,16 @@ import {
   GAME_CATALOG,
   MAX_PLAYERS,
   getGameDefinition,
+  type ConsoleCategory,
+  type ConsoleScreen,
+  type ConsoleState,
   type GameDefinition,
   type GameId,
   type GameSnapshot,
   type NetworkInterfaceInfo,
+  type RemotePolicy,
   type RoomPublicState,
+  type TransportProtocol,
 } from '../../../shared/types/index.js';
 import { getModeRules } from '../../../shared/game/layouts.js';
 import {
@@ -26,12 +33,14 @@ import {
 } from '../../shared/ui/ViralPrimitives.js';
 import { hostSoundEngine } from './audio/SoundEngine.js';
 import { ArenaCanvas } from './components/ArenaCanvas.js';
+import { ConsoleLauncher } from './components/ConsoleLauncher.js';
+import { ConsoleOverlay } from './components/ConsoleOverlay.js';
 import { LandingHero } from './components/LandingHero.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import { ModeTacticalMap, PrismPulseLogo } from './components/Doodles.js';
 
 type HostSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
-type HostView = 'landing' | 'games' | 'room';
+type HostView = 'console' | 'landing' | 'games' | 'room';
 type CatalogFilter = 'all' | 'big-tier' | 'classic-arena';
 
 const HOST_SESSION_KEY = 'pulse-arena:host-session';
@@ -85,6 +94,21 @@ const MODE_SPEC_META: Record<
     specLabel: 'HAZARD',
     specValue: 'SHRINKING',
   },
+  'hyper-blitz': {
+    genreTag: 'PARTY BLITZ',
+    specLabel: 'ROUNDS',
+    specValue: 'MICRO-GAMES',
+  },
+  'vice-table': {
+    genreTag: 'BLUFF & CARD',
+    specLabel: 'TABLE',
+    specValue: 'SOCIAL',
+  },
+  'syndicate-mole': {
+    genreTag: 'SOCIAL DEDUCTION',
+    specLabel: 'ROLES',
+    specValue: 'HIDDEN MOLE',
+  },
 };
 
 export function App() {
@@ -93,11 +117,13 @@ export function App() {
   const confettiFiredRef = useRef<string | null>(null);
 
   const [socketConnected, setSocketConnected] = useState(false);
-  const [view, setView] = useState<HostView>(() =>
-    typeof window !== 'undefined' && window.location.pathname === '/host' ? 'games' : 'landing'
-  );
+  const [view, setView] = useState<HostView>(() => {
+    if (typeof window === 'undefined') return 'console';
+    if (window.location.search.includes('showcase')) return 'landing';
+    return 'console';
+  });
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
-  const [selectedGameId, setSelectedGameId] = useState<GameId>(DEFAULT_GAME_ID);
+  const [selectedGameId, setSelectedGameId] = useState<GameId>('hyper-blitz');
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [interfaces, setInterfaces] = useState<NetworkInterfaceInfo[]>([]);
@@ -106,6 +132,16 @@ export function App() {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
+  const [tlsStatus, setTlsStatus] = useState<{
+    httpsEnabled: boolean;
+    httpPort: number;
+    httpsPort: number | null;
+    caFingerprint256: string | null;
+  } | null>(null);
+  const [showTrustQr, setShowTrustQr] = useState(false);
+  const [trustQrData, setTrustQrData] = useState<{ trustUrl: string; qrDataUrl: string } | null>(
+    null
+  );
 
   const toggleSound = useCallback(() => {
     setSoundMuted((prev) => {
@@ -145,27 +181,47 @@ export function App() {
     }
   }, []);
 
+  const fetchTlsStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/tls/status');
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        httpsEnabled: boolean;
+        httpPort: number;
+        httpsPort: number | null;
+        caFingerprint256: string | null;
+      };
+      setTlsStatus(data);
+    } catch {
+      // Ignore transient fetch errors
+    }
+  }, []);
+
   const createNewRoom = useCallback(
-    (preferredIp?: string, gameId?: GameId) => {
+    (preferredIp?: string, gameId?: GameId, stayInConsole = true) => {
       const socket = socketRef.current;
       if (!socket) return;
       const targetGameId = gameId ?? selectedGameId;
       setErrorMsg(null);
       setSelectedGameId(targetGameId);
-      socket.emit('host:create_room', { preferredIp, gameId: targetGameId }, (res) => {
-        if (!res.ok) {
-          setErrorMsg(res.error);
-          return;
+      socket.emit(
+        'host:create_room',
+        { preferredIp, gameId: targetGameId, consoleMode: true },
+        (res) => {
+          if (!res.ok) {
+            setErrorMsg(res.error);
+            return;
+          }
+          hostTokenRef.current = res.hostToken;
+          sessionStorage.setItem(
+            HOST_SESSION_KEY,
+            JSON.stringify({ roomCode: res.room.roomCode, hostToken: res.hostToken })
+          );
+          setRoom(res.room);
+          setSnapshot(null);
+          setView(stayInConsole ? 'console' : 'room');
         }
-        hostTokenRef.current = res.hostToken;
-        sessionStorage.setItem(
-          HOST_SESSION_KEY,
-          JSON.stringify({ roomCode: res.room.roomCode, hostToken: res.hostToken })
-        );
-        setRoom(res.room);
-        setSnapshot(null);
-        setView('room');
-      });
+      );
     },
     [selectedGameId]
   );
@@ -177,39 +233,30 @@ export function App() {
       setSelectedGameId(game.id);
       setErrorMsg(null);
 
-      if (
-        socket &&
-        room &&
-        hostToken &&
-        room.phase === 'lobby' &&
-        room.players.length <= game.maxPlayers
-      ) {
-        if (room.gameId === game.id) {
-          setView('room');
-          return;
-        }
+      if (socket && room && hostToken && room.phase === 'lobby') {
         socket.emit(
           'host:select_game',
-          { roomCode: room.roomCode, hostToken, gameId: game.id },
+          { roomCode: room.roomCode, hostToken, gameId: game.id, allowBench: true },
           (res) => {
             if (!res.ok) {
-              createNewRoom(room.selectedHostIp ?? undefined, game.id);
+              createNewRoom(room.selectedHostIp ?? undefined, game.id, false);
               return;
             }
             setRoom(res.room);
-            setView('room');
+            setView('console');
           }
         );
         return;
       }
 
-      createNewRoom(room?.selectedHostIp ?? undefined, game.id);
+      createNewRoom(room?.selectedHostIp ?? undefined, game.id, true);
     },
     [createNewRoom, room]
   );
 
   useEffect(() => {
     void fetchNetworkInterfaces();
+    void fetchTlsStatus();
 
     const socket: HostSocket = io({
       transports: ['websocket', 'polling'],
@@ -218,6 +265,27 @@ export function App() {
       reconnectionDelayMax: 2000,
     });
     socketRef.current = socket;
+
+    const autoProvisionConsoleRoom = () => {
+      socket.emit(
+        'host:create_room',
+        { gameId: 'hyper-blitz', consoleMode: true },
+        (res) => {
+          if (!res.ok) {
+            setErrorMsg(res.error);
+            return;
+          }
+          hostTokenRef.current = res.hostToken;
+          sessionStorage.setItem(
+            HOST_SESSION_KEY,
+            JSON.stringify({ roomCode: res.room.roomCode, hostToken: res.hostToken })
+          );
+          setSelectedGameId(res.room.gameId);
+          setRoom(res.room);
+          setSnapshot(null);
+        }
+      );
+    };
 
     socket.on('connect', () => {
       setSocketConnected(true);
@@ -235,9 +303,9 @@ export function App() {
                 hostTokenRef.current = saved.hostToken;
                 setSelectedGameId(res.room.gameId);
                 setRoom(res.room);
-                setView('room');
               } else {
                 sessionStorage.removeItem(HOST_SESSION_KEY);
+                autoProvisionConsoleRoom();
               }
             }
           );
@@ -246,6 +314,8 @@ export function App() {
           sessionStorage.removeItem(HOST_SESSION_KEY);
         }
       }
+
+      autoProvisionConsoleRoom();
     });
 
     socket.on('disconnect', () => {
@@ -313,6 +383,21 @@ export function App() {
     [room]
   );
 
+  useEffect(() => {
+    if (!showTrustQr || !room?.selectedHostIp || !tlsStatus?.httpsEnabled) return;
+    const url = `/api/tls/trust-qr?ip=${encodeURIComponent(room.selectedHostIp)}&room=${encodeURIComponent(room.roomCode)}`;
+    fetch(url)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ok?: boolean; trustUrl?: string; qrDataUrl?: string } | null) => {
+        if (data?.ok && data.trustUrl && data.qrDataUrl) {
+          setTrustQrData({ trustUrl: data.trustUrl, qrDataUrl: data.qrDataUrl });
+        }
+      })
+      .catch(() => {
+        // Ignore transient QR fetch error
+      });
+  }, [room?.roomCode, room?.selectedHostIp, showTrustQr, tlsStatus?.httpsEnabled]);
+
   const handleSelectIp = useCallback(
     (ip: string) => {
       const socket = socketRef.current;
@@ -330,6 +415,27 @@ export function App() {
     [room]
   );
 
+  const handleSetProtocol = useCallback(
+    (protocol: TransportProtocol) => {
+      const socket = socketRef.current;
+      const hostToken = hostTokenRef.current;
+      if (!socket || !room || !hostToken) return;
+      setErrorMsg(null);
+      socket.emit(
+        'host:set_protocol',
+        { roomCode: room.roomCode, hostToken, protocol },
+        (res) => {
+          if (!res.ok) {
+            setErrorMsg(res.error);
+          } else {
+            setRoom(res.room);
+          }
+        }
+      );
+    },
+    [room]
+  );
+
   const handleCopyUrl = useCallback(async () => {
     if (!room?.joinUrl) return;
     try {
@@ -340,6 +446,190 @@ export function App() {
       // Clipboard may be unavailable in insecure context
     }
   }, [room?.joinUrl]);
+
+  const consoleState: ConsoleState = room?.console ?? {
+    enabled: true,
+    screen: 'library',
+    category: 'all',
+    focusedGameId: selectedGameId,
+    leaderPlayerId: null,
+    remotePolicy: 'leader',
+    quickMenuOpen: false,
+    paused: false,
+    launchingGameId: null,
+    bootStartedAt: null,
+  };
+
+  const handleConsoleNav = useCallback(
+    (dir: ConsoleNavDirection) => {
+      const socket = socketRef.current;
+      if (!socket || !room) return;
+      setErrorMsg(null);
+      socket.emit('console:navigate', { roomCode: room.roomCode, dir }, (res) => {
+        if (!res.ok) setErrorMsg(res.error);
+        else setRoom(res.room);
+      });
+    },
+    [room]
+  );
+
+  const handleConsoleSetScreen = useCallback(
+    (payload: { screen?: ConsoleScreen; category?: ConsoleCategory; focusedGameId?: GameId }) => {
+      const socket = socketRef.current;
+      if (!socket || !room) return;
+      setErrorMsg(null);
+      socket.emit('console:set_screen', { roomCode: room.roomCode, ...payload }, (res) => {
+        if (!res.ok) setErrorMsg(res.error);
+        else {
+          setRoom(res.room);
+          if (payload.focusedGameId) setSelectedGameId(payload.focusedGameId);
+        }
+      });
+    },
+    [room]
+  );
+
+  const handleConsoleStageGame = useCallback(
+    (gameId: GameId) => {
+      const socket = socketRef.current;
+      if (!socket || !room) return;
+      setErrorMsg(null);
+      socket.emit('console:stage_game', { roomCode: room.roomCode, gameId }, (res) => {
+        if (!res.ok) setErrorMsg(res.error);
+        else {
+          setRoom(res.room);
+          socket.emit('console:set_screen', { roomCode: room.roomCode, screen: 'slots' }, (sRes) => {
+            if (sRes.ok) setRoom(sRes.room);
+          });
+        }
+      });
+    },
+    [room]
+  );
+
+  const handleConsoleLaunch = useCallback(
+    (gameId?: GameId) => {
+      const socket = socketRef.current;
+      if (!socket || !room) return;
+      setErrorMsg(null);
+      socket.emit('console:launch_game', { roomCode: room.roomCode, gameId }, (res) => {
+        if (!res.ok) setErrorMsg(res.error);
+        else setRoom(res.room);
+      });
+    },
+    [room]
+  );
+
+  const handleConsoleQuickMenu = useCallback(
+    (open: boolean) => {
+      const socket = socketRef.current;
+      if (!socket || !room) return;
+      socket.emit('console:quick_menu', { roomCode: room.roomCode, open }, (res) => {
+        if (!res.ok) setErrorMsg(res.error);
+        else setRoom(res.room);
+      });
+    },
+    [room]
+  );
+
+  const handleConsoleReturnHome = useCallback(
+    (targetScreen: ConsoleScreen = 'library') => {
+      const socket = socketRef.current;
+      if (!socket || !room) return;
+      socket.emit('console:return_home', { roomCode: room.roomCode, targetScreen }, (res) => {
+        if (!res.ok) setErrorMsg(res.error);
+        else {
+          setRoom(res.room);
+          setView('console');
+        }
+      });
+    },
+    [room]
+  );
+
+  const handleConsoleSetPolicy = useCallback(
+    (remotePolicy: RemotePolicy) => {
+      const socket = socketRef.current;
+      if (!socket || !room) return;
+      socket.emit('console:set_policy', { roomCode: room.roomCode, remotePolicy }, (res) => {
+        if (!res.ok) setErrorMsg(res.error);
+        else setRoom(res.room);
+      });
+    },
+    [room]
+  );
+
+  const handleConsoleTransferLeader = useCallback(
+    (targetPlayerId: string) => {
+      const socket = socketRef.current;
+      if (!socket || !room) return;
+      socket.emit(
+        'console:transfer_leader',
+        { roomCode: room.roomCode, targetPlayerId },
+        (res) => {
+          if (!res.ok) setErrorMsg(res.error);
+          else setRoom(res.room);
+        }
+      );
+    },
+    [room]
+  );
+
+  const handleConsoleSlotAction = useCallback(
+    (action: PlayerSlotActionKind, targetSlotIndex?: number, targetPlayerId?: string) => {
+      const socket = socketRef.current;
+      if (!socket || !room) return;
+      setErrorMsg(null);
+      socket.emit(
+        'player:slot_action',
+        { roomCode: room.roomCode, action, targetSlotIndex, targetPlayerId },
+        (res) => {
+          if (!res.ok) setErrorMsg(res.error);
+          else setRoom(res.room);
+        }
+      );
+    },
+    [room]
+  );
+
+  // Mirror phone remote navigation with host arrow keys / Enter / Escape
+  useEffect(() => {
+    if (view !== 'console' || !room) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+      if (phase === 'playing') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          handleConsoleQuickMenu(!consoleState.quickMenuOpen);
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleConsoleNav('left');
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleConsoleNav('right');
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        handleConsoleNav('up');
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        handleConsoleNav('down');
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        handleConsoleNav('confirm');
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        handleConsoleNav('back');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [consoleState.quickMenuOpen, handleConsoleNav, handleConsoleQuickMenu, phase, room, view]);
 
   const maxPlayers = room?.maxPlayers ?? MAX_PLAYERS;
 
@@ -359,6 +649,7 @@ export function App() {
   );
 
   const totalJoined = room?.players.length ?? 0;
+  const seatedCount = room?.players.filter((p) => p.seated).length ?? 0;
   const connectedCount = room?.connectedCount ?? 0;
   const activeStep =
     view === 'landing'
@@ -366,7 +657,7 @@ export function App() {
       : view === 'games'
         ? 'games'
         : phase === 'lobby'
-          ? 'lobby'
+          ? 'console'
           : 'arena';
 
   return (
@@ -381,38 +672,54 @@ export function App() {
       <header className="pa-topbar">
         <div
           className="brand-group"
-          onClick={() => setView('landing')}
+          onClick={() => {
+            if (phase !== 'lobby') handleConsoleReturnHome('library');
+            else setView('console');
+          }}
           role="button"
           tabIndex={0}
         >
           <PrismPulseLogo size={36} />
           <div>
             <h1 className="brand-title">PULSE ARENA</h1>
-            <div className="brand-sub">LOCAL MULTIPLAYER CONSOLE</div>
+            <div className="brand-sub">CONSOLE OS // {room?.roomCode ?? 'BOOTING'}</div>
           </div>
         </div>
 
         <nav className="pa-pill-nav" aria-label="Primary Navigation">
           {[
-            { id: 'landing' as const, label: 'STAGE', testId: 'nav-home-btn', disabled: false, onClick: () => setView('landing') },
-            { id: 'games' as const, label: 'MODES', testId: 'change-game-btn', disabled: false, onClick: () => setView('games') },
             {
-              id: 'lobby' as const,
-              label: 'LOBBY',
-              disabled: !room,
+              id: 'console' as const,
+              label: 'CONSOLE HOME',
+              testId: 'nav-console-btn',
+              disabled: false,
               onClick: () => {
-                if (room && phase !== 'lobby') sendHostCommand('host:back_to_lobby');
-                setView('room');
+                if (room && phase !== 'lobby') handleConsoleReturnHome('library');
+                else setView('console');
               },
+            },
+            {
+              id: 'games' as const,
+              label: 'ALL CARDS',
+              testId: 'change-game-btn',
+              disabled: false,
+              onClick: () => setView('games'),
             },
             {
               id: 'arena' as const,
               label: 'ARENA',
-              disabled: !room || totalJoined === 0,
+              disabled: !room || seatedCount === 0,
               onClick: () => {
-                if (room && phase === 'lobby' && totalJoined > 0) sendHostCommand('host:start_game');
-                setView('room');
+                if (room && phase === 'lobby' && seatedCount > 0) handleConsoleLaunch(room.gameId);
+                setView('console');
               },
+            },
+            {
+              id: 'landing' as const,
+              label: 'STAGE',
+              testId: 'nav-home-btn',
+              disabled: false,
+              onClick: () => setView('landing'),
             },
           ].map((tab) => {
             const isActive = activeStep === tab.id;
@@ -454,35 +761,23 @@ export function App() {
           </button>
 
           {view === 'landing' ? (
-            <>
-              {room && (
-                <button
-                  type="button"
-                  className="pa-btn pa-btn-glass"
-                  onClick={() => setView('room')}
-                  data-testid="resume-room-btn"
-                >
-                  ROOM {room.roomCode}
-                </button>
-              )}
-              <button
-                type="button"
-                className="pa-btn pa-btn-ceramic"
-                onClick={() => setView('games')}
-                data-testid="header-play-btn"
-              >
-                PLAY NOW
-              </button>
-            </>
+            <button
+              type="button"
+              className="pa-btn pa-btn-ceramic"
+              onClick={() => setView('console')}
+              data-testid="header-play-btn"
+            >
+              CONSOLE HOME
+            </button>
           ) : view === 'games' ? (
             room && (
               <button
                 type="button"
                 className="pa-btn pa-btn-aqua"
-                onClick={() => setView('room')}
+                onClick={() => setView('console')}
                 data-testid="resume-room-btn"
               >
-                RETURN {room.roomCode}
+                BACK TO LAUNCHER
               </button>
             )
           ) : (
@@ -494,13 +789,23 @@ export function App() {
               )}
               {room && (
                 <div className="pa-status-chip" data-testid="player-count-pill">
-                  {connectedCount}/{maxPlayers}
+                  {connectedCount}/{room.roomCapacity}
                 </div>
+              )}
+              {room?.qrDataUrl && (
+                <button
+                  type="button"
+                  className="pa-btn pa-btn-glass"
+                  onClick={() => setShowQrModal((prev) => !prev)}
+                  data-testid="toggle-qr-btn"
+                >
+                  QR
+                </button>
               )}
               <button
                 type="button"
                 className="pa-btn pa-btn-glass"
-                onClick={() => createNewRoom(room?.selectedHostIp ?? undefined, room?.gameId)}
+                onClick={() => createNewRoom(room?.selectedHostIp ?? undefined, room?.gameId, true)}
                 data-testid="create-room-btn"
               >
                 NEW
@@ -510,22 +815,14 @@ export function App() {
                 <button
                   type="button"
                   className="pa-btn pa-btn-tangerine"
-                  disabled={!room || totalJoined === 0}
-                  onClick={() => sendHostCommand('host:start_game')}
+                  disabled={!room || seatedCount === 0}
+                  onClick={() => handleConsoleLaunch(room?.gameId)}
                   data-testid="start-game-btn"
                 >
                   START
                 </button>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    className="pa-btn pa-btn-glass"
-                    onClick={() => setShowQrModal((prev) => !prev)}
-                    data-testid="toggle-qr-btn"
-                  >
-                    QR
-                  </button>
                   <button
                     type="button"
                     className="pa-btn pa-btn-glass"
@@ -538,19 +835,19 @@ export function App() {
                     <button
                       type="button"
                       className="pa-btn pa-btn-tangerine"
-                      onClick={() => sendHostCommand('host:end_game')}
-                      data-testid="end-game-btn"
+                      onClick={() => handleConsoleQuickMenu(!consoleState.quickMenuOpen)}
+                      data-testid="pause-game-btn"
                     >
-                      END
+                      {consoleState.paused ? 'RESUME' : 'PAUSE'}
                     </button>
                   )}
                   <button
                     type="button"
                     className="pa-btn pa-btn-ceramic"
-                    onClick={() => sendHostCommand('host:back_to_lobby')}
+                    onClick={() => handleConsoleReturnHome('library')}
                     data-testid="back-to-lobby-btn"
                   >
-                    LOBBY
+                    HOME
                   </button>
                 </>
               )}
@@ -572,15 +869,16 @@ export function App() {
           onLaunchGames={(preselectGameId) => {
             if (preselectGameId) {
               setSelectedGameId(preselectGameId);
+              handleConsoleSetScreen({ focusedGameId: preselectGameId, screen: 'library' });
             }
-            setView('games');
+            setView('console');
           }}
         />
       ) : view === 'games' ? (
         <main className="game-select-stage" data-testid="game-selection-screen">
           <div className="pa-modes-header">
             <div>
-              <div className="pa-kicker">GAME LIBRARY // 8 INTERACTIVE MODES</div>
+              <div className="pa-kicker">GAME LIBRARY // {GAME_CATALOG.length} INTERACTIVE MODES</div>
               <h2 className="pa-modes-title">SELECT YOUR GAME</h2>
             </div>
 
@@ -804,12 +1102,82 @@ export function App() {
               </div>
             </div>
 
+            {tlsStatus?.httpsEnabled && (
+              <div className="pa-tls-box" data-testid="host-tls-panel">
+                <div className="pa-tls-row">
+                  <span
+                    className={`pa-tls-badge ${room?.protocol === 'http' ? 'http' : ''}`}
+                    data-testid="host-protocol-badge"
+                  >
+                    {room?.protocol === 'https'
+                      ? `HTTPS • GYRO READY (:${tlsStatus.httpsPort})`
+                      : `HTTP • NO CERT PROMPT (:${tlsStatus.httpPort})`}
+                  </span>
+                  <div className="pa-tls-actions">
+                    <button
+                      type="button"
+                      className="pa-btn pa-btn-glass pa-btn-xs"
+                      onClick={() =>
+                        handleSetProtocol(room?.protocol === 'https' ? 'http' : 'https')
+                      }
+                      data-testid="toggle-protocol-btn"
+                    >
+                      {room?.protocol === 'https' ? 'USE HTTP' : 'USE HTTPS'}
+                    </button>
+                    <button
+                      type="button"
+                      className="pa-btn pa-btn-glass pa-btn-xs"
+                      onClick={() => setShowTrustQr((prev) => !prev)}
+                      data-testid="toggle-trust-qr-btn"
+                    >
+                      {showTrustQr ? 'HIDE CERT' : 'CERT QR'}
+                    </button>
+                  </div>
+                </div>
+
+                {showTrustQr && (
+                  <div className="pa-tls-qr-card" data-testid="host-trust-qr-card">
+                    {trustQrData ? (
+                      <>
+                        <img
+                          src={trustQrData.qrDataUrl}
+                          alt="Scan to install local Root CA certificate on your phone"
+                        />
+                        <div className="pa-tls-meta">
+                          Scan this first to trust Local CA for Safari/Chrome HTTPS + Gyro:
+                          <br />
+                          <strong>{trustQrData.trustUrl}</strong>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="pa-tls-meta">Generating Local CA trust QR...</div>
+                    )}
+                    <a
+                      href="/api/tls/ca.crt"
+                      download="pulse-arena-local-ca.crt"
+                      className="pa-btn pa-btn-glass pa-btn-xs"
+                    >
+                      DOWNLOAD CA.CRT
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
             <details className="pa-troubleshoot">
               <summary>Phone connection guide</summary>
               <ul>
                 <li>Ensure phone &amp; laptop share the same Wi-Fi (disable VPN / mobile data).</li>
                 <li>Pick your Wi-Fi IPv4 adapter above if a virtual adapter appears.</li>
-                <li>Allow TCP port {window.location.port || '3000'} in Windows Firewall.</li>
+                <li>
+                  For <strong>Gyro &amp; Motion</strong> on iOS/Android, keep{' '}
+                  <strong>HTTPS</strong> active and scan <strong>CERT QR</strong> once to trust the
+                  local CA (or tap Advanced → Proceed on Chrome).
+                </li>
+                <li>
+                  Allow TCP ports {room?.httpPort ?? window.location.port ?? '3000'}
+                  {tlsStatus?.httpsPort ? ` & ${tlsStatus.httpsPort}` : ''} in Windows Firewall.
+                </li>
               </ul>
             </details>
           </section>
@@ -1024,6 +1392,11 @@ export function App() {
               <img src={room.qrDataUrl} alt={`QR code for room ${room.roomCode}`} />
             </div>
             <div className="pa-join-url">{room.joinUrl}</div>
+            {room.trustUrl && room.protocol === 'https' && (
+              <div className="pa-tls-meta">
+                Need phone CA trust? Open <strong>{room.trustUrl}</strong>
+              </div>
+            )}
           </div>
         </div>
       )}

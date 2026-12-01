@@ -1,0 +1,9 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #fff; }
+.frame { position: relative; overflow: hidden; }
+.host { width: 1366px; height: 768px; }
+.phone { width: 390px; height: 844px; }
+.frame > *, .abs { position: absolute; }
+.bg { left: 0; top: 0; }
+svg { display: block; overflow: visible; }
+svg.bg { overflow: hidden; }

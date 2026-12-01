@@ -31,6 +31,43 @@ export function ModeTacticalMap({
   maxPlayers: number;
   accentColor: string;
 }) {
+  if (gameId === 'hyper-blitz') {
+    return (
+      <svg viewBox={`0 0 ${ARENA_WIDTH} ${ARENA_HEIGHT}`} className="rk-tactical-map" aria-hidden="true">
+        <rect x="36" y="36" width={ARENA_WIDTH - 72} height={ARENA_HEIGHT - 72} fill="#1D161E" stroke="rgba(245,197,66,0.5)" strokeWidth="6" />
+        <rect x="140" y="130" width="920" height="220" rx="20" fill="#2A1828" stroke="#F5C542" strokeWidth="6" />
+        <text x="600" y="265" textAnchor="middle" fill="#F5C542" fontSize="96" fontWeight="900">DRAW!!</text>
+        <rect x="180" y="420" width="840" height="36" rx="8" fill="#E02835" />
+        <rect x="180" y="480" width="660" height="36" rx="8" fill="#2EC4B6" />
+        <rect x="180" y="540" width="740" height="36" rx="8" fill="#57CC5A" />
+      </svg>
+    );
+  }
+
+  if (gameId === 'vice-table') {
+    return (
+      <svg viewBox={`0 0 ${ARENA_WIDTH} ${ARENA_HEIGHT}`} className="rk-tactical-map" aria-hidden="true">
+        <rect x="36" y="36" width={ARENA_WIDTH - 72} height={ARENA_HEIGHT - 72} fill="#1D161E" stroke="rgba(87,204,90,0.45)" strokeWidth="6" />
+        <ellipse cx="600" cy="360" rx="390" ry="200" fill="#11362A" stroke="#F5C542" strokeWidth="10" />
+        <rect x="520" y="295" width="70" height="110" rx="8" fill="#C81D25" stroke="#F5C542" strokeWidth="5" />
+        <rect x="610" y="295" width="70" height="110" rx="8" fill="#C81D25" stroke="#F5C542" strokeWidth="5" />
+      </svg>
+    );
+  }
+
+  if (gameId === 'syndicate-mole') {
+    return (
+      <svg viewBox={`0 0 ${ARENA_WIDTH} ${ARENA_HEIGHT}`} className="rk-tactical-map" aria-hidden="true">
+        <rect x="36" y="36" width={ARENA_WIDTH - 72} height={ARENA_HEIGHT - 72} fill="#1D161E" stroke="rgba(46,196,182,0.45)" strokeWidth="6" />
+        <rect x="180" y="130" width="130" height="80" rx="10" fill="#162B2D" stroke="#2EC4B6" strokeWidth="5" />
+        <rect x="890" y="130" width="130" height="80" rx="10" fill="#162B2D" stroke="#2EC4B6" strokeWidth="5" />
+        <rect x="180" y="510" width="130" height="80" rx="10" fill="#162B2D" stroke="#2EC4B6" strokeWidth="5" />
+        <rect x="890" y="510" width="130" height="80" rx="10" fill="#162B2D" stroke="#2EC4B6" strokeWidth="5" />
+        <circle cx="600" cy="360" r="68" fill="#281927" stroke="#E02835" strokeWidth="6" />
+      </svg>
+    );
+  }
+
   if (gameId === 'vice-kombat') {
     return (
       <svg viewBox="0 0 400 240" className="pa-tactical-map" aria-hidden="true">

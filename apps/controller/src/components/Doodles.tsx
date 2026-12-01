@@ -50,3 +50,5 @@ export function PrismStickArrows({ active }: { active: boolean }) {
     </svg>
   );
 }
+
+export const WeaponWheelArrows = PrismStickArrows;

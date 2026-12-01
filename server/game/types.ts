@@ -1,4 +1,8 @@
-import type { PlayerActionKind } from '../../shared/events/index.js';
+import type {
+  ControllerHudPayload,
+  PartyActionKind,
+  PlayerActionKind,
+} from '../../shared/events/index.js';
 import type {
   ArenaObstacle,
   GameId,
@@ -27,6 +31,14 @@ export interface GameSimulation {
     receivedAt?: number
   ): boolean;
   triggerAction(playerId: string, action: PlayerActionKind, seq: number): boolean;
+  handlePartyAction?(
+    playerId: string,
+    payload: { kind: PartyActionKind; value?: string; targetId?: string; seq: number }
+  ): boolean;
+  getPrivateControllerHud?(
+    roomCode: string,
+    playerId: string
+  ): Partial<ControllerHudPayload> | null;
   applyPadState?(
     playerId: string,
     pad: {
@@ -48,6 +60,9 @@ export interface GameSimulation {
   getRingInset(): number;
   getWinner(): { winnerId: string | null; winnerName: string | null };
   populateSnapshot?(snapshot: GameSnapshot): void;
+  /** The player's phone dropped, left or was removed: release anything held on their behalf. */
+  onPlayerGone?(playerId: string): void;
+  onMatchEnd?(): void;
   close?(): void;
 }
 

@@ -34,6 +34,9 @@ export interface InternalPlayer extends PlayerPublicState {
   reconnectToken: string;
   isBot: boolean;
   loadoutId: string;
+  loadoutsByGame: Partial<Record<GameId, string>>;
+  mappingsByGame: Partial<Record<GameId, { presetName: string; summary: string }>>;
+  manualBench: boolean;
   inputDx: number;
   inputDy: number;
   lastInputReceivedAt: number;
@@ -48,6 +51,8 @@ export interface InternalPlayer extends PlayerPublicState {
   padButtons: Record<string, boolean>;
   rx: number;
   ry: number;
+  /** Monotonic time the phone dropped; null while connected. */
+  disconnectedAt: number | null;
 }
 
 export type JoinPlayerResult =
@@ -82,14 +87,35 @@ export class PlayerRegistry {
   private readonly idByReconnectToken = new Map<string, string>();
   private maxPlayers: number;
   private gameId: GameId;
+  private readonly consoleMode: boolean;
 
-  constructor(maxPlayers: number = MAX_PLAYERS, gameId: GameId = DEFAULT_GAME_ID) {
+  constructor(
+    maxPlayers: number = MAX_PLAYERS,
+    gameId: GameId = DEFAULT_GAME_ID,
+    consoleMode: boolean = false
+  ) {
     this.maxPlayers = Math.max(1, Math.min(MAX_PLAYERS, maxPlayers));
     this.gameId = gameId;
+    this.consoleMode = consoleMode;
   }
 
   getMaxPlayers(): number {
     return this.maxPlayers;
+  }
+
+  getRoomCapacity(): number {
+    return this.consoleMode ? MAX_PLAYERS : this.maxPlayers;
+  }
+
+  isConsoleMode(): boolean {
+    return this.consoleMode;
+  }
+
+  private syncPlayerGameMetadata(player: InternalPlayer, gameId: GameId): void {
+    player.loadoutId = player.loadoutsByGame[gameId] ?? defaultLoadoutForGame(gameId, player.slotIndex);
+    const savedMap = player.mappingsByGame[gameId];
+    player.mappingPreset = savedMap?.presetName;
+    player.mappingSummary = savedMap?.summary;
   }
 
   setMaxPlayers(maxPlayers: number, gameId?: GameId): void {
@@ -97,15 +123,18 @@ export class PlayerRegistry {
     if (gameId) {
       this.gameId = gameId;
       for (const player of this.playersById.values()) {
-        player.loadoutId = defaultLoadoutForGame(gameId, player.slotIndex);
+        this.syncPlayerGameMetadata(player, gameId);
       }
+    }
+    if (this.consoleMode) {
+      this.reallocateActiveSeats();
     }
   }
 
   setGameId(gameId: GameId): void {
     this.gameId = gameId;
     for (const player of this.playersById.values()) {
-      player.loadoutId = defaultLoadoutForGame(gameId, player.slotIndex);
+      this.syncPlayerGameMetadata(player, gameId);
     }
   }
 
@@ -129,6 +158,8 @@ export class PlayerRegistry {
       player.dashDirY = 0;
       player.invulnMs = 900;
       player.ringHitCooldownMs = 0;
+      player.lastActionSeq = -1;
+      player.botDecisionMs = 0;
     }
   }
 
@@ -136,6 +167,11 @@ export class PlayerRegistry {
     return {
       id: player.id,
       slotIndex: player.slotIndex,
+      activeSlotIndex: player.activeSlotIndex,
+      seated: player.seated,
+      ready: player.ready,
+      ...(player.mappingPreset ? { mappingPreset: player.mappingPreset } : {}),
+      ...(player.mappingSummary ? { mappingSummary: player.mappingSummary } : {}),
       name: player.name,
       colorHex: player.colorHex,
       colorName: player.colorName,
@@ -169,8 +205,22 @@ export class PlayerRegistry {
     for (const player of this.playersById.values()) {
       usedSlots.add(player.slotIndex);
     }
-    for (let slot = 0; slot < this.maxPlayers; slot++) {
+    const cap = this.getRoomCapacity();
+    for (let slot = 0; slot < cap; slot++) {
       if (!usedSlots.has(slot)) return slot;
+    }
+    return null;
+  }
+
+  private findFreeActiveSlotIndex(): number | null {
+    const used = new Set<number>();
+    for (const player of this.playersById.values()) {
+      if (player.seated && player.activeSlotIndex !== null) {
+        used.add(player.activeSlotIndex);
+      }
+    }
+    for (let seat = 0; seat < this.maxPlayers; seat++) {
+      if (!used.has(seat)) return seat;
     }
     return null;
   }
@@ -179,17 +229,24 @@ export class PlayerRegistry {
     socketId: string;
     name: string;
     slotIndex: number;
+    activeSlotIndex: number | null;
     isBot: boolean;
   }): InternalPlayer {
     const palette = PLAYER_PALETTE[params.slotIndex % PLAYER_PALETTE.length]!;
-    const spawn = getSpawnPoint(params.slotIndex, this.maxPlayers);
+    const spawnSlot = params.activeSlotIndex ?? params.slotIndex;
+    const spawn = getSpawnPoint(spawnSlot, this.maxPlayers);
     const rules = getModeRules(this.gameId);
     const id = crypto.randomUUID();
     const reconnectToken = crypto.randomBytes(24).toString('hex');
+    const defaultLoadout = defaultLoadoutForGame(this.gameId, params.slotIndex);
 
     return {
       id,
       slotIndex: params.slotIndex,
+      activeSlotIndex: params.activeSlotIndex,
+      seated: params.activeSlotIndex !== null,
+      manualBench: false,
+      ready: params.isBot,
       name: params.name,
       colorHex: palette.hex,
       colorName: palette.name,
@@ -200,7 +257,9 @@ export class PlayerRegistry {
       angle: spawn.angle,
       connected: true,
       isBot: params.isBot,
-      loadoutId: defaultLoadoutForGame(this.gameId, params.slotIndex),
+      loadoutId: defaultLoadout,
+      loadoutsByGame: { [this.gameId]: defaultLoadout },
+      mappingsByGame: {},
       score: 0,
       deaths: 0,
       hp: rules.maxHp,
@@ -228,6 +287,7 @@ export class PlayerRegistry {
       padButtons: {},
       rx: 0,
       ry: 0,
+      disconnectedAt: null,
     };
   }
 
@@ -235,6 +295,7 @@ export class PlayerRegistry {
     socketId: string;
     name: string;
     reconnectToken?: string;
+    joinToBench?: boolean;
   }): JoinPlayerResult {
     const cleanName = params.name.trim();
 
@@ -247,8 +308,13 @@ export class PlayerRegistry {
           if (previousSocketId && previousSocketId !== params.socketId) {
             this.idBySocketId.delete(previousSocketId);
           }
+          // A socket switching to another seat must not leave its old seat marked connected.
+          if (this.idBySocketId.get(params.socketId) !== existing.id) {
+            this.markDisconnected(params.socketId);
+          }
           existing.socketId = params.socketId;
           existing.connected = true;
+          existing.disconnectedAt = null;
           existing.inputDx = 0;
           existing.inputDy = 0;
           existing.vx = 0;
@@ -276,6 +342,7 @@ export class PlayerRegistry {
       const existing = this.playersById.get(existingBySocketId);
       if (existing) {
         existing.connected = true;
+        existing.disconnectedAt = null;
         return {
           ok: true,
           player: this.toPublicState(existing),
@@ -285,11 +352,12 @@ export class PlayerRegistry {
       }
     }
 
-    if (this.playersById.size >= this.maxPlayers) {
+    const roomCapacity = this.getRoomCapacity();
+    if (this.playersById.size >= roomCapacity) {
       return {
         ok: false,
         code: 'ROOM_FULL',
-        error: `Room is full (${this.maxPlayers}/${this.maxPlayers} players).`,
+        error: `Room is full (${roomCapacity}/${roomCapacity} players).`,
       };
     }
 
@@ -309,6 +377,15 @@ export class PlayerRegistry {
       return {
         ok: false,
         code: 'ROOM_FULL',
+        error: `Room is full (${roomCapacity}/${roomCapacity} players).`,
+      };
+    }
+
+    const activeSlotIndex = params.joinToBench ? null : this.findFreeActiveSlotIndex();
+    if (!this.consoleMode && activeSlotIndex === null) {
+      return {
+        ok: false,
+        code: 'ROOM_FULL',
         error: `Room is full (${this.maxPlayers}/${this.maxPlayers} players).`,
       };
     }
@@ -317,6 +394,7 @@ export class PlayerRegistry {
       socketId: params.socketId,
       name: cleanName,
       slotIndex,
+      activeSlotIndex,
       isBot: false,
     });
 
@@ -332,16 +410,34 @@ export class PlayerRegistry {
     };
   }
 
-  addBot(): { ok: true; player: PlayerPublicState } | { ok: false; error: string } {
-    if (this.playersById.size >= this.maxPlayers) {
+  addBot(targetActiveSlot?: number): { ok: true; player: PlayerPublicState } | { ok: false; error: string } {
+    const roomCapacity = this.getRoomCapacity();
+    if (this.playersById.size >= roomCapacity) {
       return {
         ok: false,
-        error: `Room is already full (${this.maxPlayers}/${this.maxPlayers}).`,
+        error: `Room is already full (${roomCapacity}/${roomCapacity}).`,
       };
     }
     const slotIndex = this.findFreeSlotIndex();
     if (slotIndex === null) {
-      return { ok: false, error: 'No open slot available.' };
+      return { ok: false, error: 'No open console slot available.' };
+    }
+
+    let activeSlotIndex: number | null = null;
+    if (targetActiveSlot !== undefined) {
+      if (targetActiveSlot < 0 || targetActiveSlot >= this.maxPlayers) {
+        return { ok: false, error: `Active slot ${targetActiveSlot + 1} is out of range.` };
+      }
+      const occupant = this.getByActiveSlot(targetActiveSlot);
+      if (occupant) {
+        return { ok: false, error: `Seat P${targetActiveSlot + 1} is already occupied.` };
+      }
+      activeSlotIndex = targetActiveSlot;
+    } else {
+      activeSlotIndex = this.findFreeActiveSlotIndex();
+      if (activeSlotIndex === null) {
+        return { ok: false, error: `All ${this.maxPlayers} active seats are already filled.` };
+      }
     }
 
     const existingNames = new Set(
@@ -358,10 +454,203 @@ export class PlayerRegistry {
       socketId: `bot:${crypto.randomUUID()}`,
       name: botName,
       slotIndex,
+      activeSlotIndex,
       isBot: true,
     });
     this.playersById.set(bot.id, bot);
     return { ok: true, player: this.toPublicState(bot) };
+  }
+
+  private getByActiveSlot(activeSlot: number): InternalPlayer | undefined {
+    for (const player of this.playersById.values()) {
+      if (player.seated && player.activeSlotIndex === activeSlot) {
+        return player;
+      }
+    }
+    return undefined;
+  }
+
+  reallocateActiveSeats(): void {
+    const all = Array.from(this.playersById.values());
+    const used = new Set<number>();
+
+    const assignSeat = (player: InternalPlayer, seat: number) => {
+      player.activeSlotIndex = seat;
+      player.seated = true;
+      used.add(seat);
+    };
+
+    const nextFree = (): number | null => {
+      for (let i = 0; i < this.maxPlayers; i++) {
+        if (!used.has(i)) return i;
+      }
+      return null;
+    };
+
+    // Pass 1: Keep non-benched humans currently holding valid active seats in range.
+    const humans = all
+      .filter((p) => !p.isBot && !p.manualBench)
+      .sort((a, b) => (a.activeSlotIndex ?? 99) - (b.activeSlotIndex ?? 99) || a.slotIndex - b.slotIndex);
+
+    for (const p of all) {
+      p.seated = false;
+    }
+
+    for (const h of humans) {
+      if (h.activeSlotIndex !== null && h.activeSlotIndex < this.maxPlayers && !used.has(h.activeSlotIndex)) {
+        assignSeat(h, h.activeSlotIndex);
+      }
+    }
+
+    // Pass 2: Seat displaced or previously auto-benched humans before bots.
+    for (const h of humans) {
+      if (h.seated) continue;
+      const seat = nextFree();
+      if (seat !== null) {
+        assignSeat(h, seat);
+      } else {
+        h.activeSlotIndex = null;
+        h.seated = false;
+      }
+    }
+
+    // Pass 3: Preserve bots already in valid free seats, then backfill remaining seats.
+    const bots = all
+      .filter((p) => p.isBot && !p.manualBench)
+      .sort((a, b) => (a.activeSlotIndex ?? 99) - (b.activeSlotIndex ?? 99) || a.slotIndex - b.slotIndex);
+    for (const b of bots) {
+      if (b.activeSlotIndex !== null && b.activeSlotIndex < this.maxPlayers && !used.has(b.activeSlotIndex)) {
+        assignSeat(b, b.activeSlotIndex);
+      }
+    }
+    for (const b of bots) {
+      if (b.seated) continue;
+      const seat = nextFree();
+      if (seat !== null) {
+        assignSeat(b, seat);
+      } else {
+        b.activeSlotIndex = null;
+        b.seated = false;
+      }
+    }
+
+    // Ensure manual-bench players always remain null/unseated.
+    for (const p of all) {
+      if (!p.seated || p.manualBench) {
+        p.activeSlotIndex = null;
+        p.seated = false;
+      }
+    }
+  }
+
+  claimActiveSlot(
+    actorId: string,
+    targetActiveSlot: number,
+    actorIsLeader: boolean
+  ): { ok: true } | { ok: false; error: string } {
+    if (targetActiveSlot < 0 || targetActiveSlot >= this.maxPlayers) {
+      return { ok: false, error: `Seat ${targetActiveSlot + 1} is outside active game range (1-${this.maxPlayers}).` };
+    }
+    const actor = this.playersById.get(actorId);
+    if (!actor) return { ok: false, error: 'Player not found.' };
+
+    const occupant = this.getByActiveSlot(targetActiveSlot);
+    if (occupant?.id === actor.id) {
+      actor.manualBench = false;
+      return { ok: true };
+    }
+
+    const oldActorSeat = actor.seated ? actor.activeSlotIndex : null;
+    if (occupant) {
+      if (occupant.isBot) {
+        actor.activeSlotIndex = targetActiveSlot;
+        actor.seated = true;
+        actor.manualBench = false;
+        const fallbackSeat =
+          oldActorSeat !== null ? oldActorSeat : this.findFreeActiveSlotIndex();
+        occupant.activeSlotIndex = fallbackSeat;
+        occupant.seated = fallbackSeat !== null;
+        return { ok: true };
+      }
+
+      if (!actorIsLeader && occupant.connected) {
+        return {
+          ok: false,
+          error: `Seat ${targetActiveSlot + 1} belongs to ${occupant.name}. Ask P1 Leader to swap.`,
+        };
+      }
+
+      occupant.activeSlotIndex = oldActorSeat;
+      occupant.seated = oldActorSeat !== null;
+      occupant.manualBench = oldActorSeat === null;
+      actor.activeSlotIndex = targetActiveSlot;
+      actor.seated = true;
+      actor.manualBench = false;
+      return { ok: true };
+    }
+
+    actor.activeSlotIndex = targetActiveSlot;
+    actor.seated = true;
+    actor.manualBench = false;
+    return { ok: true };
+  }
+
+  swapActiveSlots(
+    actorId: string,
+    targetPlayerId: string,
+    actorIsLeader: boolean
+  ): { ok: true } | { ok: false; error: string } {
+    if (!actorIsLeader) {
+      return { ok: false, error: 'Only Console Leader can swap players.' };
+    }
+    const a = this.playersById.get(actorId);
+    const b = this.playersById.get(targetPlayerId);
+    if (!a || !b) return { ok: false, error: 'Player not found.' };
+    const aSeat = a.seated ? a.activeSlotIndex : null;
+    const bSeat = b.seated ? b.activeSlotIndex : null;
+    a.activeSlotIndex = bSeat;
+    a.seated = bSeat !== null;
+    a.manualBench = bSeat === null;
+    b.activeSlotIndex = aSeat;
+    b.seated = aSeat !== null;
+    b.manualBench = aSeat === null;
+    return { ok: true };
+  }
+
+  moveToBench(
+    actorId: string,
+    targetPlayerId: string | undefined,
+    actorIsLeader: boolean
+  ): { ok: true } | { ok: false; error: string } {
+    const targetId = targetPlayerId ?? actorId;
+    if (targetId !== actorId && !actorIsLeader) {
+      return { ok: false, error: 'Only Console Leader can bench other players.' };
+    }
+    const target = this.playersById.get(targetId);
+    if (!target) return { ok: false, error: 'Player not found.' };
+    target.activeSlotIndex = null;
+    target.seated = false;
+    target.manualBench = true;
+    target.ready = false;
+    return { ok: true };
+  }
+
+  setReady(playerId: string, ready?: boolean): boolean {
+    const player = this.playersById.get(playerId);
+    if (!player) return false;
+    player.ready = ready ?? !player.ready;
+    return true;
+  }
+
+  setMappingBadge(playerId: string, gameId: GameId, presetName: string, summary: string): boolean {
+    const player = this.playersById.get(playerId);
+    if (!player) return false;
+    player.mappingsByGame[gameId] = { presetName, summary };
+    if (gameId === this.gameId) {
+      player.mappingPreset = presetName;
+      player.mappingSummary = summary;
+    }
+    return true;
   }
 
   removeBot(playerId?: string): PlayerPublicState | null {
@@ -377,25 +666,64 @@ export class PlayerRegistry {
     }
 
     if (!target) return null;
-    this.playersById.delete(target.id);
-    this.idByReconnectToken.delete(target.reconnectToken);
+    this.unseat(target);
     return this.toPublicState(target);
+  }
+
+  private unseat(player: InternalPlayer): void {
+    this.playersById.delete(player.id);
+    this.idByReconnectToken.delete(player.reconnectToken);
+    if (this.idBySocketId.get(player.socketId) === player.id) {
+      this.idBySocketId.delete(player.socketId);
+    }
+  }
+
+  kick(playerId: string): InternalPlayer | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+    this.unseat(player);
+    return player;
+  }
+
+  /** Frees seats whose phone has been gone longer than `graceMs`. */
+  unseatDisconnected(graceMs: number, now: number = performance.now()): InternalPlayer[] {
+    const gone = Array.from(this.playersById.values()).filter(
+      (p) => p.disconnectedAt !== null && now - p.disconnectedAt > graceMs
+    );
+    for (const player of gone) this.unseat(player);
+    return gone;
   }
 
   setLoadout(playerId: string, loadoutId: string): boolean {
     const player = this.playersById.get(playerId);
     if (!player) return false;
     player.loadoutId = loadoutId;
+    player.loadoutsByGame[this.gameId] = loadoutId;
     return true;
   }
 
-  markDisconnected(socketId: string): PlayerPublicState | null {
+  removeSlotOccupant(params: {
+    targetSlotIndex?: number;
+    targetPlayerId?: string;
+  }): InternalPlayer | null {
+    const target = params.targetPlayerId
+      ? this.playersById.get(params.targetPlayerId)
+      : params.targetSlotIndex !== undefined
+        ? this.getByActiveSlot(params.targetSlotIndex)
+        : undefined;
+    if (!target) return null;
+    this.unseat(target);
+    return target;
+  }
+
+  markDisconnected(socketId: string, now: number = performance.now()): PlayerPublicState | null {
     const id = this.idBySocketId.get(socketId);
     if (!id) return null;
     const player = this.playersById.get(id);
     if (!player) return null;
 
     player.connected = false;
+    player.disconnectedAt = now;
     player.inputDx = 0;
     player.inputDy = 0;
     player.vx = 0;
@@ -408,13 +736,8 @@ export class PlayerRegistry {
   removePlayer(socketId: string): PlayerPublicState | null {
     const id = this.idBySocketId.get(socketId);
     if (!id) return null;
-    const player = this.playersById.get(id);
-    if (!player) return null;
-
-    this.playersById.delete(id);
-    this.idBySocketId.delete(socketId);
-    this.idByReconnectToken.delete(player.reconnectToken);
-    return this.toPublicState(player);
+    const player = this.kick(id);
+    return player ? this.toPublicState(player) : null;
   }
 
   updateInput(
@@ -426,7 +749,7 @@ export class PlayerRegistry {
     receivedAt: number = Date.now()
   ): boolean {
     const player = this.playersById.get(playerId);
-    if (!player || !player.connected) return false;
+    if (!player || !player.connected || !player.seated) return false;
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
     if (seq < player.lastInputSeq) return false;
 
@@ -509,10 +832,32 @@ export class PlayerRegistry {
     return this.playersById.values();
   }
 
+  getActiveInternal(): InternalPlayer[] {
+    return Array.from(this.playersById.values())
+      .filter((p) => p.seated && p.activeSlotIndex !== null)
+      .sort((a, b) => (a.activeSlotIndex ?? a.slotIndex) - (b.activeSlotIndex ?? b.slotIndex));
+  }
+
   listPlayers(): PlayerPublicState[] {
     return Array.from(this.playersById.values())
       .sort((a, b) => a.slotIndex - b.slotIndex)
       .map((player) => this.toPublicState(player));
+  }
+
+  listActivePlayers(): PlayerPublicState[] {
+    return this.getActiveInternal().map((player) => this.toPublicState(player));
+  }
+
+  findLeaderCandidate(): InternalPlayer | null {
+    const humans = Array.from(this.playersById.values()).filter(
+      (p) => !p.isBot && p.connected
+    );
+    if (humans.length === 0) return null;
+    humans.sort((a, b) => {
+      if (a.seated !== b.seated) return a.seated ? -1 : 1;
+      return (a.activeSlotIndex ?? a.slotIndex) - (b.activeSlotIndex ?? b.slotIndex);
+    });
+    return humans[0] ?? null;
   }
 
   connectedCount(): number {

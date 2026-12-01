@@ -1,0 +1,233 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+interface ScreenOrientationWithLock {
+  lock?: (orientation: 'landscape' | 'portrait' | 'any') => Promise<void>;
+  unlock?: () => void;
+}
+
+export interface PhoneGuardsState {
+  wakeLockSupported: boolean;
+  wakeLockActive: boolean;
+  isFullscreen: boolean;
+  orientationLocked: boolean;
+  isPortrait: boolean;
+  enterLockdown: (orientation?: 'landscape' | 'any') => Promise<void>;
+  exitLockdown: () => Promise<void>;
+  toggleLockdown: (orientation?: 'landscape' | 'any') => Promise<void>;
+}
+
+/**
+ * Mitigates mobile controller quirks:
+ * - Screen Wake Lock (`navigator.wakeLock`) with auto re-acquire on tab resume
+ * - Fullscreen + `screen.orientation.lock` inside user gestures
+ * - Accidental pinch-zoom, long-press context menus, and rubber-band scrolling
+ */
+export function usePhoneGuards(options: {
+  active: boolean;
+  strictTouchLock: boolean;
+}): PhoneGuardsState {
+  const { active, strictTouchLock } = options;
+
+  const wakeSentinelRef = useRef<WakeLockSentinel | null>(null);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const [orientationLocked, setOrientationLocked] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(orientation: portrait)').matches
+      : false
+  );
+
+  const wakeLockSupported =
+    typeof navigator !== 'undefined' &&
+    'wakeLock' in navigator &&
+    typeof navigator.wakeLock?.request === 'function';
+
+  const requestWakeLock = useCallback(async () => {
+    if (!active || !wakeLockSupported || document.visibilityState !== 'visible') return;
+    if (wakeSentinelRef.current && !wakeSentinelRef.current.released) return;
+    try {
+      const sentinel = await navigator.wakeLock.request('screen');
+      wakeSentinelRef.current = sentinel;
+      setWakeLockActive(true);
+      sentinel.addEventListener('release', () => {
+        if (wakeSentinelRef.current === sentinel) {
+          wakeSentinelRef.current = null;
+        }
+        setWakeLockActive(false);
+      });
+    } catch {
+      setWakeLockActive(false);
+    }
+  }, [active, wakeLockSupported]);
+
+  const releaseWakeLock = useCallback(async () => {
+    const current = wakeSentinelRef.current;
+    wakeSentinelRef.current = null;
+    setWakeLockActive(false);
+    if (current && !current.released) {
+      try {
+        await current.release();
+      } catch {
+        // Ignore already released sentinel
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!active) {
+      void releaseWakeLock();
+      return;
+    }
+
+    void requestWakeLock();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void requestWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      void releaseWakeLock();
+    };
+  }, [active, releaseWakeLock, requestWakeLock]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(orientation: portrait)');
+    const sync = () => setIsPortrait(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleFsChange = () => {
+      const nextFs = Boolean(document.fullscreenElement);
+      setIsFullscreen(nextFs);
+      if (!nextFs) {
+        setOrientationLocked(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
+
+  // Block accidental long-press menus, iOS pinch-zoom gestures, and background rubber-band scroll
+  useEffect(() => {
+    if (!active) return;
+
+    const handleContextMenu = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      e.preventDefault();
+    };
+
+    const handleGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (!strictTouchLock) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-scrollable="true"], input, textarea, select')) return;
+      e.preventDefault();
+    };
+
+    window.addEventListener('contextmenu', handleContextMenu);
+    window.addEventListener('gesturestart', handleGesture as EventListener);
+    window.addEventListener('gesturechange', handleGesture as EventListener);
+    document.addEventListener('touchmove', handleTouchMove, { passive: false });
+
+    return () => {
+      window.removeEventListener('contextmenu', handleContextMenu);
+      window.removeEventListener('gesturestart', handleGesture as EventListener);
+      window.removeEventListener('gesturechange', handleGesture as EventListener);
+      document.removeEventListener('touchmove', handleTouchMove);
+    };
+  }, [active, strictTouchLock]);
+
+  const enterLockdown = useCallback(
+    async (orientation: 'landscape' | 'any' = 'landscape') => {
+      await requestWakeLock();
+      const root = document.documentElement;
+      if (!document.fullscreenElement && typeof root.requestFullscreen === 'function') {
+        try {
+          await root.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+          setIsFullscreen(true);
+        } catch {
+          try {
+            await root.requestFullscreen();
+            setIsFullscreen(true);
+          } catch {
+            // Browser denied fullscreen; continue gracefully
+          }
+        }
+      }
+
+      const orientApi = (screen?.orientation ?? null) as ScreenOrientationWithLock | null;
+      if (orientation === 'landscape' && orientApi && typeof orientApi.lock === 'function') {
+        try {
+          await orientApi.lock('landscape');
+          setOrientationLocked(true);
+        } catch {
+          setOrientationLocked(false);
+        }
+      }
+    },
+    [requestWakeLock]
+  );
+
+  const exitLockdown = useCallback(async () => {
+    const orientApi = (screen?.orientation ?? null) as ScreenOrientationWithLock | null;
+    if (orientApi && typeof orientApi.unlock === 'function') {
+      try {
+        orientApi.unlock();
+      } catch {
+        // Ignore unsupported unlock
+      }
+    }
+    setOrientationLocked(false);
+
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // Ignore exit error
+      }
+    }
+    setIsFullscreen(false);
+  }, []);
+
+  const toggleLockdown = useCallback(
+    async (orientation: 'landscape' | 'any' = 'landscape') => {
+      if (isFullscreen || orientationLocked) {
+        await exitLockdown();
+      } else {
+        await enterLockdown(orientation);
+      }
+    },
+    [enterLockdown, exitLockdown, isFullscreen, orientationLocked]
+  );
+
+  useEffect(() => {
+    if (!active && (isFullscreen || orientationLocked)) {
+      void exitLockdown();
+    }
+  }, [active, exitLockdown, isFullscreen, orientationLocked]);
+
+  return {
+    wakeLockSupported,
+    wakeLockActive,
+    isFullscreen,
+    orientationLocked,
+    isPortrait,
+    enterLockdown,
+    exitLockdown,
+    toggleLockdown,
+  };
+}

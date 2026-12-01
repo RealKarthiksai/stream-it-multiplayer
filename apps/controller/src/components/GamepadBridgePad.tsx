@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { triggerTactile } from '../utils/tactile.js';
 import { VirtualJoystick } from './VirtualJoystick.js';
 
 interface GamepadBridgePadProps {
@@ -39,8 +40,8 @@ export function GamepadBridgePad({
       buttonsRef.current = { ...buttonsRef.current, [name]: pressed };
       setActiveBtns(buttonsRef.current);
       emitState();
-      if (pressed && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(10);
+      if (pressed) {
+        triggerTactile('light');
       }
     },
     [emitState]

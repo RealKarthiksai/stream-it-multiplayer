@@ -456,7 +456,7 @@ export class KombatSimulation implements GameSimulation {
       executed: false,
     };
 
-    const all = this.registry.listPlayers();
+    const all = this.registry.listActivePlayers();
     const p1 = all[0];
     const p2 = all[1];
     this.fighters = [];
@@ -676,8 +676,8 @@ export class KombatSimulation implements GameSimulation {
       return false;
     }
 
-    const dx = reg ? reg.inputDx : fighter.aiInputDx;
-    const dy = reg ? reg.inputDy : fighter.aiInputDy;
+    const dx = fighter.isVirtualCpu ? fighter.aiInputDx : reg?.inputDx ?? 0;
+    const dy = fighter.isVirtualCpu ? fighter.aiInputDy : reg?.inputDy ?? 0;
     const move = this.resolveDirectionalMove(fighter, action, dx, dy);
     if (!move) return false;
 

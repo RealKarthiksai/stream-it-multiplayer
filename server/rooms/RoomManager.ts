@@ -3,51 +3,88 @@ import {
   ARENA_HEIGHT,
   ARENA_PADDING,
   ARENA_WIDTH,
+  GAME_CATALOG,
   PLAYER_RADIUS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   getGameDefinition,
+  type ConsoleCategory,
+  type ConsoleScreen,
+  type ConsoleState,
   type GameId,
   type GameSnapshot,
+  type RemotePolicy,
   type RoomPhase,
   type RoomPublicState,
+  type TransportProtocol,
 } from '../../shared/types/index.js';
+import type { ConsoleNavDirection, PlayerSlotActionKind } from '../../shared/events/index.js';
 import { getModeRules } from '../../shared/game/layouts.js';
 import { ArenaSimulation } from '../game/ArenaSimulation.js';
+import { BlitzSimulation } from '../game/BlitzSimulation.js';
 import { GamepadBridgeSimulation } from '../game/GamepadBridgeSimulation.js';
 import { KombatSimulation } from '../game/KombatSimulation.js';
+import { MoleSimulation } from '../game/MoleSimulation.js';
 import { RaidSimulation } from '../game/RaidSimulation.js';
 import { SmashSimulation } from '../game/SmashSimulation.js';
+import { TableSimulation } from '../game/TableSimulation.js';
 import type { GameSimulation } from '../game/types.js';
 import {
   buildJoinUrl,
+  buildTrustUrl,
   discoverLanInterfaces,
   generateJoinQrDataUrl,
   isForbiddenHostIp,
   isValidIpv4,
   pickPrimaryLanIp,
 } from '../networking/networkDiscovery.js';
+import type { PartyRuntime } from '../party/PartyRuntime.js';
 import { PlayerRegistry } from '../players/PlayerRegistry.js';
+
+const HOST_GONE_LIMIT_MS = 30 * 60_000;
+const IDLE_LIMIT_MS = 6 * 60 * 60_000;
+const CONSOLE_CATEGORIES: readonly ConsoleCategory[] = ['all', 'party', 'action', 'arcade'];
+const CONSOLE_SCREENS: readonly ConsoleScreen[] = ['library', 'slots', 'controls', 'settings'];
+
+function getCatalogForCategory(category: ConsoleCategory) {
+  if (category === 'all') return GAME_CATALOG;
+  return GAME_CATALOG.filter((g) => g.consoleCategory === category);
+}
 
 export interface ManagedRoom {
   roomCode: string;
   gameId: GameId;
   maxPlayers: number;
+  consoleMode: boolean;
+  console: ConsoleState;
   hostSocketId: string;
   hostToken: string;
   hostConnected: boolean;
+  /** Monotonic time the host screen dropped; null while connected. */
+  hostGoneAt: number | null;
+  lastActivityAt: number;
   phase: RoomPhase;
   selectedHostIp: string | null;
+  protocol: TransportProtocol;
+  trustUrl: string | null;
   joinUrl: string | null;
   qrDataUrl: string | null;
   players: PlayerRegistry;
   simulation: GameSimulation;
+  /** Created by the first party started in this room; keeps the evening's standings. */
+  party: PartyRuntime | null;
   lastStepAtPerf: number;
 }
 
 function createSimulationForGame(players: PlayerRegistry, gameId: GameId): GameSimulation {
   const def = getGameDefinition(gameId);
   switch (def.modeKind) {
+    case 'blitz':
+      return new BlitzSimulation(players, gameId);
+    case 'table':
+      return new TableSimulation(players, gameId);
+    case 'mole':
+      return new MoleSimulation(players, gameId);
     case 'kombat':
       return new KombatSimulation(players, gameId);
     case 'smash':
@@ -66,10 +103,20 @@ export class RoomManager {
   private readonly rooms = new Map<string, ManagedRoom>();
   private readonly roomCodeBySocket = new Map<string, string>();
   private readonly port: number;
+  private readonly httpsPort: number | null;
+  private readonly defaultProtocol: TransportProtocol;
   private readonly explicitPrimaryIp?: string;
 
-  constructor(options: { port: number; primaryIp?: string }) {
+  constructor(options: {
+    port: number;
+    httpsPort?: number | null;
+    defaultProtocol?: TransportProtocol;
+    primaryIp?: string;
+  }) {
     this.port = options.port;
+    this.httpsPort = options.httpsPort ?? null;
+    this.defaultProtocol =
+      options.defaultProtocol === 'https' && this.httpsPort !== null ? 'https' : 'http';
     this.explicitPrimaryIp = options.primaryIp;
   }
 
@@ -106,10 +153,17 @@ export class RoomManager {
     if (!room.selectedHostIp) {
       room.joinUrl = null;
       room.qrDataUrl = null;
+      room.trustUrl = null;
       return;
     }
-    room.joinUrl = buildJoinUrl(room.selectedHostIp, this.port, room.roomCode);
+    const useHttps = room.protocol === 'https' && this.httpsPort !== null;
+    const protocol: TransportProtocol = useHttps ? 'https' : 'http';
+    const activePort = useHttps ? this.httpsPort! : this.port;
+    room.protocol = protocol;
+    room.joinUrl = buildJoinUrl(room.selectedHostIp, activePort, room.roomCode, protocol);
     room.qrDataUrl = await generateJoinQrDataUrl(room.joinUrl);
+    room.trustUrl =
+      this.httpsPort !== null ? buildTrustUrl(room.selectedHostIp, this.port, room.roomCode) : null;
   }
 
   toPublicState(room: ManagedRoom): RoomPublicState {
@@ -125,9 +179,16 @@ export class RoomManager {
       phase: room.phase,
       hostConnected: room.hostConnected,
       selectedHostIp: room.selectedHostIp,
+      protocol: room.protocol,
+      httpPort: this.port,
+      httpsPort: this.httpsPort,
+      trustUrl: room.trustUrl,
       joinUrl: room.joinUrl,
       qrDataUrl: room.qrDataUrl,
       maxPlayers: room.maxPlayers,
+      consoleMode: room.consoleMode,
+      roomCapacity: room.players.getRoomCapacity(),
+      console: { ...room.console },
       players,
       connectedCount: room.players.connectedCount(),
       tick: room.simulation.getTick(),
@@ -145,6 +206,8 @@ export class RoomManager {
       modeKind: game.modeKind,
       arenaLabel: game.arenaLabel,
       phase: room.phase,
+      paused: room.console.paused,
+      console: { ...room.console },
       tick: room.simulation.getTick(),
       serverTime: Date.now(),
       scoreLimit: rules.scoreLimit,
@@ -160,7 +223,7 @@ export class RoomManager {
       },
       obstacles: room.simulation.getObstacles(),
       projectiles: room.simulation.getProjectiles(),
-      players: room.players.listPlayers(),
+      players: room.players.listActivePlayers(),
     };
     room.simulation.populateSnapshot?.(snapshot);
     return snapshot;
@@ -170,6 +233,8 @@ export class RoomManager {
     hostSocketId: string;
     preferredIp?: string;
     gameId?: GameId;
+    protocol?: TransportProtocol;
+    consoleMode?: boolean;
   }): Promise<{ room: RoomPublicState; hostToken: string; managed: ManagedRoom }> {
     const previousCode = this.roomCodeBySocket.get(params.hostSocketId);
     if (previousCode) {
@@ -179,25 +244,48 @@ export class RoomManager {
       }
     }
 
+    const consoleMode = Boolean(params.consoleMode);
     const game = getGameDefinition(params.gameId);
     const roomCode = this.generateUniqueRoomCode();
     const hostToken = crypto.randomBytes(24).toString('hex');
-    const players = new PlayerRegistry(game.maxPlayers, game.id);
+    const players = new PlayerRegistry(game.maxPlayers, game.id, consoleMode);
     const simulation = createSimulationForGame(players, game.id);
+    const desiredProtocol: TransportProtocol =
+      (params.protocol ?? this.defaultProtocol) === 'https' && this.httpsPort !== null
+        ? 'https'
+        : 'http';
 
     const managed: ManagedRoom = {
       roomCode,
       gameId: game.id,
       maxPlayers: game.maxPlayers,
+      consoleMode,
+      console: {
+        enabled: consoleMode,
+        screen: 'library',
+        category: 'all',
+        focusedGameId: game.id,
+        leaderPlayerId: null,
+        remotePolicy: 'leader',
+        quickMenuOpen: false,
+        paused: false,
+        launchingGameId: null,
+        bootStartedAt: null,
+      },
       hostSocketId: params.hostSocketId,
       hostToken,
       hostConnected: true,
+      hostGoneAt: null,
+      lastActivityAt: performance.now(),
       phase: 'lobby',
       selectedHostIp: this.resolveInitialHostIp(params.preferredIp),
+      protocol: desiredProtocol,
+      trustUrl: null,
       joinUrl: null,
       qrDataUrl: null,
       players,
       simulation,
+      party: null,
       lastStepAtPerf: performance.now(),
     };
 
@@ -238,7 +326,9 @@ export class RoomManager {
     roomCode: string;
     hostToken: string;
     newHostSocketId: string;
-  }): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+  }):
+    | { ok: true; room: RoomPublicState; managed: ManagedRoom; replacedSocketId: string | null }
+    | { ok: false; error: string } {
     const room = this.getRoom(params.roomCode);
     if (!room) {
       return { ok: false, error: 'Room not found' };
@@ -246,13 +336,38 @@ export class RoomManager {
     if (room.hostToken !== params.hostToken) {
       return { ok: false, error: 'Unauthorized host token' };
     }
-    if (room.hostSocketId && room.hostSocketId !== params.newHostSocketId) {
-      this.roomCodeBySocket.delete(room.hostSocketId);
+    const replacedSocketId =
+      room.hostSocketId && room.hostSocketId !== params.newHostSocketId ? room.hostSocketId : null;
+    if (replacedSocketId) {
+      this.roomCodeBySocket.delete(replacedSocketId);
     }
     room.hostSocketId = params.newHostSocketId;
     room.hostConnected = true;
+    room.hostGoneAt = null;
     this.roomCodeBySocket.set(params.newHostSocketId, room.roomCode);
-    return { ok: true, room: this.toPublicState(room), managed: room };
+    return { ok: true, room: this.toPublicState(room), managed: room, replacedSocketId };
+  }
+
+  markHostGone(room: ManagedRoom, now: number = performance.now()): void {
+    this.roomCodeBySocket.delete(room.hostSocketId);
+    room.hostSocketId = '';
+    room.hostConnected = false;
+    room.hostGoneAt = now;
+  }
+
+  authorizeHost(roomCode: string, hostToken: string, socketId: string): ManagedRoom | null {
+    const room = this.getRoom(roomCode);
+    return room && room.hostSocketId === socketId && room.hostToken === hostToken ? room : null;
+  }
+
+  /** Deletes abandoned rooms. `onExpire` runs first so sockets can be told and detached. */
+  sweep(now: number, onExpire: (room: ManagedRoom) => void = () => undefined): void {
+    for (const room of this.listRooms()) {
+      const hostGone = room.hostGoneAt !== null && now - room.hostGoneAt > HOST_GONE_LIMIT_MS;
+      if (!hostGone && now - room.lastActivityAt <= IDLE_LIMIT_MS) continue;
+      onExpire(room);
+      this.deleteRoom(room.roomCode);
+    }
   }
 
   async selectIp(params: {
@@ -275,24 +390,41 @@ export class RoomManager {
     return { ok: true, room: this.toPublicState(room) };
   }
 
-  selectGame(params: {
+  async setProtocol(params: {
     roomCode: string;
     hostSocketId: string;
     hostToken: string;
-    gameId: GameId;
-  }): { ok: true; room: RoomPublicState } | { ok: false; error: string } {
+    protocol: TransportProtocol;
+  }): Promise<{ ok: true; room: RoomPublicState } | { ok: false; error: string }> {
     const room = this.getRoom(params.roomCode);
     if (!room) return { ok: false, error: 'Room not found' };
     if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
-      return { ok: false, error: 'Only the room host can change the game' };
+      return { ok: false, error: 'Only the room host can change the room protocol' };
     }
+    if (params.protocol === 'https' && this.httpsPort === null) {
+      return {
+        ok: false,
+        error: 'HTTPS listener is unavailable on this server.',
+      };
+    }
+
+    room.protocol = params.protocol;
+    await this.refreshRoomQr(room);
+    return { ok: true, room: this.toPublicState(room) };
+  }
+
+  private applyGameSelection(
+    room: ManagedRoom,
+    gameId: GameId,
+    allowBench: boolean
+  ): { ok: true; room: RoomPublicState } | { ok: false; error: string } {
     if (room.phase !== 'lobby') {
       return { ok: false, error: 'Return to lobby before changing games' };
     }
 
-    const game = getGameDefinition(params.gameId);
+    const game = getGameDefinition(gameId);
     const currentCount = room.players.listPlayers().length;
-    if (currentCount > game.maxPlayers) {
+    if (!allowBench && !room.consoleMode && currentCount > game.maxPlayers) {
       return {
         ok: false,
         error: `${game.name} supports up to ${game.maxPlayers} players, but ${currentCount} have already joined.`,
@@ -302,6 +434,7 @@ export class RoomManager {
     const prevModeKind = getGameDefinition(room.gameId).modeKind;
     room.gameId = game.id;
     room.maxPlayers = game.maxPlayers;
+    room.console.focusedGameId = game.id;
     room.players.setMaxPlayers(game.maxPlayers, game.id);
 
     if (prevModeKind !== game.modeKind) {
@@ -309,7 +442,67 @@ export class RoomManager {
       room.simulation = createSimulationForGame(room.players, game.id);
     }
     room.simulation.setGameId(game.id);
+    this.refreshLeader(room);
     return { ok: true, room: this.toPublicState(room) };
+  }
+
+  refreshLeader(room: ManagedRoom): boolean {
+    const currentId = room.console.leaderPlayerId;
+    if (currentId) {
+      const current = room.players.getInternalById(currentId);
+      if (current && current.connected && !current.isBot) {
+        const hasSeatedHuman = room.players
+          .getActiveInternal()
+          .some((p) => p.connected && !p.isBot);
+        if (current.seated || !hasSeatedHuman) {
+          return false;
+        }
+      }
+    }
+    const candidate = room.players.findLeaderCandidate();
+    const nextId = candidate?.id ?? null;
+    if (nextId !== room.console.leaderPlayerId) {
+      room.console.leaderPlayerId = nextId;
+      return true;
+    }
+    return false;
+  }
+
+  private resolveConsoleActor(roomCode: string, socketId: string, requireLeader: boolean) {
+    const room = this.getRoom(roomCode);
+    if (!room) return { ok: false as const, error: 'Room not found' };
+    const isHost = room.hostSocketId === socketId;
+    const player = room.players.getPlayerBySocket(socketId);
+    const isLeader = Boolean(player && !player.isBot && room.console.leaderPlayerId === player.id);
+
+    if (!isHost) {
+      if (!player || player.isBot || !player.connected) {
+        return { ok: false as const, error: 'Only connected console players can use remote actions.' };
+      }
+      if (requireLeader && room.console.remotePolicy === 'leader' && !isLeader) {
+        return {
+          ok: false as const,
+          error: 'Only Console Leader (P1) can control menus right now.',
+        };
+      }
+    }
+
+    return { ok: true as const, room, player, isHost, isLeader };
+  }
+
+  selectGame(params: {
+    roomCode: string;
+    hostSocketId: string;
+    hostToken: string;
+    gameId: GameId;
+    allowBench?: boolean;
+  }): { ok: true; room: RoomPublicState } | { ok: false; error: string } {
+    const room = this.getRoom(params.roomCode);
+    if (!room) return { ok: false, error: 'Room not found' };
+    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+      return { ok: false, error: 'Only the room host can change the game' };
+    }
+    return this.applyGameSelection(room, params.gameId, Boolean(params.allowBench));
   }
 
   addBot(params: {
@@ -356,6 +549,41 @@ export class RoomManager {
     return { ok: true, room: this.toPublicState(room) };
   }
 
+  private applyPhaseTransition(
+    room: ManagedRoom,
+    phase: RoomPhase,
+    resetPositions: boolean
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } {
+    room.phase = phase;
+    room.lastStepAtPerf = performance.now();
+    room.console.paused = false;
+    room.console.quickMenuOpen = false;
+    if (phase !== 'playing') {
+      room.console.launchingGameId = null;
+      room.console.bootStartedAt = null;
+    }
+
+    if (phase === 'lobby' && room.consoleMode) {
+      room.players.reallocateActiveSeats();
+      this.refreshLeader(room);
+    }
+
+    if (resetPositions) {
+      room.simulation.resetPlayerPositions();
+      room.simulation.resetTick();
+    } else if (phase !== 'playing') {
+      room.simulation.onMatchEnd?.();
+      for (const player of room.players.getAllInternal()) {
+        player.inputDx = 0;
+        player.inputDy = 0;
+        player.vx = 0;
+        player.vy = 0;
+      }
+    }
+
+    return { ok: true, room: this.toPublicState(room), managed: room };
+  }
+
   transitionPhase(params: {
     roomCode: string;
     hostSocketId: string;
@@ -368,18 +596,325 @@ export class RoomManager {
     if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
       return { ok: false, error: 'Only the room host can control the game state' };
     }
+    room.console.launchingGameId = null;
+    room.console.bootStartedAt = null;
+    return this.applyPhaseTransition(room, params.phase, Boolean(params.resetPositions));
+  }
 
-    room.phase = params.phase;
+  navigateConsole(
+    roomCode: string,
+    socketId: string,
+    dir: ConsoleNavDirection
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, true);
+    if (!auth.ok) return auth;
+    const { room } = auth;
+
+    if (room.phase === 'playing') {
+      if (dir === 'back' && room.console.quickMenuOpen) {
+        room.console.quickMenuOpen = false;
+        room.console.paused = false;
+        room.lastStepAtPerf = performance.now();
+        return { ok: true, room: this.toPublicState(room), managed: room };
+      }
+      return { ok: false, error: 'Use PS Home quick menu during gameplay.' };
+    }
+
+    if (room.phase === 'ended') {
+      if (dir === 'confirm') {
+        const res = this.applyPhaseTransition(room, 'playing', true);
+        return res;
+      }
+      if (dir === 'back') {
+        room.console.screen = 'library';
+        return this.applyPhaseTransition(room, 'lobby', true);
+      }
+      return { ok: true, room: this.toPublicState(room), managed: room };
+    }
+
+    const catalog = getCatalogForCategory(room.console.category);
+    if (dir === 'left' || dir === 'right') {
+      if (room.console.screen === 'library' && catalog.length > 0) {
+        const idx = catalog.findIndex((g) => g.id === room.console.focusedGameId);
+        const curIdx = idx >= 0 ? idx : 0;
+        const delta = dir === 'right' ? 1 : -1;
+        const nextIdx = (curIdx + delta + catalog.length) % catalog.length;
+        room.console.focusedGameId = catalog[nextIdx]!.id;
+      } else {
+        const sIdx = CONSOLE_SCREENS.indexOf(room.console.screen);
+        const delta = dir === 'right' ? 1 : -1;
+        room.console.screen =
+          CONSOLE_SCREENS[(sIdx + delta + CONSOLE_SCREENS.length) % CONSOLE_SCREENS.length]!;
+      }
+      return { ok: true, room: this.toPublicState(room), managed: room };
+    }
+
+    if (dir === 'up' || dir === 'down') {
+      if (room.console.screen === 'library') {
+        const cIdx = CONSOLE_CATEGORIES.indexOf(room.console.category);
+        const delta = dir === 'down' ? 1 : -1;
+        const nextCat =
+          CONSOLE_CATEGORIES[(cIdx + delta + CONSOLE_CATEGORIES.length) % CONSOLE_CATEGORIES.length]!;
+        room.console.category = nextCat;
+        const nextCatalog = getCatalogForCategory(nextCat);
+        if (nextCatalog.length > 0 && !nextCatalog.some((g) => g.id === room.console.focusedGameId)) {
+          room.console.focusedGameId = nextCatalog[0]!.id;
+        }
+      } else if (dir === 'up') {
+        room.console.screen = 'library';
+      }
+      return { ok: true, room: this.toPublicState(room), managed: room };
+    }
+
+    if (dir === 'confirm') {
+      if (room.console.screen === 'library' && room.console.focusedGameId !== room.gameId) {
+        const staged = this.applyGameSelection(room, room.console.focusedGameId, true);
+        if (!staged.ok) return staged;
+        room.console.screen = 'slots';
+        return { ok: true, room: staged.room, managed: room };
+      }
+      return this.launchConsoleGame(roomCode, socketId, {
+        gameId: room.console.focusedGameId,
+        skipSplash: true,
+      });
+    }
+
+    if (dir === 'back') {
+      room.console.screen = 'library';
+      return { ok: true, room: this.toPublicState(room), managed: room };
+    }
+
+    return { ok: true, room: this.toPublicState(room), managed: room };
+  }
+
+  setConsoleScreen(
+    roomCode: string,
+    socketId: string,
+    payload: { screen?: ConsoleScreen; category?: ConsoleCategory; focusedGameId?: GameId }
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, true);
+    if (!auth.ok) return auth;
+    const { room } = auth;
+    if (payload.category !== undefined) {
+      room.console.category = payload.category;
+      const list = getCatalogForCategory(payload.category);
+      if (list.length > 0 && !list.some((g) => g.id === room.console.focusedGameId)) {
+        room.console.focusedGameId = list[0]!.id;
+      }
+    }
+    if (payload.focusedGameId !== undefined) {
+      room.console.focusedGameId = payload.focusedGameId;
+    }
+    if (payload.screen !== undefined) {
+      room.console.screen = payload.screen;
+    }
+    return { ok: true, room: this.toPublicState(room), managed: room };
+  }
+
+  stageConsoleGame(
+    roomCode: string,
+    socketId: string,
+    gameId: GameId
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, true);
+    if (!auth.ok) return auth;
+    const { room } = auth;
+    if (room.phase !== 'lobby') {
+      this.applyPhaseTransition(room, 'lobby', true);
+    }
+    const res = this.applyGameSelection(room, gameId, true);
+    if (!res.ok) return res;
+    return { ok: true, room: res.room, managed: room };
+  }
+
+  launchConsoleGame(
+    roomCode: string,
+    socketId: string,
+    options: { gameId?: GameId; skipSplash?: boolean }
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, true);
+    if (!auth.ok) return auth;
+    const { room } = auth;
+
+    const targetGameId = options.gameId ?? room.console.focusedGameId ?? room.gameId;
+    if (room.phase !== 'lobby') {
+      this.applyPhaseTransition(room, 'lobby', true);
+    }
+    if (targetGameId !== room.gameId) {
+      const staged = this.applyGameSelection(room, targetGameId, true);
+      if (!staged.ok) return staged;
+    }
+
+    if (room.players.getActiveInternal().length === 0) {
+      return { ok: false, error: 'Seat at least 1 player or AI bot before launching.' };
+    }
+
+    const res = this.applyPhaseTransition(room, 'playing', true);
+    if (!options.skipSplash) {
+      room.console.launchingGameId = room.gameId;
+      room.console.bootStartedAt = Date.now();
+    }
+    return { ok: true, room: this.toPublicState(room), managed: room };
+  }
+
+  completeBootSplash(room: ManagedRoom, nowWall: number = Date.now()): boolean {
+    if (!room.console.launchingGameId || room.console.bootStartedAt === null) return false;
+    if (nowWall - room.console.bootStartedAt < 1100) return false;
+    room.console.launchingGameId = null;
+    room.console.bootStartedAt = null;
     room.lastStepAtPerf = performance.now();
-    if (params.resetPositions) {
-      room.simulation.resetPlayerPositions();
-      room.simulation.resetTick();
-    } else if (params.phase !== 'playing') {
-      for (const player of room.players.getAllInternal()) {
-        player.inputDx = 0;
-        player.inputDy = 0;
-        player.vx = 0;
-        player.vy = 0;
+    return true;
+  }
+
+  setQuickMenu(
+    roomCode: string,
+    socketId: string,
+    open: boolean
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, true);
+    if (!auth.ok) return auth;
+    const { room } = auth;
+    if (room.phase !== 'playing') {
+      return { ok: false, error: 'Pause menu is only available during gameplay.' };
+    }
+    room.console.quickMenuOpen = open;
+    room.console.paused = open;
+    room.lastStepAtPerf = performance.now();
+    if (!open) {
+      const now = Date.now();
+      for (const p of room.players.getActiveInternal()) {
+        p.lastInputReceivedAt = now;
+      }
+    }
+    return { ok: true, room: this.toPublicState(room), managed: room };
+  }
+
+  returnConsoleHome(
+    roomCode: string,
+    socketId: string,
+    targetScreen: ConsoleScreen = 'library'
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, true);
+    if (!auth.ok) return auth;
+    const { room } = auth;
+    room.console.screen = targetScreen;
+    return this.applyPhaseTransition(room, 'lobby', true);
+  }
+
+  rematchConsoleGame(
+    roomCode: string,
+    socketId: string
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, true);
+    if (!auth.ok) return auth;
+    const { room } = auth;
+    if (room.players.getActiveInternal().length === 0) {
+      return { ok: false, error: 'Seat at least 1 player before starting.' };
+    }
+    return this.applyPhaseTransition(room, 'playing', true);
+  }
+
+  setConsolePolicy(
+    roomCode: string,
+    socketId: string,
+    remotePolicy: RemotePolicy
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, true);
+    if (!auth.ok) return auth;
+    const { room, isHost, isLeader } = auth;
+    if (!isHost && !isLeader) {
+      return { ok: false, error: 'Only Console Leader or Host can change remote permissions.' };
+    }
+    room.console.remotePolicy = remotePolicy;
+    return { ok: true, room: this.toPublicState(room), managed: room };
+  }
+
+  transferLeader(
+    roomCode: string,
+    socketId: string,
+    targetPlayerId: string
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, true);
+    if (!auth.ok) return auth;
+    const { room, isHost, isLeader } = auth;
+    if (!isHost && !isLeader) {
+      return { ok: false, error: 'Only Console Leader or Host can transfer the Crown.' };
+    }
+    const target = room.players.getInternalById(targetPlayerId);
+    if (!target || target.isBot || !target.connected) {
+      return { ok: false, error: 'Crown target must be a connected human player.' };
+    }
+    room.console.leaderPlayerId = target.id;
+    return { ok: true, room: this.toPublicState(room), managed: room };
+  }
+
+  handleSlotAction(
+    roomCode: string,
+    socketId: string,
+    payload: {
+      action: PlayerSlotActionKind;
+      targetSlotIndex?: number;
+      targetPlayerId?: string;
+    }
+  ): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+    const auth = this.resolveConsoleActor(roomCode, socketId, false);
+    if (!auth.ok) return auth;
+    const { room, player, isHost, isLeader } = auth;
+    const actorId = player?.id ?? '';
+    const hasControl = isHost || isLeader || room.console.remotePolicy === 'open';
+
+    if (room.phase === 'playing') {
+      return {
+        ok: false,
+        error: 'Pause to Slots before changing seats during an active match.',
+      };
+    }
+
+    switch (payload.action) {
+      case 'ready': {
+        if (!player) return { ok: false, error: 'Host cannot toggle player ready.' };
+        room.players.setReady(player.id);
+        break;
+      }
+      case 'claim': {
+        if (!player || payload.targetSlotIndex === undefined) {
+          return { ok: false, error: 'Choose an active seat to claim.' };
+        }
+        const res = room.players.claimActiveSlot(player.id, payload.targetSlotIndex, hasControl);
+        if (!res.ok) return res;
+        this.refreshLeader(room);
+        break;
+      }
+      case 'swap': {
+        if (!player || !payload.targetPlayerId) {
+          return { ok: false, error: 'Choose a player to swap seats with.' };
+        }
+        const res = room.players.swapActiveSlots(player.id, payload.targetPlayerId, hasControl);
+        if (!res.ok) return res;
+        this.refreshLeader(room);
+        break;
+      }
+      case 'bench': {
+        const res = room.players.moveToBench(actorId, payload.targetPlayerId, hasControl);
+        if (!res.ok) return res;
+        this.refreshLeader(room);
+        break;
+      }
+      case 'add_bot_slot': {
+        if (!hasControl) return { ok: false, error: 'Only Console Leader can add bots.' };
+        const res = room.players.addBot(payload.targetSlotIndex);
+        if (!res.ok) return res;
+        break;
+      }
+      case 'remove_slot': {
+        if (!hasControl) return { ok: false, error: 'Only Console Leader can remove slots.' };
+        const occupant = room.players.removeSlotOccupant({
+          targetSlotIndex: payload.targetSlotIndex,
+          targetPlayerId: payload.targetPlayerId,
+        });
+        if (!occupant) return { ok: false, error: 'Slot is already empty.' };
+        this.refreshLeader(room);
+        break;
       }
     }
 

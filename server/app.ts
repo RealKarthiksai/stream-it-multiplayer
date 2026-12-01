@@ -1,30 +1,64 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express, { type Express } from 'express';
+import express, { type Express, type RequestHandler } from 'express';
 import { Server as SocketIOServer } from 'socket.io';
 import type { ViteDevServer } from 'vite';
 import type { ClientToServerEvents, ServerToClientEvents } from '../shared/events/index.js';
 import {
+  ConsoleLaunchGameSchema,
+  ConsoleNavigateSchema,
+  ConsoleQuickMenuSchema,
+  ConsoleRematchSchema,
+  ConsoleReturnHomeSchema,
+  ConsoleSetPolicySchema,
+  ConsoleSetScreenSchema,
+  ConsoleStageGameSchema,
+  ConsoleTransferLeaderSchema,
   HostBotActionSchema,
   HostCreateRoomSchema,
   HostRoomActionSchema,
   HostSelectGameSchema,
   HostSelectIpSchema,
+  HostSetProtocolSchema,
   PlayerActionSchema,
   PlayerCrowdVoteSchema,
   PlayerInputSchema,
   PlayerJoinSchema,
   PlayerLeaveSchema,
   PlayerPadStateSchema,
+  PlayerPartyActionSchema,
   PlayerSelectLoadoutSchema,
+  PlayerSlotActionSchema,
+  PlayerUpdateMappingSchema,
   RoomCodeSchema,
+  RtcIceSchema,
+  RtcOfferSchema,
 } from '../shared/schemas/index.js';
-import { TICK_INTERVAL_MS, getGameDefinition } from '../shared/types/index.js';
-import { RoomManager } from './rooms/RoomManager.js';
-import { discoverLanInterfaces, pickPrimaryLanIp } from './networking/networkDiscovery.js';
+import { TICK_INTERVAL_MS, getGameDefinition, type TransportProtocol } from '../shared/types/index.js';
+import { RoomManager, type ManagedRoom } from './rooms/RoomManager.js';
+import {
+  buildTrustUrl,
+  discoverLanInterfaces,
+  generateJoinQrDataUrl,
+  pickPrimaryLanIp,
+} from './networking/networkDiscovery.js';
+import { describeError } from './networking/describeError.js';
 import { ServerLogger } from './networking/logger.js';
+import { createSafeOn } from './networking/safeHandlers.js';
+import {
+  LocalTlsCertManager,
+  getDefaultCertDir,
+  type TlsCertBundle,
+} from './networking/tlsCertManager.js';
+import { renderTrustSetupHtml } from './networking/trustPageHtml.js';
+import { getBridgeCapabilitySummary } from './bridge/WindowsGamepadBridge.js';
+import { WebRtcPeerManager } from './net/WebRtcPeerManager.js';
+import { registerPartyHandlers } from './party/partyHandlers.js';
+import { createPartyRegistry } from './party/registry.js';
+import type { AnyGameModule } from './party/types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(
@@ -32,8 +66,30 @@ const PROJECT_ROOT = path.resolve(
   __dirname.includes(`${path.sep}dist${path.sep}`) ? '../../..' : '..'
 );
 
+const SEAT_SWEEP_MS = 1_000;
+const SEAT_GRACE_IDLE_MS = 90_000;
+const SEAT_GRACE_IN_PLAY_MS = 180_000;
+const ROOM_SWEEP_MS = 60_000;
+const MAX_PACKET_BYTES = 131_072;
+const PARTY_RUNNING = { ok: false as const, error: 'End the party first.' };
+
+function isLoopback(address: string | undefined): boolean {
+  return /^(::1|(::ffff:)?127(\.\d{1,3}){3})$/.test(address ?? '');
+}
+
+const loopbackOnly: RequestHandler = (req, res, next) => {
+  if (isLoopback(req.socket.remoteAddress)) next();
+  else res.status(403).json({ error: 'Only available on the host computer' });
+};
+
 export interface CreateGameServerOptions {
   port?: number;
+  httpsPort?: number;
+  enableHttps?: boolean;
+  defaultProtocol?: TransportProtocol;
+  certDir?: string;
+  resourcesDir?: string;
+  dataDir?: string;
   host?: string;
   primaryIp?: string;
   allowPortFallback?: boolean;
@@ -41,10 +97,13 @@ export interface CreateGameServerOptions {
   serveStatic?: boolean;
   silentLogs?: boolean;
   logFilePath?: string | null;
+  /** Test-only: extra party games and a faster party clock. */
+  extraPartyGames?: readonly AnyGameModule[];
+  partyTimeScale?: number;
 }
 
 async function listenWithFallback(
-  httpServer: http.Server,
+  server: http.Server | https.Server,
   requestedPort: number,
   host: string,
   allowFallback: boolean
@@ -56,16 +115,17 @@ async function listenWithFallback(
     try {
       await new Promise<void>((resolve, reject) => {
         const onError = (err: NodeJS.ErrnoException) => {
-          httpServer.off('error', onError);
+          server.off('error', onError);
           reject(err);
         };
-        httpServer.once('error', onError);
-        httpServer.listen(candidate, host, () => {
-          httpServer.off('error', onError);
+        server.once('error', onError);
+        server.listen(candidate, host, () => {
+          server.off('error', onError);
           resolve();
         });
       });
-      return candidate;
+      const boundAddress = server.address();
+      return typeof boundAddress === 'object' && boundAddress ? boundAddress.port : candidate;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'EADDRINUSE' && attempt + 1 < maxAttempts) {
@@ -81,8 +141,11 @@ async function listenWithFallback(
 export interface RunningGameServer {
   app: Express;
   httpServer: http.Server;
+  httpsServer: https.Server | null;
   io: SocketIOServer<ClientToServerEvents, ServerToClientEvents>;
   port: number;
+  httpsPort: number | null;
+  certBundle: TlsCertBundle | null;
   host: string;
   roomManager: RoomManager;
   logger: ServerLogger;
@@ -92,6 +155,17 @@ export interface RunningGameServer {
 export async function createGameServer(
   options: CreateGameServerOptions = {}
 ): Promise<RunningGameServer> {
+  const resourcesDir = options.resourcesDir
+    ? path.resolve(options.resourcesDir)
+    : process.env.PULSE_RESOURCES_DIR?.trim()
+      ? path.resolve(process.env.PULSE_RESOURCES_DIR.trim())
+      : PROJECT_ROOT;
+  const dataDir = options.dataDir
+    ? path.resolve(options.dataDir)
+    : process.env.PULSE_DATA_DIR?.trim()
+      ? path.resolve(process.env.PULSE_DATA_DIR.trim())
+      : PROJECT_ROOT;
+
   const requestedPort = options.port ?? Number(process.env.PORT || 3000);
   const host = options.host ?? '0.0.0.0';
   const logger = new ServerLogger({
@@ -113,6 +187,7 @@ export async function createGameServer(
     perMessageDeflate: false,
     pingInterval: 5000,
     pingTimeout: 5000,
+    maxHttpBufferSize: MAX_PACKET_BYTES,
   });
 
   await listenWithFallback(
@@ -127,37 +202,190 @@ export async function createGameServer(
   if (requestedPort > 0 && actualPort !== requestedPort) {
     logger.log('PORT_FALLBACK', `Port ${requestedPort} was busy; bound ${actualPort} instead`);
   }
+
+  let httpsServer: https.Server | null = null;
+  let actualHttpsPort: number | null = null;
+  let certManager: LocalTlsCertManager | null = null;
+  let certBundle: TlsCertBundle | null = null;
+  let certError: string | null = null;
+
+  const ensureHttpsSanForIps = (ips: readonly string[]): void => {
+    if (!certManager || !httpsServer) return;
+    try {
+      const next = certManager.ensureCerts(ips);
+      certBundle = next.bundle;
+      if (next.updated) {
+        httpsServer.setSecureContext({
+          key: certBundle.serverKeyPem,
+          cert: certBundle.chainPem,
+        });
+        logger.log('TLS_CERT_UPDATED', 'Updated local TLS SAN certificate for LAN IPs', {
+          sanIps: certBundle.sanIps,
+          fingerprint256: certBundle.caFingerprint256,
+        });
+      }
+    } catch (err) {
+      certError = err instanceof Error ? err.message : String(err);
+      logger.log('TLS_CERT_WARN', `Failed updating LAN SAN cert: ${certError}`);
+    }
+  };
+
+  if (options.enableHttps) {
+    try {
+      const initialInterfaces = discoverLanInterfaces();
+      const initialIps = [
+        ...initialInterfaces.map((item) => item.address),
+        ...(options.primaryIp ? [options.primaryIp] : []),
+      ];
+      certManager = new LocalTlsCertManager(options.certDir ?? getDefaultCertDir(dataDir));
+      const initialCerts = certManager.ensureCerts(initialIps);
+      certBundle = initialCerts.bundle;
+
+      httpsServer = https.createServer(
+        {
+          key: certBundle.serverKeyPem,
+          cert: certBundle.chainPem,
+        },
+        app
+      );
+      httpsServer.on('connection', (tcpSocket) => {
+        const socketWithNoDelay = tcpSocket as typeof tcpSocket & {
+          setNoDelay?: (noDelay?: boolean) => unknown;
+        };
+        if (typeof socketWithNoDelay.setNoDelay === 'function') {
+          socketWithNoDelay.setNoDelay(true);
+        }
+      });
+
+      const requestedHttpsPort = options.httpsPort ?? Number(process.env.HTTPS_PORT || 3443);
+      actualHttpsPort = await listenWithFallback(
+        httpsServer,
+        requestedHttpsPort,
+        host,
+        Boolean(options.allowPortFallback)
+      );
+      io.attach(httpsServer);
+
+      if (requestedHttpsPort > 0 && actualHttpsPort !== requestedHttpsPort) {
+        logger.log(
+          'HTTPS_PORT_FALLBACK',
+          `HTTPS port ${requestedHttpsPort} was busy; bound ${actualHttpsPort} instead`
+        );
+      }
+    } catch (err) {
+      certError = err instanceof Error ? err.message : String(err);
+      logger.log('HTTPS_DISABLED', `Unable to start HTTPS listener: ${certError}`);
+      httpsServer = null;
+      actualHttpsPort = null;
+    }
+  }
+
   const roomManager = new RoomManager({
     port: actualPort,
+    httpsPort: actualHttpsPort,
+    defaultProtocol: options.defaultProtocol ?? (actualHttpsPort !== null ? 'https' : 'http'),
     primaryIp: options.primaryIp,
   });
 
+  const partyGames = createPartyRegistry(options.extraPartyGames);
   const activeMovementState = new Map<string, boolean>();
   const lastLogTimeByRoom = new Map<string, number>();
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', loopbackOnly, (_req, res) => {
     const interfaces = discoverLanInterfaces();
     res.json({
       ok: true,
       port: actualPort,
+      httpsPort: actualHttpsPort,
+      httpsEnabled: actualHttpsPort !== null,
       host,
       uptimeSeconds: Math.round(process.uptime()),
       interfaces,
       primaryIp: options.primaryIp ?? pickPrimaryLanIp(interfaces),
       activeRooms: roomManager.listRooms().length,
+      packaged: process.env.PULSE_PACKAGED === '1',
+      bridge: getBridgeCapabilitySummary(),
     });
   });
 
   app.get('/api/network-interfaces', (req, res) => {
     const forceRefresh = req.query.refresh === '1';
     const interfaces = discoverLanInterfaces(undefined, { forceRefresh });
+    if (interfaces.length > 0) {
+      ensureHttpsSanForIps(interfaces.map((i) => i.address));
+    }
     res.json({
       interfaces,
       primaryIp: options.primaryIp ?? pickPrimaryLanIp(interfaces),
     });
   });
 
-  app.get('/api/logs', (_req, res) => {
+  app.get('/api/tls/status', (_req, res) => {
+    const interfaces = discoverLanInterfaces();
+    const primaryLanIp = options.primaryIp ?? pickPrimaryLanIp(interfaces);
+    res.json({
+      httpsEnabled: actualHttpsPort !== null,
+      httpPort: actualPort,
+      httpsPort: actualHttpsPort,
+      defaultProtocol: actualHttpsPort !== null ? (options.defaultProtocol ?? 'https') : 'http',
+      primaryIp: primaryLanIp,
+      sanIps: certBundle?.sanIps ?? [],
+      caFingerprint256: certBundle?.caFingerprint256 ?? null,
+      validTo: certBundle?.validTo ?? null,
+      caDownloadPath: certBundle ? '/api/tls/ca.crt' : null,
+      trustPath: '/trust',
+      certError,
+    });
+  });
+
+  app.get('/api/tls/ca.crt', (_req, res) => {
+    if (!certBundle) {
+      res.status(404).send('Local TLS CA certificate is not initialized.');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/x-x509-ca-cert');
+    res.setHeader('Content-Disposition', 'attachment; filename="pulse-arena-local-ca.crt"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(certBundle.caCertPem);
+  });
+
+  app.get('/api/tls/trust-qr', async (req, res) => {
+    const interfaces = discoverLanInterfaces();
+    const rawIp = typeof req.query.ip === 'string' ? req.query.ip : undefined;
+    const rawRoom = typeof req.query.room === 'string' ? req.query.room : undefined;
+    const targetIp = rawIp ?? options.primaryIp ?? pickPrimaryLanIp(interfaces);
+    if (!targetIp) {
+      res.status(400).json({ ok: false, error: 'No LAN IPv4 address available' });
+      return;
+    }
+    try {
+      const trustUrl = buildTrustUrl(targetIp, actualPort, rawRoom);
+      const qrDataUrl = await generateJoinQrDataUrl(trustUrl);
+      res.json({ ok: true, trustUrl, qrDataUrl });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/trust', (req, res) => {
+    const interfaces = discoverLanInterfaces();
+    const hostHdr = (req.headers.host ?? '').split(':')[0]?.trim() || null;
+    const fallbackIp = options.primaryIp ?? pickPrimaryLanIp(interfaces);
+    const lanIp = hostHdr && /^\d{1,3}(\.\d{1,3}){3}$/.test(hostHdr) && !hostHdr.startsWith('127.') ? hostHdr : fallbackIp;
+    const rawRoom = typeof req.query.room === 'string' ? req.query.room : null;
+    const parsedRoom = rawRoom ? RoomCodeSchema.safeParse(rawRoom) : null;
+    const html = renderTrustSetupHtml({
+      lanIp,
+      httpPort: actualPort,
+      httpsPort: actualHttpsPort,
+      roomCode: parsedRoom?.success ? parsedRoom.data : null,
+      caFingerprint256: certBundle?.caFingerprint256 ?? null,
+      httpsReady: actualHttpsPort !== null,
+    });
+    res.status(200).set('Content-Type', 'text/html; charset=utf-8').send(html);
+  });
+
+  app.get('/api/logs', loopbackOnly, (_req, res) => {
     res.json({ logs: logger.getRecentLogs() });
   });
 
@@ -191,7 +419,7 @@ export async function createGameServer(
   if (options.useViteDev) {
     const { createServer: createViteServer } = await import('vite');
     viteDevServer = await createViteServer({
-      configFile: path.join(PROJECT_ROOT, 'vite.config.ts'),
+      configFile: path.join(resourcesDir, 'vite.config.ts'),
       server: { middlewareMode: true },
       appType: 'custom',
     });
@@ -199,7 +427,7 @@ export async function createGameServer(
 
     app.get(['/', '/host'], async (req, res, next) => {
       try {
-        const htmlPath = path.join(PROJECT_ROOT, 'apps', 'host', 'index.html');
+        const htmlPath = path.join(resourcesDir, 'apps', 'host', 'index.html');
         const rawHtml = fs.readFileSync(htmlPath, 'utf-8');
         const transformed = await viteDevServer!.transformIndexHtml(req.originalUrl, rawHtml);
         res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
@@ -210,7 +438,7 @@ export async function createGameServer(
 
     app.get(['/join', '/join/:roomCode'], async (req, res, next) => {
       try {
-        const htmlPath = path.join(PROJECT_ROOT, 'apps', 'controller', 'index.html');
+        const htmlPath = path.join(resourcesDir, 'apps', 'controller', 'index.html');
         const rawHtml = fs.readFileSync(htmlPath, 'utf-8');
         const transformed = await viteDevServer!.transformIndexHtml(req.originalUrl, rawHtml);
         res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
@@ -219,7 +447,7 @@ export async function createGameServer(
       }
     });
   } else if (options.serveStatic !== false) {
-    const distClientDir = path.join(PROJECT_ROOT, 'dist', 'client');
+    const distClientDir = path.join(resourcesDir, 'dist', 'client');
     const hostHtmlPath = path.join(distClientDir, 'host', 'index.html');
     const controllerHtmlPath = path.join(distClientDir, 'controller', 'index.html');
 
@@ -242,194 +470,250 @@ export async function createGameServer(
     }
   }
 
-  io.on('connection', (socket) => {
-    const emitRoomUpdated = (roomCode: string) => {
-      const room = roomManager.getRoom(roomCode);
-      if (!room) return;
-      io.to(`room:${roomCode}`).emit('room:updated', roomManager.toPublicState(room));
-    };
+  const rtcManager = new WebRtcPeerManager();
 
-    socket.on('host:create_room', async (rawPayload, callback) => {
-      try {
-        const parsed = HostCreateRoomSchema.safeParse(rawPayload ?? {});
-        if (!parsed.success) {
-          callback({ ok: false, error: 'Invalid create room request' });
-          return;
-        }
-        const previousRoom = roomManager.getRoomBySocket(socket.id);
-        if (previousRoom && previousRoom.hostSocketId === socket.id) {
-          io.to(`room:${previousRoom.roomCode}:players`).emit('room:closed', {
-            roomCode: previousRoom.roomCode,
-            reason: 'Host created a new room. Scan the new QR code to join.',
-          });
-        }
-        const created = await roomManager.createRoom({
-          hostSocketId: socket.id,
-          preferredIp: parsed.data.preferredIp,
-          gameId: parsed.data.gameId,
-        });
-        await socket.join(`room:${created.room.roomCode}`);
-        await socket.join(`room:${created.room.roomCode}:host`);
-        logger.log('ROOM_CREATED', `Created room ${created.room.roomCode}`, {
-          roomCode: created.room.roomCode,
-          gameId: created.room.gameId,
-          maxPlayers: created.room.maxPlayers,
-          joinUrl: created.room.joinUrl,
-          selectedIp: created.room.selectedHostIp,
-        });
-        callback({ ok: true, room: created.room, hostToken: created.hostToken });
-      } catch (err) {
-        logger.log('ERROR', 'Failed to create room', { error: String(err) });
-        callback({ ok: false, error: 'Failed to create room' });
-      }
+  const emitRoomUpdated = (room: ManagedRoom) => {
+    io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
+    room.party?.syncRoster();
+  };
+
+  const emitRoomUpdatedByCode = (roomCode: string) => {
+    const room = roomManager.getRoom(roomCode);
+    if (room) emitRoomUpdated(room);
+  };
+
+  const emitHostSnapshot = (room: ManagedRoom) => {
+    io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
+  };
+
+  const socketRooms = (roomCode: string) => [
+    `room:${roomCode}`,
+    `room:${roomCode}:host`,
+    `room:${roomCode}:players`,
+  ];
+
+  const detachFromRoom = (socketId: string, roomCode: string) => {
+    io.in(socketId).socketsLeave(socketRooms(roomCode));
+    roomManager.unbindSocket(socketId);
+  };
+
+  const onPlayerRemoved = (room: ManagedRoom, playerId: string) => {
+    activeMovementState.delete(playerId);
+    lastLogTimeByRoom.delete(playerId);
+    room.simulation.onPlayerGone?.(playerId);
+    roomManager.refreshLeader(room);
+    emitRoomUpdated(room);
+    if (room.phase === 'playing') emitHostSnapshot(room);
+  };
+
+  const kickPlayer = (room: ManagedRoom, playerId: string): boolean => {
+    const kicked = room.players.kick(playerId);
+    if (!kicked) return false;
+    if (kicked.connected && !kicked.isBot) {
+      io.to(kicked.socketId).emit('room:closed', {
+        roomCode: room.roomCode,
+        reason: 'The host removed you from the room.',
+      });
+      detachFromRoom(kicked.socketId, room.roomCode);
+    }
+    logger.log('PLAYER_KICKED', `${kicked.name} was removed from ${room.roomCode}`, {
+      roomCode: room.roomCode,
+      playerId: kicked.id,
+    });
+    onPlayerRemoved(room, kicked.id);
+    return true;
+  };
+
+  const removePlayerBySocket = (room: ManagedRoom, socketId: string) => {
+    const removed = room.players.removePlayer(socketId);
+    detachFromRoom(socketId, room.roomCode);
+    if (!removed) return;
+    logger.log('PLAYER_LEFT', `${removed.name} left ${room.roomCode}`, {
+      roomCode: room.roomCode,
+      playerId: removed.id,
+    });
+    onPlayerRemoved(room, removed.id);
+  };
+
+  const onHostGone = (room: ManagedRoom) => {
+    roomManager.markHostGone(room);
+    room.party?.setHostConnected(false);
+    emitRoomUpdated(room);
+  };
+
+  /** Tells every phone, then empties the socket rooms. Call right before the room is deleted. */
+  const announceRoomClosed = (room: ManagedRoom, reason: string) => {
+    const name = `room:${room.roomCode}`;
+    io.to(name)
+      .except(`${name}:host`)
+      .emit('room:closed', { roomCode: room.roomCode, reason });
+    io.in(name).socketsLeave(socketRooms(room.roomCode));
+  };
+
+  io.on('connection', (socket) => {
+    const on = createSafeOn(socket, logger, () => {
+      const room = roomManager.getRoomBySocket(socket.id);
+      if (room) room.lastActivityAt = performance.now();
     });
 
-    socket.on('host:reclaim_room', async (rawPayload, callback) => {
-      const parsed = HostRoomActionSchema.safeParse(rawPayload);
-      if (!parsed.success) {
-        callback({ ok: false, error: 'Invalid host reclaim payload' });
+    /** A socket holds one role in one room; taking a new one gives up the old one. */
+    const leaveCurrentRoom = (next: { roomCode: string; as: 'host' | 'player' } | null) => {
+      const room = roomManager.getRoomBySocket(socket.id);
+      if (!room) return;
+      const role = room.hostSocketId === socket.id ? 'host' : 'player';
+      if (next?.roomCode === room.roomCode && next.as === role) return;
+      if (role === 'host') {
+        onHostGone(room);
+        detachFromRoom(socket.id, room.roomCode);
+      } else {
+        removePlayerBySocket(room, socket.id);
+      }
+    };
+
+    registerPartyHandlers({
+      io,
+      socket,
+      on,
+      roomManager,
+      logger,
+      games: partyGames,
+      timeScale: options.partyTimeScale ?? 1,
+      kickPlayer,
+      emitRoomUpdated,
+    });
+
+    on('host:create_room', HostCreateRoomSchema, async (payload, ack) => {
+      const previousRoom = roomManager.getRoomBySocket(socket.id);
+      if (previousRoom && previousRoom.hostSocketId === socket.id) {
+        announceRoomClosed(
+          previousRoom,
+          'Host created a new room. Scan the new QR code to join.'
+        );
+        roomManager.deleteRoom(previousRoom.roomCode);
+      } else {
+        leaveCurrentRoom(null);
+      }
+      const created = await roomManager.createRoom({
+        hostSocketId: socket.id,
+        preferredIp: payload.preferredIp,
+        gameId: payload.gameId,
+        protocol: payload.protocol,
+        consoleMode: payload.consoleMode,
+      });
+      if (!socket.connected) {
+        roomManager.markHostGone(created.managed);
         return;
+      }
+      await socket.join(`room:${created.room.roomCode}`);
+      await socket.join(`room:${created.room.roomCode}:host`);
+      logger.log('ROOM_CREATED', `Created room ${created.room.roomCode}`, {
+        roomCode: created.room.roomCode,
+        gameId: created.room.gameId,
+        maxPlayers: created.room.maxPlayers,
+        joinUrl: created.room.joinUrl,
+        selectedIp: created.room.selectedHostIp,
+      });
+      ack({ ok: true, room: created.room, hostToken: created.hostToken });
+    });
+
+    on('host:reclaim_room', HostRoomActionSchema, async (payload, ack) => {
+      const target = roomManager.getRoom(payload.roomCode);
+      if (target && target.hostToken === payload.hostToken) {
+        leaveCurrentRoom({ roomCode: target.roomCode, as: 'host' });
       }
       const res = roomManager.reclaimHost({
-        roomCode: parsed.data.roomCode,
-        hostToken: parsed.data.hostToken,
+        roomCode: payload.roomCode,
+        hostToken: payload.hostToken,
         newHostSocketId: socket.id,
       });
-      if (!res.ok) {
-        callback(res);
-        return;
-      }
+      if (!res.ok) return ack(res);
+      if (res.replacedSocketId) detachFromRoom(res.replacedSocketId, res.room.roomCode);
       await socket.join(`room:${res.room.roomCode}`);
       await socket.join(`room:${res.room.roomCode}:host`);
       logger.log('HOST_RECLAIMED', `Host reclaimed room ${res.room.roomCode}`);
-      callback({ ok: true, room: res.room });
-      emitRoomUpdated(res.room.roomCode);
+      ack({ ok: true, room: res.room });
+      emitRoomUpdated(res.managed);
+      res.managed.party?.setHostConnected(true);
     });
 
-    socket.on('host:select_ip', async (rawPayload, callback) => {
-      const parsed = HostSelectIpSchema.safeParse(rawPayload);
-      if (!parsed.success) {
-        callback({ ok: false, error: 'Invalid IP selection payload' });
-        return;
-      }
-      const res = await roomManager.selectIp({
-        roomCode: parsed.data.roomCode,
-        hostSocketId: socket.id,
-        hostToken: parsed.data.hostToken,
-        ip: parsed.data.ip,
-      });
-      if (!res.ok) {
-        callback(res);
-        return;
-      }
-      logger.log('HOST_IP_SELECTED', `Room ${parsed.data.roomCode} switched IP to ${parsed.data.ip}`, {
+    on('host:select_ip', HostSelectIpSchema, async (payload, ack) => {
+      ensureHttpsSanForIps([payload.ip]);
+      const res = await roomManager.selectIp({ ...payload, hostSocketId: socket.id });
+      if (!res.ok) return ack(res);
+      logger.log('HOST_IP_SELECTED', `Room ${payload.roomCode} switched IP to ${payload.ip}`, {
         joinUrl: res.room.joinUrl,
       });
-      callback(res);
-      emitRoomUpdated(parsed.data.roomCode);
+      ack(res);
+      emitRoomUpdatedByCode(payload.roomCode);
     });
 
-    socket.on('host:select_game', (rawPayload, callback) => {
-      const parsed = HostSelectGameSchema.safeParse(rawPayload);
-      if (!parsed.success) {
-        callback({ ok: false, error: 'Invalid game selection payload' });
-        return;
-      }
-      const res = roomManager.selectGame({
-        roomCode: parsed.data.roomCode,
-        hostSocketId: socket.id,
-        hostToken: parsed.data.hostToken,
-        gameId: parsed.data.gameId,
-      });
-      if (!res.ok) {
-        callback(res);
-        return;
-      }
-      logger.log('HOST_GAME_SELECTED', `Room ${parsed.data.roomCode} switched game to ${res.room.gameName}`, {
-        gameId: res.room.gameId,
-        maxPlayers: res.room.maxPlayers,
-      });
-      callback(res);
-      emitRoomUpdated(parsed.data.roomCode);
+    on('host:set_protocol', HostSetProtocolSchema, async (payload, ack) => {
+      const res = await roomManager.setProtocol({ ...payload, hostSocketId: socket.id });
+      if (!res.ok) return ack(res);
+      logger.log(
+        'HOST_PROTOCOL_SELECTED',
+        `Room ${payload.roomCode} switched QR protocol to ${payload.protocol}`,
+        { joinUrl: res.room.joinUrl }
+      );
+      ack(res);
+      emitRoomUpdatedByCode(payload.roomCode);
     });
 
-    socket.on('host:add_bot', (rawPayload, callback) => {
-      const parsed = HostBotActionSchema.safeParse(rawPayload);
-      if (!parsed.success) {
-        callback({ ok: false, error: 'Invalid add bot payload' });
-        return;
-      }
-      const res = roomManager.addBot({
-        roomCode: parsed.data.roomCode,
-        hostSocketId: socket.id,
-        hostToken: parsed.data.hostToken,
-        count: parsed.data.count,
-      });
-      if (!res.ok) {
-        callback(res);
-        return;
-      }
-      callback(res);
-      emitRoomUpdated(parsed.data.roomCode);
+    on('host:select_game', HostSelectGameSchema, (payload, ack) => {
+      if (roomManager.getRoom(payload.roomCode)?.party?.active) return ack(PARTY_RUNNING);
+      const res = roomManager.selectGame({ ...payload, hostSocketId: socket.id });
+      if (!res.ok) return ack(res);
+      logger.log(
+        'HOST_GAME_SELECTED',
+        `Room ${payload.roomCode} switched game to ${res.room.gameName}`,
+        { gameId: res.room.gameId, maxPlayers: res.room.maxPlayers }
+      );
+      ack(res);
+      emitRoomUpdatedByCode(payload.roomCode);
     });
 
-    socket.on('host:remove_bot', (rawPayload, callback) => {
-      const parsed = HostBotActionSchema.safeParse(rawPayload);
-      if (!parsed.success) {
-        callback({ ok: false, error: 'Invalid remove bot payload' });
-        return;
-      }
-      const res = roomManager.removeBot({
-        roomCode: parsed.data.roomCode,
-        hostSocketId: socket.id,
-        hostToken: parsed.data.hostToken,
-        playerId: parsed.data.playerId,
-      });
-      if (!res.ok) {
-        callback(res);
-        return;
-      }
-      callback(res);
-      emitRoomUpdated(parsed.data.roomCode);
+    on('host:add_bot', HostBotActionSchema, (payload, ack) => {
+      const res = roomManager.addBot({ ...payload, hostSocketId: socket.id });
+      ack(res);
+      if (res.ok) emitRoomUpdatedByCode(payload.roomCode);
     });
+
+    on('host:remove_bot', HostBotActionSchema, (payload, ack) => {
+      const res = roomManager.removeBot({ ...payload, hostSocketId: socket.id });
+      ack(res);
+      if (res.ok) emitRoomUpdatedByCode(payload.roomCode);
+    });
+
+    const broadcastPhaseTransition = (managed: ManagedRoom) => {
+      emitRoomUpdated(managed);
+      io.to(`room:${managed.roomCode}:players`).emit('player:phase', {
+        roomCode: managed.roomCode,
+        phase: managed.phase,
+      });
+      emitHostSnapshot(managed);
+      emitControllerHud(managed);
+    };
 
     const handlePhaseCommand = (
-      eventName: string,
+      event: 'host:start_game' | 'host:restart_game' | 'host:end_game' | 'host:back_to_lobby',
       phase: 'lobby' | 'playing' | 'ended',
       resetPositions: boolean
     ) => {
-      socket.on(eventName as 'host:start_game', (rawPayload, callback) => {
-        const parsed = HostRoomActionSchema.safeParse(rawPayload);
-        if (!parsed.success) {
-          callback({ ok: false, error: 'Invalid room control payload' });
-          return;
-        }
+      on(event, HostRoomActionSchema, (payload, ack) => {
+        if (roomManager.getRoom(payload.roomCode)?.party?.active) return ack(PARTY_RUNNING);
         const res = roomManager.transitionPhase({
-          roomCode: parsed.data.roomCode,
+          ...payload,
           hostSocketId: socket.id,
-          hostToken: parsed.data.hostToken,
           phase,
           resetPositions,
         });
-        if (!res.ok) {
-          callback(res);
-          return;
-        }
+        if (!res.ok) return ack(res);
         logger.log('GAME_PHASE', `Room ${res.room.roomCode} -> ${phase}`, {
-          event: eventName,
+          event,
           players: res.room.connectedCount,
         });
-        callback({ ok: true, room: res.room });
-        emitRoomUpdated(res.room.roomCode);
-        io.to(`room:${res.room.roomCode}:players`).emit('player:phase', {
-          roomCode: res.room.roomCode,
-          phase: res.room.phase,
-        });
-        io.to(`room:${res.room.roomCode}:host`).emit(
-          'game:state',
-          roomManager.toGameSnapshot(res.managed)
-        );
-        emitControllerHud(res.managed);
+        ack({ ok: true, room: res.room });
+        broadcastPhaseTransition(res.managed);
       });
     };
 
@@ -438,56 +722,117 @@ export async function createGameServer(
     handlePhaseCommand('host:end_game', 'ended', false);
     handlePhaseCommand('host:back_to_lobby', 'lobby', true);
 
-    socket.on('player:join', async (rawPayload, callback) => {
-      const parsed = PlayerJoinSchema.safeParse(rawPayload);
-      if (!parsed.success) {
-        callback({
-          ok: false,
-          code: 'INVALID_INPUT',
-          error: parsed.error.issues[0]?.message ?? 'Invalid join payload',
-        });
-        return;
+    on('console:navigate', ConsoleNavigateSchema, ({ roomCode, dir }, ack) => {
+      const res = roomManager.navigateConsole(roomCode, socket.id, dir);
+      ack(res);
+      if (!res.ok) return;
+      if (dir === 'confirm' || dir === 'back') {
+        broadcastPhaseTransition(res.managed);
+      } else {
+        emitRoomUpdated(res.managed);
       }
+    });
 
-      const { roomCode, name, reconnectToken } = parsed.data;
+    on('console:set_screen', ConsoleSetScreenSchema, ({ roomCode, ...rest }, ack) => {
+      const res = roomManager.setConsoleScreen(roomCode, socket.id, rest);
+      ack(res);
+      if (res.ok) emitRoomUpdated(res.managed);
+    });
+
+    on('console:stage_game', ConsoleStageGameSchema, ({ roomCode, gameId }, ack) => {
+      const res = roomManager.stageConsoleGame(roomCode, socket.id, gameId);
+      ack(res);
+      if (res.ok) emitRoomUpdated(res.managed);
+    });
+
+    on('console:launch_game', ConsoleLaunchGameSchema, ({ roomCode, gameId, skipSplash }, ack) => {
+      const res = roomManager.launchConsoleGame(roomCode, socket.id, { gameId, skipSplash });
+      ack(res);
+      if (res.ok) broadcastPhaseTransition(res.managed);
+    });
+
+    on('console:quick_menu', ConsoleQuickMenuSchema, ({ roomCode, open }, ack) => {
+      const res = roomManager.setQuickMenu(roomCode, socket.id, open);
+      ack(res);
+      if (res.ok) {
+        emitRoomUpdated(res.managed);
+        emitHostSnapshot(res.managed);
+      }
+    });
+
+    on('console:return_home', ConsoleReturnHomeSchema, ({ roomCode, targetScreen }, ack) => {
+      const res = roomManager.returnConsoleHome(roomCode, socket.id, targetScreen);
+      ack(res);
+      if (res.ok) broadcastPhaseTransition(res.managed);
+    });
+
+    on('console:rematch', ConsoleRematchSchema, ({ roomCode }, ack) => {
+      const res = roomManager.rematchConsoleGame(roomCode, socket.id);
+      ack(res);
+      if (res.ok) broadcastPhaseTransition(res.managed);
+    });
+
+    on('console:set_policy', ConsoleSetPolicySchema, ({ roomCode, remotePolicy }, ack) => {
+      const res = roomManager.setConsolePolicy(roomCode, socket.id, remotePolicy);
+      ack(res);
+      if (res.ok) emitRoomUpdated(res.managed);
+    });
+
+    on('console:transfer_leader', ConsoleTransferLeaderSchema, ({ roomCode, targetPlayerId }, ack) => {
+      const res = roomManager.transferLeader(roomCode, socket.id, targetPlayerId);
+      ack(res);
+      if (res.ok) emitRoomUpdated(res.managed);
+    });
+
+    on('player:slot_action', PlayerSlotActionSchema, ({ roomCode, ...rest }, ack) => {
+      const res = roomManager.handleSlotAction(roomCode, socket.id, rest);
+      ack(res);
+      if (res.ok) emitRoomUpdated(res.managed);
+    });
+
+    on('player:update_mapping', PlayerUpdateMappingSchema, ({ roomCode, gameId, presetName, summary }, ack) => {
+      const room = roomManager.getRoom(roomCode);
+      const player = room?.players.getPlayerBySocket(socket.id);
+      if (!room || !player) return ack({ ok: false, error: 'Room or player not found' });
+      room.players.setMappingBadge(player.id, gameId, presetName, summary);
+      ack({ ok: true });
+      emitRoomUpdated(room);
+    });
+
+    on('player:join', PlayerJoinSchema, async ({ roomCode, name, reconnectToken }, ack) => {
       const room = roomManager.getRoom(roomCode);
       if (!room) {
         logger.log('JOIN_REJECTED', `Room ${roomCode} not found for "${name}"`);
-        callback({
+        return ack({
           ok: false,
           code: 'ROOM_NOT_FOUND',
           error: `Room "${roomCode}" does not exist.`,
         });
-        return;
       }
 
       const joinRes = room.players.joinPlayer({
         socketId: socket.id,
         name,
         reconnectToken,
+        joinToBench: room.consoleMode && room.phase === 'playing',
       });
-
       if (!joinRes.ok) {
         logger.log('JOIN_REJECTED', `Join rejected in ${roomCode}: ${joinRes.code}`, {
           name,
           code: joinRes.code,
         });
-        callback(joinRes);
-        return;
+        return ack(joinRes);
       }
 
-      if (joinRes.replacedSocketId) {
-        roomManager.unbindSocket(joinRes.replacedSocketId);
-        const staleSocket = io.sockets.sockets.get(joinRes.replacedSocketId);
-        if (staleSocket) {
-          staleSocket.leave(`room:${roomCode}`);
-          staleSocket.leave(`room:${roomCode}:players`);
-        }
-      }
+      leaveCurrentRoom({ roomCode: room.roomCode, as: 'player' });
+      if (joinRes.replacedSocketId) detachFromRoom(joinRes.replacedSocketId, room.roomCode);
+      if (joinRes.isReconnect) room.simulation.onPlayerGone?.(joinRes.player.id);
 
-      roomManager.bindPlayerSocket(socket.id, roomCode);
-      await socket.join(`room:${roomCode}`);
-      await socket.join(`room:${roomCode}:players`);
+      roomManager.bindPlayerSocket(socket.id, room.roomCode);
+      room.lastActivityAt = performance.now();
+      roomManager.refreshLeader(room);
+      await socket.join(`room:${room.roomCode}`);
+      await socket.join(`room:${room.roomCode}:players`);
 
       logger.log(
         joinRes.isReconnect ? 'PLAYER_RECONNECTED' : 'PLAYER_JOINED',
@@ -503,7 +848,8 @@ export async function createGameServer(
       );
 
       const game = getGameDefinition(room.gameId);
-      callback({
+      const updatedJoinPlayer = room.players.getPlayerById(joinRes.player.id) ?? joinRes.player;
+      ack({
         ok: true,
         roomCode,
         gameId: game.id,
@@ -512,31 +858,38 @@ export async function createGameServer(
         controllerProfile: game.controllerProfile,
         maxPlayers: room.maxPlayers,
         roomPhase: room.phase,
-        player: joinRes.player,
+        player: updatedJoinPlayer,
         reconnectToken: joinRes.reconnectToken,
+        consoleMode: room.consoleMode,
+        console: { ...room.console },
       });
 
-      emitRoomUpdated(roomCode);
-      if (room.phase === 'playing') {
-        io.to(`room:${roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
-      }
+      emitRoomUpdated(room);
+      room.party?.resend(joinRes.player.id);
+      if (room.phase === 'playing') emitHostSnapshot(room);
     });
 
-    socket.on('player:input', (rawPayload) => {
-      const parsed = PlayerInputSchema.safeParse(rawPayload);
-      if (!parsed.success) return;
+    const handlePlayerInput = (payload: {
+      roomCode: string;
+      dx: number;
+      dy: number;
+      seq: number;
+      sentAt?: number;
+    }) => {
+      const room = roomManager.getRoom(payload.roomCode);
+      const player = room?.players.getPlayerBySocket(socket.id);
+      if (!room || !player || room.console.paused || room.console.launchingGameId) return;
 
-      const { roomCode, dx, dy, seq, sentAt } = parsed.data;
-      const room = roomManager.getRoom(roomCode);
-      if (!room) return;
-
-      const player = room.players.getPlayerBySocket(socket.id);
-      if (!player) return;
-
-      const updated = room.simulation.applyInput(player.id, dx, dy, seq, sentAt);
+      const updated = room.simulation.applyInput(
+        player.id,
+        payload.dx,
+        payload.dy,
+        payload.seq,
+        payload.sentAt
+      );
       if (!updated) return;
 
-      const isMoving = Math.hypot(dx, dy) > 0.05;
+      const isMoving = Math.hypot(payload.dx, payload.dy) > 0.05;
       const prevMoving = activeMovementState.get(player.id) ?? false;
       if (isMoving !== prevMoving) {
         activeMovementState.set(player.id, isMoving);
@@ -546,156 +899,200 @@ export async function createGameServer(
           lastLogTimeByRoom.set(player.id, now);
           logger.log(
             isMoving ? 'PLAYER_INPUT_START' : 'PLAYER_INPUT_STOP',
-            `${player.name} ${isMoving ? 'moving' : 'stopped'} in ${roomCode}`,
-            {
-              playerId: player.id,
-              dx: Number(dx.toFixed(2)),
-              dy: Number(dy.toFixed(2)),
-              seq,
-            }
+            `${player.name} ${isMoving ? 'moving' : 'stopped'} in ${payload.roomCode}`,
+            { playerId: player.id }
           );
         }
       }
-    });
+    };
 
-    socket.on('player:pad_state', (rawPayload) => {
-      const parsed = PlayerPadStateSchema.safeParse(rawPayload);
-      if (!parsed.success) return;
-      const { roomCode, ...pad } = parsed.data;
-      const room = roomManager.getRoom(roomCode);
-      if (!room) return;
-      const player = room.players.getPlayerBySocket(socket.id);
-      if (!player) return;
+    const handlePlayerPadState = (payload: {
+      roomCode: string;
+      lx: number;
+      ly: number;
+      rx?: number;
+      ry?: number;
+      buttons: Record<string, boolean>;
+      seq: number;
+      sentAt?: number;
+    }) => {
+      const room = roomManager.getRoom(payload.roomCode);
+      const player = room?.players.getPlayerBySocket(socket.id);
+      if (!room || !player || room.console.paused || room.console.launchingGameId) return;
 
+      const { roomCode: _rc, ...pad } = payload;
       if (room.simulation.applyPadState) {
         room.simulation.applyPadState(player.id, pad);
       } else {
         room.simulation.applyInput(player.id, pad.lx, pad.ly, pad.seq, pad.sentAt);
       }
-    });
+    };
 
-    socket.on('player:action', (rawPayload) => {
-      const parsed = PlayerActionSchema.safeParse(rawPayload);
-      if (!parsed.success) return;
+    const handlePlayerAction = (payload: {
+      roomCode: string;
+      action: Parameters<typeof roomManager.getRoom> extends never
+        ? never
+        : Parameters<ManagedRoom['simulation']['triggerAction']>[1];
+      seq: number;
+    }) => {
+      const room = roomManager.getRoom(payload.roomCode);
+      if (!room || room.phase !== 'playing' || room.console.paused || room.console.launchingGameId) return;
+      const player = room.players.getPlayerBySocket(socket.id);
+      if (!player || !player.seated) return;
+      if (room.simulation.triggerAction(player.id, payload.action, payload.seq)) {
+        emitRoomUpdated(room);
+      }
+    };
 
-      const { roomCode, action, seq } = parsed.data;
+    on('player:input', PlayerInputSchema, handlePlayerInput);
+
+    on('player:pad_state', PlayerPadStateSchema, handlePlayerPadState);
+
+    on('player:action', PlayerActionSchema, handlePlayerAction);
+
+    on('rtc:offer', RtcOfferSchema, async ({ roomCode, sdp }) => {
       const room = roomManager.getRoom(roomCode);
-      if (!room || room.phase !== 'playing') return;
+      const player = room?.players.getPlayerBySocket(socket.id);
+      if (!room || !player) return;
 
-      const player = room.players.getPlayerBySocket(socket.id);
-      if (!player) return;
-
-      const triggered = room.simulation.triggerAction(player.id, action, seq);
-      if (triggered) {
-        emitRoomUpdated(room.roomCode);
-      }
-    });
-
-    socket.on('player:select_loadout', (rawPayload, callback) => {
-      const parsed = PlayerSelectLoadoutSchema.safeParse(rawPayload);
-      if (!parsed.success) {
-        callback?.({ ok: false, error: 'Invalid loadout selection' });
-        return;
-      }
-      const room = roomManager.getRoom(parsed.data.roomCode);
-      if (!room) {
-        callback?.({ ok: false, error: 'Room not found' });
-        return;
-      }
-      const player = room.players.getPlayerBySocket(socket.id);
-      if (!player) {
-        callback?.({ ok: false, error: 'Player not found' });
-        return;
-      }
-      if (room.simulation.setLoadout) {
-        room.simulation.setLoadout(player.id, parsed.data.loadoutId);
-      } else {
-        room.players.setLoadout(player.id, parsed.data.loadoutId);
-      }
-      emitRoomUpdated(room.roomCode);
-      callback?.({ ok: true });
-    });
-
-    socket.on('player:crowd_vote', (rawPayload, callback) => {
-      const parsed = PlayerCrowdVoteSchema.safeParse(rawPayload);
-      if (!parsed.success) {
-        callback?.({ ok: false, error: 'Invalid crowd vote' });
-        return;
-      }
-      const room = roomManager.getRoom(parsed.data.roomCode);
-      if (!room || room.phase !== 'playing') {
-        callback?.({ ok: false, error: 'Match is not live' });
-        return;
-      }
-      const player = room.players.getPlayerBySocket(socket.id);
-      if (!player) {
-        callback?.({ ok: false, error: 'Player not found' });
-        return;
-      }
-      const ok = room.simulation.castCrowdVote?.(player.id, parsed.data.modifierId) ?? false;
-      callback?.(ok ? { ok: true } : { ok: false, error: 'Already voted or active fighter' });
-    });
-
-    socket.on('player:leave', (rawPayload, callback) => {
-      const parsed = PlayerLeaveSchema.safeParse(rawPayload);
-      if (!parsed.success) {
-        callback?.({ ok: false, error: 'Invalid leave payload' });
-        return;
-      }
-
-      const room = roomManager.getRoom(parsed.data.roomCode);
-      if (!room) {
-        callback?.({ ok: true });
-        return;
-      }
-
-      const removed = room.players.removePlayer(socket.id);
-      roomManager.unbindSocket(socket.id);
-      socket.leave(`room:${room.roomCode}`);
-      socket.leave(`room:${room.roomCode}:players`);
-
-      if (removed) {
-        activeMovementState.delete(removed.id);
-        logger.log('PLAYER_LEFT', `${removed.name} left ${room.roomCode}`, {
-          roomCode: room.roomCode,
-          playerId: removed.id,
+      try {
+        await rtcManager.handleOffer({
+          socketId: socket.id,
+          sdp,
+          onAnswer: (answer) => {
+            if (socket.connected) socket.emit('rtc:answer', answer);
+          },
+          onIceCandidate: (candidate) => {
+            if (socket.connected) socket.emit('rtc:ice', { candidate });
+          },
+          onPacket: (packet) => {
+            if (packet.t === 'i') handlePlayerInput(packet);
+            else if (packet.t === 'p') handlePlayerPadState(packet);
+            else if (packet.t === 'a') handlePlayerAction(packet);
+          },
+          onChannelState: (open) => {
+            logger.log(
+              open ? 'WEBRTC_CHANNEL_OPEN' : 'WEBRTC_CHANNEL_CLOSED',
+              `WebRTC input channel ${open ? 'opened' : 'closed'} for ${player.name}`,
+              { roomCode, playerId: player.id }
+            );
+          },
         });
-        emitRoomUpdated(room.roomCode);
-        if (room.phase === 'playing') {
-          io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
-        }
+      } catch (err) {
+        logger.log('WEBRTC_ERROR', 'WebRTC offer handling failed', {
+          error: describeError(err),
+          socketId: socket.id,
+        });
       }
-      callback?.({ ok: true });
+    });
+
+    on('rtc:ice', RtcIceSchema, async ({ roomCode, candidate }) => {
+      const room = roomManager.getRoom(roomCode);
+      if (!room?.players.getPlayerBySocket(socket.id)) return;
+      await rtcManager.handleIce(socket.id, candidate);
+    });
+
+    on('player:select_loadout', PlayerSelectLoadoutSchema, ({ roomCode, loadoutId }, ack) => {
+      const room = roomManager.getRoom(roomCode);
+      if (!room) return ack({ ok: false, error: 'Room not found' });
+      const player = room.players.getPlayerBySocket(socket.id);
+      if (!player) return ack({ ok: false, error: 'Player not found' });
+      if (room.simulation.setLoadout) {
+        room.simulation.setLoadout(player.id, loadoutId);
+      } else {
+        room.players.setLoadout(player.id, loadoutId);
+      }
+      emitRoomUpdated(room);
+      ack({ ok: true });
+    });
+
+    on('player:crowd_vote', PlayerCrowdVoteSchema, ({ roomCode, modifierId }, ack) => {
+      const room = roomManager.getRoom(roomCode);
+      if (!room || room.phase !== 'playing') {
+        return ack({ ok: false, error: 'Match is not live' });
+      }
+      const player = room.players.getPlayerBySocket(socket.id);
+      if (!player) return ack({ ok: false, error: 'Player not found' });
+      const ok = room.simulation.castCrowdVote?.(player.id, modifierId) ?? false;
+      ack(ok ? { ok: true } : { ok: false, error: 'Already voted or active fighter' });
+    });
+
+    on('player:party_action', PlayerPartyActionSchema, ({ roomCode, kind, value, targetId, seq }, ack) => {
+      const room = roomManager.getRoom(roomCode);
+      if (!room || room.phase !== 'playing' || room.console.paused || room.console.launchingGameId) {
+        return ack({ ok: false, error: 'Match is paused or not live' });
+      }
+      const player = room.players.getPlayerBySocket(socket.id);
+      if (!player || !player.seated) return ack({ ok: false, error: 'Player is not in an active seat' });
+      const ok = room.simulation.handlePartyAction?.(player.id, { kind, value, targetId, seq }) ?? false;
+      if (ok) {
+        emitHostSnapshot(room);
+        emitControllerHud(room);
+      }
+      ack(ok ? { ok: true } : { ok: false, error: 'Action unavailable right now' });
+    });
+
+    on('player:leave', PlayerLeaveSchema, ({ roomCode }, ack) => {
+      rtcManager.closePeer(socket.id);
+      const room = roomManager.getRoom(roomCode);
+      if (room?.players.getPlayerBySocket(socket.id)) removePlayerBySocket(room, socket.id);
+      ack({ ok: true });
     });
 
     socket.on('disconnect', (reason) => {
-      const room = roomManager.getRoomBySocket(socket.id);
-      if (!room) return;
+      rtcManager.closePeer(socket.id);
+      try {
+        const room = roomManager.getRoomBySocket(socket.id);
+        if (!room) return;
 
-      if (room.hostSocketId === socket.id) {
-        room.hostConnected = false;
-        roomManager.unbindSocket(socket.id);
-        logger.log('HOST_DISCONNECTED', `Host disconnected from ${room.roomCode}`, { reason });
-        emitRoomUpdated(room.roomCode);
-        return;
-      }
-
-      const disconnected = room.players.markDisconnected(socket.id);
-      roomManager.unbindSocket(socket.id);
-      if (disconnected) {
-        activeMovementState.set(disconnected.id, false);
-        logger.log('PLAYER_DISCONNECTED', `${disconnected.name} disconnected from ${room.roomCode}`, {
-          roomCode: room.roomCode,
-          playerId: disconnected.id,
-          reason,
-        });
-        emitRoomUpdated(room.roomCode);
-        if (room.phase === 'playing') {
-          io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
+        if (room.hostSocketId === socket.id) {
+          logger.log('HOST_DISCONNECTED', `Host disconnected from ${room.roomCode}`, { reason });
+          onHostGone(room);
+          return;
         }
+
+        const disconnected = room.players.markDisconnected(socket.id);
+        roomManager.unbindSocket(socket.id);
+        if (!disconnected) return;
+        activeMovementState.set(disconnected.id, false);
+        room.simulation.onPlayerGone?.(disconnected.id);
+        roomManager.refreshLeader(room);
+        logger.log(
+          'PLAYER_DISCONNECTED',
+          `${disconnected.name} disconnected from ${room.roomCode}`,
+          { roomCode: room.roomCode, playerId: disconnected.id, reason }
+        );
+        emitRoomUpdated(room);
+        if (room.phase === 'playing') emitHostSnapshot(room);
+      } catch (err) {
+        logger.log('ERROR', 'Disconnect handling failed', { error: describeError(err) });
       }
     });
   });
+
+  let nextSeatSweepAt = performance.now() + SEAT_SWEEP_MS;
+  let nextRoomSweepAt = performance.now() + ROOM_SWEEP_MS;
+
+  const sweepSeats = (now: number) => {
+    for (const room of roomManager.listRooms()) {
+      const inPlay = room.party?.active ? room.party.inPlay : room.phase === 'playing';
+      const graceMs = inPlay ? SEAT_GRACE_IN_PLAY_MS : SEAT_GRACE_IDLE_MS;
+      for (const player of room.players.unseatDisconnected(graceMs, now)) {
+        logger.log('PLAYER_UNSEATED', `${player.name} timed out of ${room.roomCode}`, {
+          roomCode: room.roomCode,
+          playerId: player.id,
+        });
+        onPlayerRemoved(room, player.id);
+      }
+    }
+  };
+
+  const sweepRooms = (now: number) => {
+    roomManager.sweep(now, (room) => {
+      logger.log('ROOM_EXPIRED', `Closed abandoned room ${room.roomCode}`);
+      announceRoomClosed(room, 'This room was closed because it was left idle.');
+    });
+  };
 
   // Dynamic adaptive simulation loop: 60Hz when any room needs 60Hz, otherwise 35Hz
   let closed = false;
@@ -705,6 +1102,7 @@ export async function createGameServer(
 
   const getDesiredIntervalMs = (): number => {
     for (const room of roomManager.listRooms()) {
+      if (room.party?.needsFastTick) return 1000 / 60;
       if (room.phase === 'playing' && getGameDefinition(room.gameId).tickRate >= 60) {
         return 1000 / 60;
       }
@@ -728,8 +1126,34 @@ export async function createGameServer(
     const nextTarget = nextTickAt + loopInterval;
     nextTickAt = nextTarget <= nowPerf ? nowPerf + loopInterval : nextTarget;
 
+    if (nowPerf >= nextSeatSweepAt) {
+      nextSeatSweepAt = nowPerf + SEAT_SWEEP_MS;
+      sweepSeats(nowPerf);
+    }
+    if (nowPerf >= nextRoomSweepAt) {
+      nextRoomSweepAt = nowPerf + ROOM_SWEEP_MS;
+      sweepRooms(nowPerf);
+    }
+
     for (const room of roomManager.listRooms()) {
+      room.party?.advance(nowPerf);
       if (room.phase !== 'playing') continue;
+      if (room.console.launchingGameId) {
+        if (roomManager.completeBootSplash(room, nowWall)) {
+          emitRoomUpdated(room);
+          emitHostSnapshot(room);
+        } else {
+          room.lastStepAtPerf = nowPerf;
+          continue;
+        }
+      }
+      if (room.console.paused) {
+        room.lastStepAtPerf = nowPerf;
+        for (const p of room.players.getActiveInternal()) {
+          p.lastInputReceivedAt = nowWall;
+        }
+        continue;
+      }
       const roomDef = getGameDefinition(room.gameId);
       const roomInterval = 1000 / roomDef.tickRate;
       const elapsedSinceRoom = nowPerf - room.lastStepAtPerf;
@@ -769,6 +1193,23 @@ export async function createGameServer(
 
   function emitControllerHud(room: ReturnType<typeof roomManager.getRoom>): void {
     if (!room) return;
+    if (room.simulation.getPrivateControllerHud) {
+      for (const p of room.players.getAllInternal()) {
+        if (!p.connected || p.isBot) continue;
+        const sock = io.sockets.sockets.get(p.socketId);
+        if (!sock) continue;
+        const payload = room.simulation.getPrivateControllerHud(room.roomCode, p.id);
+        if (payload) {
+          sock.emit('controller:hud', {
+            roomCode: room.roomCode,
+            gameId: room.gameId,
+            ...payload,
+          });
+        }
+      }
+      return;
+    }
+
     const snap = roomManager.toGameSnapshot(room);
     if (!snap.kombat && !snap.smash && !snap.raid) return;
     io.to(`room:${room.roomCode}:players`).emit('controller:hud', {
@@ -831,19 +1272,26 @@ export async function createGameServer(
   const primaryIp = options.primaryIp ?? pickPrimaryLanIp(discoverLanInterfaces());
   logger.log('SERVER_STARTED', `Listening on http://${host}:${actualPort}`, {
     lanUrl: primaryIp ? `http://${primaryIp}:${actualPort}` : null,
+    httpsLanUrl:
+      primaryIp && actualHttpsPort !== null ? `https://${primaryIp}:${actualHttpsPort}` : null,
+    httpsPort: actualHttpsPort,
     viteDev: Boolean(options.useViteDev),
   });
 
   return {
     app,
     httpServer,
+    httpsServer,
     io,
     port: actualPort,
+    httpsPort: actualHttpsPort,
+    certBundle,
     host,
     roomManager,
     logger,
     close: async () => {
       closed = true;
+      rtcManager.closeAll();
       if (tickHandle) {
         clearTimeout(tickHandle);
         tickHandle = null;
@@ -860,6 +1308,11 @@ export async function createGameServer(
       if (httpServer.listening) {
         await new Promise<void>((resolve, reject) => {
           httpServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
+      if (httpsServer?.listening) {
+        await new Promise<void>((resolve, reject) => {
+          httpsServer.close((err) => (err ? reject(err) : resolve()));
         });
       }
     },

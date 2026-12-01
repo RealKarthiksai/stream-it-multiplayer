@@ -155,7 +155,7 @@ export class RaidSimulation implements GameSimulation {
     this.projectiles = [];
     this.fx = [];
 
-    const players = this.registry.listPlayers();
+    const players = this.registry.listActivePlayers();
     const bossPlayer = players.find((p) => p.loadoutId === 'boss');
     const squadPlayers = players.filter((p) => p.id !== bossPlayer?.id);
 

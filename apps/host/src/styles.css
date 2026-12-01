@@ -1461,6 +1461,69 @@ body,
   line-height: 1.5;
 }
 
+.pa-tls-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(34, 211, 238, 0.25);
+  border-radius: 10px;
+}
+
+.pa-tls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pa-tls-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pa-tls-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #34d399;
+}
+
+.pa-tls-badge.http {
+  color: #fbbf24;
+}
+
+.pa-tls-qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(9, 12, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.pa-tls-qr-card img {
+  width: 148px;
+  height: 148px;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 4px;
+}
+
+.pa-tls-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--mist);
+  text-align: center;
+  word-break: break-all;
+}
+
 .pa-roster-header {
   display: flex;
   align-items: flex-end;

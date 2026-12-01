@@ -181,8 +181,8 @@ export class ArenaSimulation implements GameSimulation {
     this.winnerId = null;
     this.winnerName = null;
 
-    for (const player of this.registry.getAllInternal()) {
-      const spawn = getSpawnPoint(player.slotIndex, maxPlayers);
+    for (const player of this.registry.getActiveInternal()) {
+      const spawn = getSpawnPoint(player.activeSlotIndex ?? player.slotIndex, maxPlayers);
       player.x = spawn.x;
       player.y = spawn.y;
       player.vx = 0;
@@ -271,7 +271,7 @@ export class ArenaSimulation implements GameSimulation {
     const maxY = ARENA_HEIGHT - ARENA_PADDING - PLAYER_RADIUS;
 
     if (phase !== 'playing') {
-      for (const player of this.registry.getAllInternal()) {
+      for (const player of this.registry.getActiveInternal()) {
         player.vx = 0;
         player.vy = 0;
       }
@@ -292,7 +292,7 @@ export class ArenaSimulation implements GameSimulation {
       );
     }
 
-    const allInternal = Array.from(this.registry.getAllInternal());
+    const allInternal = this.registry.getActiveInternal();
     const alivePlayers: InternalPlayer[] = [];
 
     for (const player of allInternal) {
@@ -325,7 +325,7 @@ export class ArenaSimulation implements GameSimulation {
         player.vy = 0;
         player.respawnMs = Math.max(0, player.respawnMs - dtMs);
         if (player.respawnMs <= 0) {
-          const spawn = getSpawnPoint(player.slotIndex, maxPlayers);
+          const spawn = getSpawnPoint(player.activeSlotIndex ?? player.slotIndex, maxPlayers);
           player.x = spawn.x;
           player.y = spawn.y;
           player.angle = spawn.angle;

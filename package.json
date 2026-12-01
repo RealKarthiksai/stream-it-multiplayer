@@ -3,16 +3,52 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "main": "electron/main.cjs",
   "description": "Local multiplayer shared-screen arena with smartphone QR web controllers",
   "scripts": {
     "dev": "tsx watch server/index.ts --dev",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist/server/server/index.js",
+    "desktop:start": "npm run build && electron .",
+    "desktop:pack": "npm run build && electron-builder",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "test:load": "tsx tests/load/load-16-clients.ts"
+  },
+  "build": {
+    "appId": "app.pulsearena.desktop",
+    "productName": "Pulse Arena",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/server/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/client",
+        "to": "dist/client"
+      },
+      {
+        "from": "scripts",
+        "to": "scripts"
+      }
+    ],
+    "win": {
+      "target": ["nsis"]
+    },
+    "linux": {
+      "target": ["AppImage", "deb"],
+      "category": "Game"
+    },
+    "mac": {
+      "target": ["dmg"],
+      "category": "public.app-category.games"
+    }
   },
   "dependencies": {
     "@fontsource/anton": "^5.3.0",
@@ -35,9 +71,14 @@
     "react-dom": "^19.1.0",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1",
+    "werift": "^0.29.2",
     "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@fontsource/alfa-slab-one": "^5.3.0",
+    "@fontsource/bungee": "^5.3.0",
+    "@fontsource/familjen-grotesk": "^5.3.0",
+    "@fontsource/shrikhand": "^5.3.0",
     "@types/express": "^5.0.0",
     "@types/node": "^22.15.0",
     "@types/qrcode": "^1.5.5",
@@ -45,7 +86,9 @@
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.4.1",
     "jsqr": "^1.4.0",
+    "playwright-core": "^1.65.1",
     "pngjs": "^7.0.0",
+    "three": "^0.187.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

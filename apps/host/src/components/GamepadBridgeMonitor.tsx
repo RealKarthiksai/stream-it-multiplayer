@@ -8,22 +8,34 @@ const PAD_BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'START', 'BACK'
 
 export function GamepadBridgeMonitor({ gamepad }: GamepadBridgeMonitorProps) {
   const status = gamepad?.driverStatus ?? 'monitor-only';
+  const platform = gamepad?.platform ?? 'win32';
   const slots = gamepad?.slots ?? [];
+  const headerTitle =
+    platform === 'linux'
+      ? 'LINUX /dev/uinput VIRTUAL CONTROLLER BRIDGE'
+      : platform === 'darwin'
+        ? 'MACOS MONITOR BRIDGE (APPLE DRIVERKIT LIMIT)'
+        : 'WINDOWS VIRTUAL XBOX 360 / FIGHTSTICK BRIDGE';
+  const setupCommand =
+    platform === 'linux'
+      ? 'pip install evdev'
+      : platform === 'darwin'
+        ? 'MONITOR ONLY'
+        : 'pip install vgamepad';
 
   return (
     <div className="gamepad-monitor-stage" data-testid="gamepad-bridge-monitor">
       <div className="gamepad-driver-banner" data-status={status}>
         <div>
           <div className="gp-banner-kicker">
-            WINDOWS VIRTUAL XBOX 360 / FIGHTSTICK BRIDGE //{' '}
-            {status === 'ready' ? 'DRIVER ACTIVE' : 'LIVE MONITOR MODE'}
+            {headerTitle} // {status === 'ready' ? 'DRIVER ACTIVE' : 'LIVE MONITOR MODE'}
           </div>
           <p className="gp-banner-msg">
             {gamepad?.driverMessage ??
-              'Phones stream 60Hz virtual Xbox 360 inputs over LAN. Install ViGEmBus v1.22.0 + `pip install vgamepad` on Windows to control MK1, Street Fighter 6, Tekken 8, Rocket League & Smash Ultimate.'}
+              'Phones stream low-latency virtual gamepad inputs over LAN. Install ViGEmBus v1.22.0 + `pip install vgamepad` (Windows) or enable `/dev/uinput` + `pip install evdev` (Linux).'}
           </p>
         </div>
-        <div className="gp-setup-code">pip install vgamepad</div>
+        <div className="gp-setup-code">{setupCommand}</div>
       </div>
 
       <div className="gamepad-slots-grid">

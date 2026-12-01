@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Look board C: Wind-up Shelf</title>
+<link rel="stylesheet" href="/nm/@fontsource/bungee/400.css">
+<link rel="stylesheet" href="common.css">
+<script type="importmap">{ "imports": { "three": "/nm/three/build/three.module.js" } }</script>
+<style>
+:root { --ink: #1A1410; --red: #C8201E; --blue: #2C7DA0; --brass: #D9A63A; --moss: #A9BE7B; }
+body { font-family: 'Bungee', sans-serif; font-weight: 400; color: var(--ink); line-height: 1; }
+/* Enamel plate: white face, brass rim, ink line either side. */
+.enamel { background: #fff; border-radius: 14px; border: 6px solid var(--brass); box-shadow: 0 0 0 3px var(--ink), inset 0 0 0 3px var(--ink); }
+.mid { display: grid; place-items: center; text-align: center; }
+.brass { background: var(--brass); border-color: #fff; }
+h1 { font-weight: 400; white-space: nowrap; }
+.ico path { stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; fill: var(--brass); }
+.ico path[fill=none] { fill: none; }
+.bg { display: block; }
+.num { width: 60px; height: 44px; font-size: 28px; border-radius: 22px; border-width: 4px; }
+
+#lobby h1 { left: 44px; top: 30px; font-size: 66px; }
+#lobby .join { right: 36px; top: 30px; width: 380px; height: 706px; }
+#lobby .join p { left: 0; right: 0; text-align: center; }
+#lobby .join .t { top: 24px; font-size: 38px; }
+#lobby .join img { left: 34px; top: 76px; width: 300px; height: 300px; }
+#lobby .join .u { top: 392px; font-size: 28px; }
+#lobby .join .l { top: 462px; font-size: 28px; }
+#lobby .join .c { left: 20px; right: 20px; top: 510px; height: 118px; font-size: 62px; background: var(--brass); border-radius: 10px; border: 3px solid var(--ink); }
+#lobby .who { width: 170px; height: 50px; font-size: 28px; border-width: 4px; transform: translateX(-50%); }
+#lobby .num { transform: translateX(-50%); }
+#lobby .status { left: 44px; top: 680px; height: 62px; padding: 0 20px; font-size: 28px; }
+#lobby .start { left: 520px; top: 680px; width: 390px; height: 62px; font-size: 30px; }
+
+#brawl .name { left: 28px; top: 22px; height: 76px; padding: 0 22px; font-size: 42px; }
+#brawl .clock { left: 588px; top: 18px; width: 190px; height: 92px; font-size: 54px; border-radius: 46px; }
+#brawl .round { right: 28px; top: 22px; height: 76px; padding: 0 20px; font-size: 30px; }
+#brawl .tag { transform: translateX(-50%); }
+#brawl .sc { width: 156px; height: 108px; }
+#brawl .sc .id { left: 8px; top: 12px; font-size: 28px; padding: 6px; background: var(--brass); border-radius: 8px; }
+#brawl .sc .who { left: 8px; right: 8px; bottom: 6px; font-size: 28px; }
+#brawl .sc .pts { right: 10px; top: 14px; font-size: 34px; }
+
+.me { left: 16px; top: 16px; width: 358px; height: 92px; }
+.me .num { left: 12px; top: 18px; }
+.me .who { left: 86px; top: 25px; font-size: 32px; }
+.me .stat { right: 14px; top: 13px; font-size: 16px; text-align: right; }
+.me .stat b { display: block; margin-top: 6px; font-size: 32px; font-weight: 400; }
+#phone { background: var(--moss); }
+#phone .ripe { left: 16px; top: 396px; width: 358px; height: 64px; padding: 16px; font-size: 20px; }
+#phone .pip { top: 10px; width: 34px; height: 32px; border: 3px solid var(--ink); border-radius: 50%; }
+#phone .bash { left: 220px; top: 586px; width: 148px; font-size: 36px; text-align: center; }
+#phone .hint { left: 16px; top: 752px; width: 358px; height: 62px; font-size: 17px; }
+
+#secret { background: var(--blue); }
+#secret h1 { left: 16px; top: 128px; width: 358px; height: 58px; font-size: 32px; }
+#secret .sealed { left: 16px; top: 200px; width: 358px; height: 64px; font-size: 20px; }
+#secret .label { left: 16px; font-size: 20px; padding: 5px 10px; background: #fff; border-radius: 8px; }
+#secret .target { width: 82px; height: 74px; border-width: 4px; }
+#secret .target svg { margin: 6px auto 3px; }
+#secret .target b { display: block; font-size: 18px; font-weight: 400; text-align: center; }
+#secret .move { width: 172px; height: 74px; font-size: 22px; line-height: 62px; padding-left: 58px; }
+#secret .move svg { left: 8px; top: 10px; }
+#secret .peek { left: 16px; top: 728px; width: 358px; height: 88px; border-radius: 44px; font-size: 30px; }
+</style>
+</head>
+<body>
+<section id="lobby" class="frame host"></section>
+<section id="brawl" class="frame host"></section>
+<section id="phone" class="frame phone"></section>
+<section id="secret" class="frame phone"></section>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from '/nm/three/examples/jsm/environments/RoomEnvironment.js';
+import { JOIN_HOST, ME, MOVES, PLAYERS, ROOM_CODE, moveIcon } from './common.js';
+
+const RED = '#C8201E', BLUE = '#2C7DA0', BRASS = '#C9962F', MOSS = '#A9BE7B', INK = '#1A1410';
+const TIN = [RED, BLUE, '#E8B83A', '#5E7A3A', '#E9EEF0', '#D9672B', '#3B4F8A', '#7A2E4D'];
+
+const gl = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+gl.shadowMap.enabled = true;
+gl.toneMapping = THREE.NoToneMapping;
+const env = new THREE.PMREMGenerator(gl).fromScene(new RoomEnvironment(), 0.04).texture;
+
+const enamel = (color) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.15 });
+const metal = (color) => new THREE.MeshStandardMaterial({ color, metalness: 1, roughness: 0.28 });
+const matte = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
+
+function mesh(parent, geometry, material, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+// Empty wind-up base; a Toy Car Kit model stands on it once the pack is in assets/.
+function plinth(parent, i, x, y, z, s = 1) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.scale.setScalar(s);
+  parent.add(g);
+  mesh(g, new THREE.CylinderGeometry(0.5, 0.56, 0.34, 48), enamel(TIN[i]), 0, 0.17, 0);
+  for (const ry of [0.03, 0.34]) mesh(g, new THREE.TorusGeometry(0.53, 0.035, 12, 48), metal(BRASS), 0, ry, 0).rotation.x = Math.PI / 2;
+  mesh(g, new THREE.CylinderGeometry(0.035, 0.035, 0.34, 16), metal(BRASS), 0.68, 0.18, 0.1).rotation.z = Math.PI / 2;
+  for (const dy of [-0.1, 0.1]) mesh(g, new THREE.TorusGeometry(0.1, 0.03, 10, 24), metal(BRASS), 0.86, 0.18 + dy, 0.1).rotation.y = 0.5;
+  return g;
+}
+
+function makeScene() {
+  const scene = new THREE.Scene();
+  scene.environment = env;
+  scene.environmentIntensity = 0.4;
+  const sun = new THREE.DirectionalLight('#ffffff', 1.7);
+  sun.position.set(-4, 8, 7);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8 });
+  sun.shadow.radius = 4;
+  scene.add(sun);
+  return scene;
+}
+
+// One still per frame; `project` gives frame pixels for a world point so HTML labels line up.
+function shoot(scene, camera, w, h) {
+  gl.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+  scene.updateMatrixWorld();
+  gl.render(scene, camera);
+  const project = (v) => {
+    const p = v.clone().project(camera);
+    return [((p.x + 1) / 2) * w, ((1 - p.y) / 2) * h];
+  };
+  return { img: `<img class="bg" width="${w}" height="${h}" src="${gl.domElement.toDataURL()}" alt="">`, project };
+}
+
+const fill = (id, html) => { document.getElementById(id).innerHTML = html; };
+const at = (x, y) => `style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px"`;
+const slot = (x, bottom, w, h) =>
+  `<svg class="abs" width="${w}" height="${h}" ${at(x - w / 2, bottom - h)} aria-hidden="true"><rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="${w * 0.3}" fill="#fff" fill-opacity=".45" stroke="${INK}" stroke-width="4" stroke-dasharray="11 9"/></svg>`;
+
+// Lobby: two bedroom shelves.
+{
+  const scene = makeScene();
+  scene.background = new THREE.Color(MOSS);
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 60);
+  camera.position.set(2.1, 1.1, 13.4);
+  camera.lookAt(2.1, 0.3, 0);
+  mesh(scene, new THREE.PlaneGeometry(30, 16), matte(MOSS), 0, 0, -1.2);
+  const tops = [0.75, -1.4];
+  for (const y of tops) {
+    mesh(scene, new THREE.BoxGeometry(8.1, 0.22, 2.2), matte('#9A5B2C'), 0.02, y - 0.11, 0);
+    for (const x of [-3.5, 3.5]) mesh(scene, new THREE.BoxGeometry(0.16, 0.6, 0.9), metal(BRASS), x, y - 0.5, -0.6);
+  }
+  const bases = PLAYERS.map((_, i) => plinth(scene, i, -2.98 + (i % 4) * 1.92, tops[Math.floor(i / 4)], 0.3, 0.95));
+  const { img, project } = shoot(scene, camera, 1366, 768);
+  const labels = PLAYERS.map((p, i) => {
+    const [x, top] = project(bases[i].localToWorld(new THREE.Vector3(0, 0.34, 0)));
+    const [, foot] = project(bases[i].localToWorld(new THREE.Vector3(0, -0.02, 0.9)));
+    return `${slot(x, top + 4, 120, 112)}<p class="abs enamel mid num" ${at(x, top - 78)}>${p.n}</p><p class="abs enamel mid who" ${at(x, foot + 4)}>${p.name}</p>`;
+  }).join('');
+  fill('lobby', `${img}<h1>Pick your toy</h1>${labels}
+    <div class="enamel join"><p class="abs t">Scan to join</p><img class="abs" src="/qr.svg" alt="Join QR code"><p class="abs u">${JOIN_HOST}</p><p class="abs l">Room code</p><p class="abs mid c">${ROOM_CODE}</p></div>
+    <p class="enamel mid status">8 of 16 players in</p><div class="enamel brass mid start">Start the party</div>`);
+}
+
+// Brawl: a tin tray tipping on the shelf.
+{
+  const scene = makeScene();
+  scene.background = new THREE.Color(MOSS);
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 60);
+  camera.position.set(0, 6.2, 10.6);
+  camera.lookAt(0, -0.3, 0);
+  mesh(scene, new THREE.BoxGeometry(40, 0.4, 14), matte('#9A5B2C'), 0, -1.7, -1);
+  const tray = new THREE.Group();
+  tray.rotation.z = -0.12;
+  tray.scale.setScalar(0.88);
+  scene.add(tray);
+  mesh(tray, new THREE.CylinderGeometry(4, 3.8, 0.3, 96), enamel(RED), 0, -0.15, 0);
+  mesh(tray, new THREE.CylinderGeometry(3.4, 3.4, 0.02, 96), matte('#E4EAEC'), 0, 0.01, 0);
+  mesh(tray, new THREE.CylinderGeometry(1.5, 1.5, 0.02, 64), matte(BLUE), 0, 0.02, 0);
+  mesh(tray, new THREE.TorusGeometry(4, 0.12, 16, 96), metal(BRASS), 0, 0, 0).rotation.x = Math.PI / 2;
+  mesh(scene, new THREE.ConeGeometry(0.9, 1.4, 48), metal(BRASS), 0, -0.9, 0);
+  const SPOT = [[1.5, 1.9], [-2.5, 1.5], [-0.6, 1.9], [0.9, -1.7], [2.3, -0.5], [-0.7, -2.1], [-2.3, -0.7], [3.4, 0.7]];
+  const bases = PLAYERS.map((_, i) => plinth(tray, i, SPOT[i][0], 0.03, SPOT[i][1], 0.72));
+  const { img, project } = shoot(scene, camera, 1366, 768);
+  const order = [...PLAYERS.keys()].sort((a, b) => SPOT[a][1] - SPOT[b][1]);
+  const labels = order.map((i) => {
+    const [x, top] = project(bases[i].localToWorld(new THREE.Vector3(0, 0.34, 0)));
+    return `${slot(x, top + 6, 78, 78)}<p class="abs enamel mid num tag" ${at(x, top - 114)}>${PLAYERS[i].n}</p>`;
+  }).join('');
+  fill('brawl', `${img}${labels}<h1 class="enamel mid name">Tipping Point</h1><p class="enamel brass mid clock">0:38</p><p class="enamel mid round">Round 2 of 5</p>
+    ${PLAYERS.map((p, i) => `<div class="enamel sc" ${at(24 + i * 166, 646)}><b class="abs id" style="font-weight:400">${p.n}</b><p class="abs pts">${p.score}</p><p class="abs who">${p.name}</p></div>`).join('')}`);
+}
+
+const meCard = (stat) => `<div class="enamel me"><b class="abs enamel brass mid num" style="font-weight:400">${ME.n}</b><p class="abs who">${ME.name}</p><p class="abs stat">${stat}</p></div>`;
+
+// Controller: tin stick and push button seen from above.
+{
+  const scene = makeScene();
+  scene.background = new THREE.Color(MOSS);
+  const camera = new THREE.PerspectiveCamera(20, 1, 0.1, 80);
+  camera.position.set(0, 0, 23.93);
+  camera.lookAt(0, 0, 0);
+  // At this distance 1 world unit is 100 px, origin at the frame centre (195, 422).
+  const face = (m) => { m.rotation.x = Math.PI / 2; return m; };
+  const [sx, sy, bx, by] = [-0.85, -1.85, 0.99, -1.85];
+  face(mesh(scene, new THREE.CylinderGeometry(0.85, 0.88, 0.2, 64), enamel(BLUE), sx, sy, 0));
+  mesh(scene, new THREE.TorusGeometry(0.83, 0.07, 16, 64), metal(BRASS), sx, sy, 0.1);
+  mesh(scene, new THREE.SphereGeometry(0.42, 48, 32), enamel('#F2F5F6'), sx + 0.15, sy + 0.3, 0.3);
+  face(mesh(scene, new THREE.CylinderGeometry(0.8, 0.86, 0.3, 64), metal(BRASS), bx, by, 0));
+  face(mesh(scene, new THREE.CylinderGeometry(0.64, 0.68, 0.36, 64), enamel('#F2F5F6'), bx, by, 0.12));
+  const base = plinth(scene, 0, 0, 0.5, 0, 1.5);
+  base.rotation.x = 0.25;
+  const { img, project } = shoot(scene, camera, 390, 844);
+  const [x, top] = project(base.localToWorld(new THREE.Vector3(0, 0.34, 0)));
+  const PIPS = ['#5E7A3A', '#5E7A3A', '#D9A63A', '#fff', '#fff'];
+  fill('phone', `${img}${slot(x, top + 4, 150, 150)}${meCard('Knock-offs<b>2</b>')}
+    <div class="enamel ripe">Spring${PIPS.map((c, i) => `<i class="abs pip" style="left:${124 + i * 42}px;background:${c}"></i>`).join('')}</div>
+    <p class="bash">Bash</p><p class="enamel mid hint">Tap to bash, hold to grab</p>`);
+}
+
+const others = PLAYERS.filter((p) => p !== ME);
+fill('secret', `${meCard('Seconds left<b>12</b>')}
+  <h1 class="enamel mid">Secret orders</h1>
+  <div class="enamel brass mid sealed">Your order is sealed</div>
+  <p class="label" ${at(16, 278)}>Target</p>
+  ${others.map((p, i) => `<div class="enamel target" ${at(16 + (i % 4) * 92, 316 + Math.floor(i / 4) * 86)}><svg width="34" height="32" aria-hidden="true"><rect x="2" y="2" width="30" height="28" rx="9" fill="${TIN[PLAYERS.indexOf(p)]}" stroke="${INK}" stroke-width="3" stroke-dasharray="6 4"/></svg><b>${p.n}</b></div>`).join('')}
+  <p class="label" ${at(16, 494)}>Move</p>
+  ${MOVES.map((m, i) => `<div class="enamel move" ${at(16 + (i % 2) * 186, 532 + Math.floor(i / 2) * 88)}>${moveIcon(m, 40).replace('class="ico"', 'class="ico abs"')}${m}</div>`).join('')}
+  <div class="enamel brass mid peek">Hold to peek</div>`);
+
+await Promise.all([...document.images].map((img) => img.decode()));
+await document.fonts.ready;
+window.__ready = true;
+</script>
+</body>
+</html>
