@@ -124,12 +124,26 @@ export function pickPrimaryLanIp(interfaces: NetworkInterfaceInfo[]): string | n
   return interfaces[0]?.address ?? null;
 }
 
-export function buildJoinUrl(ip: string, port: number, roomCode: string): string {
+export function buildJoinUrl(
+  ip: string,
+  port: number,
+  roomCode: string,
+  protocol: 'http' | 'https' = 'http'
+): string {
   const trimmedIp = ip.trim();
   if (isForbiddenHostIp(trimmedIp) || !isValidIpv4(trimmedIp)) {
     throw new Error(`Refusing to build join URL with invalid or local-only address "${ip}"`);
   }
-  return `http://${trimmedIp}:${port}/join/${roomCode.trim().toUpperCase()}`;
+  return `${protocol}://${trimmedIp}:${port}/join/${roomCode.trim().toUpperCase()}`;
+}
+
+export function buildTrustUrl(ip: string, httpPort: number, roomCode?: string): string {
+  const trimmedIp = ip.trim();
+  if (isForbiddenHostIp(trimmedIp) || !isValidIpv4(trimmedIp)) {
+    throw new Error(`Refusing to build trust URL with invalid or local-only address "${ip}"`);
+  }
+  const suffix = roomCode?.trim() ? `?room=${encodeURIComponent(roomCode.trim().toUpperCase())}` : '';
+  return `http://${trimmedIp}:${httpPort}/trust${suffix}`;
 }
 
 export async function generateJoinQrDataUrl(joinUrl: string): Promise<string> {

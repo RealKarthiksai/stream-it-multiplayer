@@ -5,6 +5,9 @@ export const ROOM_CODE_LENGTH = 6;
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 export type GameId =
+  | 'hyper-blitz'
+  | 'vice-table'
+  | 'syndicate-mole'
   | 'vice-kombat'
   | 'rooftop-smash'
   | 'syndicate-raid'
@@ -14,14 +17,25 @@ export type GameId =
   | 'octo-scramble'
   | 'mega-arena';
 
-export type ModeKind = 'arena' | 'kombat' | 'smash' | 'raid' | 'gamepad';
+export type ModeKind =
+  | 'arena'
+  | 'kombat'
+  | 'smash'
+  | 'raid'
+  | 'gamepad'
+  | 'blitz'
+  | 'table'
+  | 'mole';
 
 export type ControllerProfile =
   | 'arena-shooter'
   | 'kombat-fighter'
   | 'smash-brawler'
   | 'boss-raid'
-  | 'pro-gamepad';
+  | 'pro-gamepad'
+  | 'blitz-pad'
+  | 'table-pad'
+  | 'mole-pad';
 
 export interface GameDefinition {
   id: GameId;
@@ -38,6 +52,48 @@ export interface GameDefinition {
 }
 
 export const GAME_CATALOG: readonly GameDefinition[] = [
+  {
+    id: 'hyper-blitz',
+    name: 'Hyper Blitz',
+    tagline:
+      '16P WarioWare-style 6s microgame gauntlet: Quick-Draw standoff, Vault Mash, Cross-Phone Bomb Defusal, Sniper Red-Light & Color Traps.',
+    badge: 'PARTY CHAOS • 16P',
+    maxPlayers: 16,
+    accentColor: '#F5C542',
+    arenaLabel: 'HYPER BLITZ // 6S MICROGAMES',
+    modeKind: 'blitz',
+    controllerProfile: 'blitz-pad',
+    tickRate: 35,
+    category: 'big-tier',
+  },
+  {
+    id: 'vice-table',
+    name: 'Vice Table',
+    tagline:
+      'High-stakes Syndicate Bluff & Coup showdown for 2-12P: hold-to-peek secret cards on your phone, lie for huge payouts, or call a bluff.',
+    badge: 'BLUFF CASINO • 12P',
+    maxPlayers: 12,
+    accentColor: '#57CC5A',
+    arenaLabel: 'VICE TABLE // SYNDICATE BLUFF',
+    modeKind: 'table',
+    controllerProfile: 'table-pad',
+    tickRate: 35,
+    category: 'big-tier',
+  },
+  {
+    id: 'syndicate-mole',
+    name: 'Syndicate Mole',
+    tagline:
+      'Social deduction heist (4-16P): Crew runs tactile phone tasks while secret Moles sabotage lights, strike targets, and lie in live ballots.',
+    badge: 'SOCIAL DEDUCTION • 16P',
+    maxPlayers: 16,
+    accentColor: '#2EC4B6',
+    arenaLabel: 'SYNDICATE MOLE // HEIST & BETRAYAL',
+    modeKind: 'mole',
+    controllerProfile: 'mole-pad',
+    tickRate: 35,
+    category: 'big-tier',
+  },
   {
     id: 'vice-kombat',
     name: 'Vice Kombat',
@@ -189,6 +245,7 @@ export const PLAYER_PALETTE: readonly PlayerPaletteEntry[] = [
 ] as const;
 
 export type RoomPhase = 'lobby' | 'playing' | 'ended';
+export type TransportProtocol = 'http' | 'https';
 
 export interface NetworkInterfaceInfo {
   name: string;
@@ -468,10 +525,125 @@ export interface GamepadSlotState {
   lastInputAt: number;
 }
 
+export type GamepadBridgePlatform = 'win32' | 'linux' | 'darwin' | 'other';
+export type GamepadBridgeBackend = 'vigembus' | 'uinput' | 'monitor-only';
+
 export interface GamepadBridgeSnapshotState {
   driverStatus: 'ready' | 'monitor-only' | 'error';
   driverMessage: string;
+  platform?: GamepadBridgePlatform;
+  backend?: GamepadBridgeBackend;
   slots: GamepadSlotState[];
+}
+
+export type BlitzMiniKind =
+  | 'quick-draw'
+  | 'mash-race'
+  | 'bomb-defuse'
+  | 'red-light'
+  | 'color-trap';
+
+export type BlitzColorId = 'RED' | 'GOLD' | 'TEAL' | 'VIOLET';
+
+export interface BlitzPlayerStanding {
+  playerId: string;
+  name: string;
+  colorHex: string;
+  score: number;
+  roundProgress: number; // 0..100
+  statusText: string;
+  eliminated: boolean;
+}
+
+export interface BlitzSnapshotState {
+  round: number;
+  totalRounds: number;
+  miniKind: BlitzMiniKind;
+  phase: 'intro' | 'active' | 'reveal';
+  timeLeftSec: number;
+  promptBanner: string;
+  subBanner: string;
+  quickDrawGo: boolean;
+  redLightState: 'green' | 'warning' | 'red';
+  bombDecoderId: string | null;
+  bombDecoderName: string | null;
+  bombTargetColor: BlitzColorId | null;
+  colorTrapWord: BlitzColorId;
+  colorTrapInk: BlitzColorId;
+  colorTrapAskInk: boolean;
+  standings: BlitzPlayerStanding[];
+}
+
+export type TableCardRole = 'ASSASSIN' | 'BROKER' | 'ENFORCER' | 'HACKER';
+export type TableClaimAction = 'income' | 'tax' | 'steal' | 'assassinate' | 'swap';
+
+export interface TableSeatState {
+  playerId: string;
+  name: string;
+  colorHex: string;
+  cash: number;
+  cardsLeft: number;
+  alive: boolean;
+  lastMove: string;
+}
+
+export interface TableSnapshotState {
+  round: number;
+  turnPlayerId: string | null;
+  turnPlayerName: string | null;
+  phase: 'action' | 'challenge' | 'resolved';
+  timeLeftSec: number;
+  potCash: number;
+  bannerText: string;
+  pendingClaim: {
+    actorId: string;
+    actorName: string;
+    actionKind: TableClaimAction;
+    claimedRole: TableCardRole | null;
+    targetId: string | null;
+    targetName: string | null;
+  } | null;
+  passedPlayerIds: string[];
+  seats: TableSeatState[];
+}
+
+export interface MoleStation {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+}
+
+export interface MolePlayerPublic {
+  playerId: string;
+  name: string;
+  colorHex: string;
+  x: number;
+  y: number;
+  alive: boolean;
+  tasksDone: number;
+  hasVoted: boolean;
+}
+
+export interface MoleBodyMarker {
+  playerId: string;
+  name: string;
+  colorHex: string;
+  x: number;
+  y: number;
+}
+
+export interface MoleSnapshotState {
+  phase: 'roam' | 'meeting' | 'results';
+  timeLeftSec: number;
+  taskProgress: number;
+  taskGoal: number;
+  lightsOutMs: number;
+  bannerText: string;
+  stations: MoleStation[];
+  bodies: MoleBodyMarker[];
+  players: MolePlayerPublic[];
+  votes: Record<string, number>;
 }
 
 export interface RoomPublicState {
@@ -484,6 +656,10 @@ export interface RoomPublicState {
   phase: RoomPhase;
   hostConnected: boolean;
   selectedHostIp: string | null;
+  protocol: TransportProtocol;
+  httpPort: number;
+  httpsPort: number | null;
+  trustUrl: string | null;
   joinUrl: string | null;
   qrDataUrl: string | null;
   maxPlayers: number;
@@ -519,6 +695,9 @@ export interface GameSnapshot {
   smash?: SmashSnapshotState;
   raid?: RaidSnapshotState;
   gamepad?: GamepadBridgeSnapshotState;
+  blitz?: BlitzSnapshotState;
+  table?: TableSnapshotState;
+  mole?: MoleSnapshotState;
 }
 
 export type JoinErrorCode =

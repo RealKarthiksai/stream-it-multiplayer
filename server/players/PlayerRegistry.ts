@@ -48,6 +48,8 @@ export interface InternalPlayer extends PlayerPublicState {
   padButtons: Record<string, boolean>;
   rx: number;
   ry: number;
+  /** Monotonic time the phone dropped; null while connected. */
+  disconnectedAt: number | null;
 }
 
 export type JoinPlayerResult =
@@ -129,6 +131,8 @@ export class PlayerRegistry {
       player.dashDirY = 0;
       player.invulnMs = 900;
       player.ringHitCooldownMs = 0;
+      player.lastActionSeq = -1;
+      player.botDecisionMs = 0;
     }
   }
 
@@ -228,6 +232,7 @@ export class PlayerRegistry {
       padButtons: {},
       rx: 0,
       ry: 0,
+      disconnectedAt: null,
     };
   }
 
@@ -247,8 +252,13 @@ export class PlayerRegistry {
           if (previousSocketId && previousSocketId !== params.socketId) {
             this.idBySocketId.delete(previousSocketId);
           }
+          // A socket switching to another seat must not leave its old seat marked connected.
+          if (this.idBySocketId.get(params.socketId) !== existing.id) {
+            this.markDisconnected(params.socketId);
+          }
           existing.socketId = params.socketId;
           existing.connected = true;
+          existing.disconnectedAt = null;
           existing.inputDx = 0;
           existing.inputDy = 0;
           existing.vx = 0;
@@ -276,6 +286,7 @@ export class PlayerRegistry {
       const existing = this.playersById.get(existingBySocketId);
       if (existing) {
         existing.connected = true;
+        existing.disconnectedAt = null;
         return {
           ok: true,
           player: this.toPublicState(existing),
@@ -377,9 +388,32 @@ export class PlayerRegistry {
     }
 
     if (!target) return null;
-    this.playersById.delete(target.id);
-    this.idByReconnectToken.delete(target.reconnectToken);
+    this.unseat(target);
     return this.toPublicState(target);
+  }
+
+  private unseat(player: InternalPlayer): void {
+    this.playersById.delete(player.id);
+    this.idByReconnectToken.delete(player.reconnectToken);
+    if (this.idBySocketId.get(player.socketId) === player.id) {
+      this.idBySocketId.delete(player.socketId);
+    }
+  }
+
+  kick(playerId: string): InternalPlayer | null {
+    const player = this.playersById.get(playerId);
+    if (!player) return null;
+    this.unseat(player);
+    return player;
+  }
+
+  /** Frees seats whose phone has been gone longer than `graceMs`. */
+  unseatDisconnected(graceMs: number, now: number = performance.now()): InternalPlayer[] {
+    const gone = Array.from(this.playersById.values()).filter(
+      (p) => p.disconnectedAt !== null && now - p.disconnectedAt > graceMs
+    );
+    for (const player of gone) this.unseat(player);
+    return gone;
   }
 
   setLoadout(playerId: string, loadoutId: string): boolean {
@@ -389,13 +423,14 @@ export class PlayerRegistry {
     return true;
   }
 
-  markDisconnected(socketId: string): PlayerPublicState | null {
+  markDisconnected(socketId: string, now: number = performance.now()): PlayerPublicState | null {
     const id = this.idBySocketId.get(socketId);
     if (!id) return null;
     const player = this.playersById.get(id);
     if (!player) return null;
 
     player.connected = false;
+    player.disconnectedAt = now;
     player.inputDx = 0;
     player.inputDy = 0;
     player.vx = 0;
@@ -408,13 +443,8 @@ export class PlayerRegistry {
   removePlayer(socketId: string): PlayerPublicState | null {
     const id = this.idBySocketId.get(socketId);
     if (!id) return null;
-    const player = this.playersById.get(id);
-    if (!player) return null;
-
-    this.playersById.delete(id);
-    this.idBySocketId.delete(socketId);
-    this.idByReconnectToken.delete(player.reconnectToken);
-    return this.toPublicState(player);
+    const player = this.kick(id);
+    return player ? this.toPublicState(player) : null;
   }
 
   updateInput(

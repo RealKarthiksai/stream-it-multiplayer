@@ -39,6 +39,9 @@ const DEFAULT_ARENA_RULE: GameModeRules = {
 };
 
 const MODE_RULES: Partial<Record<GameId, GameModeRules>> = {
+  'hyper-blitz': { ...DEFAULT_ARENA_RULE, scoreLimit: 8 },
+  'vice-table': { ...DEFAULT_ARENA_RULE, scoreLimit: 1 },
+  'syndicate-mole': { ...DEFAULT_ARENA_RULE, scoreLimit: 1 },
   'vice-kombat': { ...DEFAULT_ARENA_RULE, scoreLimit: 2 },
   'rooftop-smash': { ...DEFAULT_ARENA_RULE, scoreLimit: 3 },
   'syndicate-raid': { ...DEFAULT_ARENA_RULE, scoreLimit: 1 },

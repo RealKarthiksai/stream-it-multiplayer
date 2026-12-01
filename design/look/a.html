@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Look board A: Crate Label</title>
+<link rel="stylesheet" href="/nm/@fontsource/shrikhand/400.css">
+<link rel="stylesheet" href="/nm/@fontsource/familjen-grotesk/500.css">
+<link rel="stylesheet" href="/nm/@fontsource/familjen-grotesk/700.css">
+<link rel="stylesheet" href="common.css">
+<style>
+:root { --ink: #160F2B; --valencia: #FF6B1A; --lemon: #FFD400; --leaf: #0E7C3A; --delft: #1F56C9; --tomato: #E4261B; --plum: #5A1F63; }
+body { font-family: 'Familjen Grotesk', sans-serif; font-weight: 700; color: var(--ink); }
+.title { font-family: 'Shrikhand', serif; font-weight: 400; line-height: 1; white-space: nowrap; }
+/* Plates carry the ink keyline and one misregistered colour edge; no shadows. */
+.plate { background: #fff; border: 4px solid var(--ink); box-shadow: 3px 3px 0 var(--edge, var(--valencia)); }
+.oval { border-radius: 50%; display: grid; place-items: center; line-height: 1; }
+.ico path { stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; fill: var(--lemon); }
+.ico path[fill=none] { fill: none; }
+
+/* Lobby */
+#lobby { background: var(--lemon); }
+#lobby .arch { left: 48px; top: 36px; width: 396px; height: 696px; border-radius: 198px 198px 0 0; --edge: var(--delft); }
+#lobby .arch .title { left: 0; right: 0; top: 76px; font-size: 50px; text-align: center; color: var(--ink); }
+#lobby .qr { left: 48px; top: 148px; width: 292px; height: 292px; }
+#lobby .url { left: 0; right: 0; top: 452px; font-size: 30px; text-align: center; }
+#lobby .codeLabel { left: 0; right: 0; top: 508px; font-size: 28px; text-align: center; font-weight: 500; }
+#lobby .code { left: 36px; right: 36px; top: 556px; height: 104px; background: var(--lemon); font-size: 70px; letter-spacing: 4px; line-height: 96px; text-align: center; --edge: var(--tomato); }
+#lobby .head { left: 494px; top: 34px; font-size: 92px; text-shadow: 4px 4px 0 var(--valencia); }
+#lobby .crate { left: 494px; top: 152px; width: 824px; height: 498px; background: var(--valencia); border: 4px solid var(--ink); box-shadow: 5px 5px 0 var(--plum); }
+#lobby .slot { width: 190px; height: 168px; background: #fff; border: 4px solid var(--ink); overflow: hidden; }
+#lobby .name { width: 190px; height: 48px; font-size: 32px; line-height: 38px; text-align: center; background: #fff; border: 4px solid var(--ink); }
+#lobby .num { width: 64px; height: 48px; font-size: 30px; background: var(--lemon); --edge: var(--tomato); }
+#lobby .nail { width: 12px; height: 12px; border-radius: 50%; background: var(--ink); }
+#lobby .status { left: 494px; top: 674px; font-size: 32px; line-height: 58px; padding: 0 24px; --edge: var(--leaf); }
+#lobby .start { right: 48px; top: 668px; width: 300px; height: 72px; background: var(--plum); color: #fff; font-size: 34px; line-height: 64px; text-align: center; --edge: var(--valencia); }
+
+/* Brawl */
+#brawl { background: var(--delft); }
+#brawl .name { left: 32px; top: 24px; padding: 6px 30px 10px; font-size: 52px; border-radius: 48px 48px 0 0; --edge: var(--valencia); }
+#brawl .clock { left: 598px; top: 18px; width: 170px; height: 112px; font-size: 60px; background: var(--lemon); --edge: var(--tomato); }
+#brawl .round { right: 32px; top: 30px; font-size: 34px; padding: 10px 26px; --edge: var(--leaf); }
+#brawl .card { top: 652px; width: 156px; height: 100px; --edge: var(--lemon); }
+#brawl .card.out { --edge: var(--tomato); }
+#brawl .card .face { left: 2px; top: 25px; }
+#brawl .card .num { left: -8px; top: -26px; width: 56px; height: 40px; font-size: 28px; background: #fff; --edge: var(--tomato); }
+#brawl .card .who { right: 8px; top: 6px; font-size: 28px; line-height: 36px; }
+#brawl .card .pts { right: 8px; top: 42px; font-size: 40px; line-height: 44px; }
+#brawl .tag { font: 700 30px 'Familjen Grotesk'; }
+
+/* Phones */
+#phone { background: var(--delft); }
+#secret { background: var(--plum); }
+.me { left: 16px; top: 16px; width: 358px; height: 92px; }
+.me .bust { left: 4px; top: 2px; }
+.me .num { left: 88px; top: 18px; width: 64px; height: 48px; font-size: 28px; background: var(--lemon); --edge: var(--tomato); }
+.me .who { left: 164px; top: 22px; font-size: 32px; line-height: 40px; }
+.me .stat { right: 14px; top: 12px; text-align: right; font-size: 18px; line-height: 22px; }
+.me .stat b { display: block; font-size: 34px; line-height: 36px; }
+#phone .big { left: 60px; top: 116px; }
+#phone .ripe { left: 16px; top: 394px; width: 358px; height: 62px; padding: 0 16px; font-size: 22px; line-height: 54px; --edge: var(--lemon); }
+#phone .pip { top: 11px; width: 38px; height: 32px; border: 4px solid var(--ink); border-radius: 50%; }
+#phone .stick { left: 22px; top: 520px; width: 176px; height: 176px; --edge: var(--valencia); }
+#phone .knob { left: 62px; top: 14px; width: 92px; height: 92px; background: var(--valencia); border: 4px solid var(--ink); border-radius: 50%; }
+#phone .bash { left: 214px; top: 508px; width: 160px; height: 200px; background: var(--lemon); --edge: var(--tomato); font-size: 46px; }
+#phone .hint { left: 16px; top: 752px; width: 358px; height: 60px; font-size: 20px; line-height: 52px; text-align: center; --edge: var(--leaf); }
+
+#secret .title { left: 16px; top: 124px; font-size: 46px; color: #fff; text-shadow: 3px 3px 0 var(--tomato); }
+#secret .sealed { left: 16px; top: 182px; width: 358px; height: 76px; background: var(--lemon); font-size: 24px; --edge: var(--valencia); }
+#secret .sealed svg { left: 10px; top: 7px; }
+#secret .sealed span { left: 84px; top: 8px; line-height: 30px; }
+#secret .sealed small { left: 84px; top: 37px; font-size: 18px; font-weight: 500; line-height: 24px; }
+#secret .label { left: 16px; color: #fff; font-size: 22px; line-height: 28px; }
+#secret .target { width: 82px; height: 78px; --edge: var(--delft); }
+#secret .target b { left: 0; right: 0; bottom: 0; text-align: center; font-size: 20px; line-height: 23px; }
+#secret .target svg { margin: 1px auto 0; }
+#secret .move { width: 173px; height: 82px; font-size: 28px; line-height: 74px; padding-left: 74px; --edge: var(--valencia); }
+#secret .move svg { left: 14px; top: 13px; }
+#secret .peek { left: 16px; top: 720px; width: 358px; height: 96px; border-radius: 48px; background: var(--lemon); font-size: 32px; line-height: 88px; text-align: center; --edge: var(--tomato); }
+</style>
+</head>
+<body>
+<section id="lobby" class="frame host"></section>
+<section id="brawl" class="frame host"></section>
+<section id="phone" class="frame phone"></section>
+<section id="secret" class="frame phone"></section>
+<script type="module">
+import { JOIN_HOST, ME, MOVES, PLAYERS, ROOM_CODE, moveIcon, sunburst } from './common.js';
+import { BODY, C, CRITTER_CSS, bustSvg, critter, critterSvg } from './critters.js';
+
+document.head.insertAdjacentHTML('beforeend', `<style>${CRITTER_CSS}</style>`);
+const at = (x, y) => `style="left:${x}px;top:${y}px"`;
+const fill = (id, html) => { document.getElementById(id).innerHTML = html; };
+
+const LOBBY_POSE = ['wave', 'hips', 'cheer', 'idle', 'cheer', 'hips', 'wave', 'cheer'];
+const LOBBY_MOOD = ['grin', 'happy', 'grin', 'happy', 'grin', 'mad', 'happy', 'grin'];
+const slots = PLAYERS.map((p, i) => {
+  const x = 18 + (i % 4) * 199;
+  const y = 16 + Math.floor(i / 4) * 240;
+  return `<div class="abs slot" ${at(x, y)}><div class="abs" ${at(8, 0)}>${critterSvg(p.kind, 162, { pose: LOBBY_POSE[i], mood: LOBBY_MOOD[i] }, [-105, -192, 210, 198])}</div></div>
+    <div class="abs name" ${at(x, y + 164)}>${p.name}</div>
+    <div class="abs plate oval num" ${at(x - 10, y - 10)}>${p.n}</div>
+    <i class="abs nail" ${at(x + 14, y + 182)}></i><i class="abs nail" ${at(x + 164, y + 182)}></i>`;
+}).join('');
+fill('lobby', `${sunburst(1366, 768, 906, 420, 28, '#FFFFFF', 0.05)}
+  <div class="plate arch">
+    <h2 class="abs title">Scan to join</h2>
+    <img class="abs qr" src="/qr.svg" alt="Join QR code">
+    <p class="abs url">${JOIN_HOST}</p>
+    <p class="abs codeLabel">Room code</p>
+    <p class="abs plate code">${ROOM_CODE}</p>
+  </div>
+  <h1 class="title head">Pick your fruit</h1>
+  <div class="crate">${slots}</div>
+  <p class="plate status">8 of 16 players in</p>
+  <div class="plate start">Start the party</div>`);
+
+// Tipping Point: the lid has shed its left planks and leans toward the crowd on the right.
+const LID = 'M270 311A500 175 0 1 1 270 509Z';
+const FIGHT = [
+  { i: 6, x: 470, y: 375, pose: 'run', mood: 'shock', look: 3 },
+  { i: 5, x: 640, y: 342, pose: 'brace', mood: 'mad', look: 3 },
+  { i: 3, x: 815, y: 352, pose: 'bash', mood: 'mad', look: 3 },
+  { i: 4, x: 1000, y: 372, pose: 'brace', mood: 'shock', look: -3, flip: true },
+  { i: 1, x: 350, y: 515, pose: 'cheer', mood: 'grin', look: 2 },
+  { i: 2, x: 590, y: 520, pose: 'run', mood: 'grin', look: 3 },
+  { i: 0, x: 860, y: 535, pose: 'bash', mood: 'mad', look: 3 },
+  { i: 7, x: 1130, y: 450, pose: 'tumble', mood: 'shock', look: 0 },
+];
+const fighters = FIGHT.map(({ i, x, y, ...opts }) => {
+  const p = PLAYERS[i];
+  const air = opts.pose === 'tumble';
+  const [tx, ty] = [x - 34, y - (air ? 198 : BODY[p.kind].tall) * 0.84 - 50];
+  return `${air ? '' : `<ellipse cx="${x}" cy="${y - 2}" rx="52" ry="13" fill="${C.valencia}"/>`}
+    <g transform="translate(${x} ${y}) rotate(-4) scale(.84)">${critter(p.kind, opts)}</g>
+    <g transform="translate(${tx} ${ty})"><rect x="3" y="3" width="68" height="42" rx="21" fill="${C.tomato}"/><rect width="68" height="42" rx="21" fill="#fff" class="k"/><text class="tag" x="34" y="32" text-anchor="middle" fill="${C.ink}">${p.n}</text></g>`;
+}).join('');
+const planks = Array.from({ length: 8 }, (_, k) => 375 + k * 105).map((x) => `M${x} 200V640`).join('');
+const rays = Array.from({ length: 14 }, (_, k) => {
+  const a = (k / 14) * Math.PI * 2;
+  const on = (r, t) => `${(683 + r * 500 * Math.cos(t)).toFixed(0)} ${(410 + r * 175 * Math.sin(t)).toFixed(0)}`;
+  return `M${on(0.72, a)}L${on(1.2, a)}L${on(1.2, a + 0.22)}L${on(0.72, a + 0.22)}Z`;
+}).join('');
+const star = Array.from({ length: 20 }, (_, k) => {
+  const r = k % 2 ? 44 : 78;
+  const a = (k / 20) * Math.PI * 2;
+  return `${(1000 + r * Math.cos(a)).toFixed(0)} ${(450 + r * Math.sin(a)).toFixed(0)}`;
+}).join('L');
+fill('brawl', `${sunburst(1366, 768, 683, 400, 24, '#2E66DA', 0.08)}
+  <svg class="bg" width="1366" height="768" aria-hidden="true">
+    <defs><clipPath id="lid"><path d="${LID}"/></clipPath></defs>
+    <g transform="rotate(4 683 410)">
+      <path d="${LID}" transform="translate(0 44)" fill="${C.valencia}" class="k"/><path d="M270 311V555" class="k"/>
+      <path d="${LID}" transform="translate(6 20)" fill="${C.tomato}"/>
+      <path d="${LID}" fill="#fff" class="k"/>
+      <g clip-path="url(#lid)"><path d="${rays}" fill="${C.lemon}"/><ellipse cx="683" cy="410" rx="300" ry="104" fill="none" stroke="${C.valencia}" stroke-width="8"/><path d="${planks}" stroke="${C.ink}" stroke-width="3"/></g>
+      <path d="${LID}" fill="none" class="k"/>
+      <path d="M${star}Z" fill="${C.lemon}" class="k"/>
+      ${fighters}
+    </g>
+    <g transform="translate(150 470) rotate(-28)"><rect x="-70" y="-18" width="140" height="36" fill="#fff" class="k"/><path d="M-70 18h140v12h-140z" fill="${C.valencia}" class="k"/></g>
+    <g transform="translate(92 580) rotate(34)"><rect x="-56" y="-18" width="112" height="36" fill="#fff" class="k"/><path d="M-56 18h112v12h-112z" fill="${C.valencia}" class="k"/></g>
+  </svg>
+  <h1 class="plate title name">Tipping Point</h1>
+  <p class="plate oval clock">0:38</p>
+  <p class="plate round">Round 2 of 5</p>
+  ${PLAYERS.map((p, i) => `<div class="plate card${p.n === '14' ? ' out' : ''}" ${at(24 + i * 165.6, 652)}><div class="abs face">${bustSvg(p.kind, 65, {})}</div><p class="abs plate oval num">${p.n}</p><p class="abs who">${p.name}</p><p class="abs pts">${p.score}</p></div>`).join('')}`);
+
+const meCard = (stat) => `<div class="plate me"><div class="abs bust">${bustSvg(ME.kind, 80, { mood: 'grin' })}</div>
+  <p class="abs plate oval num">${ME.n}</p><p class="abs who">${ME.name}</p><p class="abs stat">${stat}</p></div>`;
+
+const PIPS = [C.leaf, C.leaf, C.lemon, '#fff', '#fff'];
+fill('phone', `${sunburst(390, 844, 195, 270, 20, '#2E66DA', 0.08)}
+  ${meCard('Knock-offs<b>2</b>')}
+  <div class="big">${critterSvg(ME.kind, 270, { pose: 'cheer', mood: 'grin' })}</div>
+  <div class="plate ripe">Ripeness${PIPS.map((c, i) => `<i class="abs pip" style="left:${130 + i * 43}px;background:${c}"></i>`).join('')}</div>
+  <div class="plate oval stick"><i class="abs knob"></i></div>
+  <div class="plate oval bash title">Bash</div>
+  <p class="plate hint">Tap to bash, hold to grab</p>`);
+
+const others = PLAYERS.filter((p) => p !== ME);
+fill('secret', `${meCard('Seconds left<b>12</b>')}
+  <h1 class="title">Secret orders</h1>
+  <div class="plate sealed"><svg class="abs" width="60" height="54" viewBox="0 0 60 54" aria-hidden="true"><rect x="3" y="5" width="54" height="44" fill="#fff" class="k"/><path d="M3 5 30 30 57 5" fill="none" class="k"/><circle cx="30" cy="32" r="10" fill="${C.tomato}" class="k"/></svg><span class="abs">Your order is sealed</span><small class="abs">Tap below to change it</small></div>
+  <p class="label" ${at(16, 272)}>Target</p>
+  ${others.map((p, i) => `<div class="plate target" ${at(16 + (i % 4) * 92, 304 + Math.floor(i / 4) * 88)}>${bustSvg(p.kind, 48, {})}<b class="abs">${p.n}</b></div>`).join('')}
+  <p class="label" ${at(16, 486)}>Move</p>
+  ${MOVES.map((m, i) => `<div class="plate move" ${at(16 + (i % 2) * 185, 520 + Math.floor(i / 2) * 94)}>${moveIcon(m, 48).replace('class="ico"', 'class="ico abs"')}${m}</div>`).join('')}
+  <div class="plate peek">Hold to peek</div>`);
+
+await document.fonts.ready;
+window.__ready = true;
+</script>
+</body>
+</html>

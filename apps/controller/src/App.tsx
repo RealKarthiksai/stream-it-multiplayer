@@ -4,7 +4,9 @@ import { io, type Socket } from 'socket.io-client';
 import type {
   ClientToServerEvents,
   ControllerHudPayload,
+  PartyActionKind,
   PlayerActionKind,
+  RtcIceCandidateInit,
   ServerToClientEvents,
 } from '../../../shared/events/index.js';
 import type { CrowdModifierId } from '../../../shared/game/rosters.js';
@@ -14,15 +16,26 @@ import type {
   PlayerPublicState,
   RoomPhase,
 } from '../../../shared/types/index.js';
+import { BlitzPad } from './components/BlitzPad.js';
 import { GamepadBridgePad } from './components/GamepadBridgePad.js';
 import { KombatPad } from './components/KombatPad.js';
 import { LobbyLoadoutPicker } from './components/LobbyLoadoutPicker.js';
+import { MolePad } from './components/MolePad.js';
 import { RaidPad } from './components/RaidPad.js';
 import { SmashPad } from './components/SmashPad.js';
+import { TablePad } from './components/TablePad.js';
 import { VirtualJoystick } from './components/VirtualJoystick.js';
+import { GyroControlBar } from './components/GyroControlBar.js';
+import { useGyroMotion, type TlsStatusInfo } from './hooks/useGyroMotion.js';
+import { usePhoneGuards } from './hooks/usePhoneGuards.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import { BorderBeam } from '../../shared/ui/ViralPrimitives.js';
 import { PrismPulseLogo } from './components/Doodles.js';
+import {
+  ensureIosHapticSwitch,
+  setTactileAudioEnabled,
+  triggerTactile,
+} from './utils/tactile.js';
 
 type ControllerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -46,22 +59,47 @@ export function App() {
   const initialRoomCode = getRoomCodeFromPath();
 
   const socketRef = useRef<ControllerSocket | null>(null);
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const dcRef = useRef<RTCDataChannel | null>(null);
   const seqRef = useRef(0);
   const actionSeqRef = useRef(0);
   const fireHoldTimerRef = useRef<number | null>(null);
   const activeVectorRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const lastSentVectorRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const lastEmitAtRef = useRef(0);
   const sessionRef = useRef<SavedControllerSession | null>(null);
 
   const [roomCodeInput, setRoomCodeInput] = useState(initialRoomCode);
   const [nickname, setNickname] = useState('');
   const [socketConnected, setSocketConnected] = useState(false);
+  const [rtcReady, setRtcReady] = useState(false);
+  const [rtcRttMs, setRtcRttMs] = useState<number | null>(null);
   const [joining, setJoining] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [player, setPlayer] = useState<PlayerPublicState | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [roomPhase, setRoomPhase] = useState<RoomPhase>('lobby');
   const [controllerHud, setControllerHud] = useState<ControllerHudPayload | null>(null);
+  const [clickSfxOn, setClickSfxOn] = useState(true);
+  const [touchStickActive, setTouchStickActive] = useState(false);
+  const [tlsInfo, setTlsInfo] = useState<TlsStatusInfo | null>(null);
+
+  const phoneGuards = usePhoneGuards({
+    active: Boolean(player && activeRoomCode),
+    strictTouchLock: roomPhase === 'playing',
+  });
+
+  useEffect(() => {
+    ensureIosHapticSwitch();
+    fetch('/api/tls/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: TlsStatusInfo | null) => {
+        if (data) setTlsInfo(data);
+      })
+      .catch(() => {
+        // Ignore offline TLS status lookup errors
+      });
+  }, []);
   const [roomGameInfo, setRoomGameInfo] = useState<{
     gameId?: GameId;
     gameName: string;
@@ -248,12 +286,156 @@ export function App() {
       });
   }, [initialRoomCode, player]);
 
+  // Establish unordered, no-retransmit WebRTC DataChannel for low-latency input
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!socket || !socketConnected || !player || !activeRoomCode) {
+      setRtcReady(false);
+      return;
+    }
+    if (typeof RTCPeerConnection === 'undefined') {
+      return;
+    }
+
+    let cancelled = false;
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    pcRef.current = pc;
+
+    const dc = pc.createDataChannel('input', {
+      ordered: false,
+      maxRetransmits: 0,
+    });
+    dcRef.current = dc;
+
+    dc.onopen = () => {
+      if (!cancelled) setRtcReady(true);
+    };
+    dc.onmessage = (event) => {
+      if (cancelled || typeof event.data !== 'string') return;
+      try {
+        const msg = JSON.parse(event.data) as { t?: string; ts?: number };
+        if (msg.t === 'k' && typeof msg.ts === 'number') {
+          setRtcRttMs(Math.max(0, Math.round(performance.now() - msg.ts)));
+        }
+      } catch {
+        // Ignore non-JSON datagrams
+      }
+    };
+    dc.onclose = () => {
+      if (!cancelled) {
+        setRtcReady(false);
+        setRtcRttMs(null);
+      }
+    };
+    dc.onerror = () => {
+      if (!cancelled) {
+        setRtcReady(false);
+        setRtcRttMs(null);
+      }
+    };
+
+    pc.onicecandidate = (event) => {
+      if (cancelled || !event.candidate) return;
+      socket.emit('rtc:ice', {
+        roomCode: activeRoomCode,
+        candidate: {
+          candidate: event.candidate.candidate,
+          sdpMid: event.candidate.sdpMid ?? null,
+          sdpMLineIndex: event.candidate.sdpMLineIndex ?? null,
+        },
+      });
+    };
+
+    const handleAnswer = async ({ sdp }: { sdp: string }) => {
+      if (cancelled) return;
+      try {
+        await pc.setRemoteDescription({ type: 'answer', sdp });
+      } catch {
+        // Fallback to Socket.IO remains active
+      }
+    };
+
+    const handleRemoteIce = async ({ candidate }: { candidate: RTCIceCandidateInit | null }) => {
+      if (cancelled || !candidate) return;
+      try {
+        await pc.addIceCandidate(candidate);
+      } catch {
+        // Ignore stale ICE candidates
+      }
+    };
+
+    socket.on('rtc:answer', handleAnswer);
+    socket.on('rtc:ice', handleRemoteIce);
+
+    (async () => {
+      try {
+        const offer = await pc.createOffer();
+        if (cancelled) return;
+        await pc.setLocalDescription(offer);
+        if (cancelled || !offer.sdp) return;
+        socket.emit('rtc:offer', {
+          roomCode: activeRoomCode,
+          sdp: offer.sdp,
+          type: 'offer',
+        });
+      } catch {
+        // Fallback to Socket.IO remains active
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      setRtcReady(false);
+      socket.off('rtc:answer', handleAnswer);
+      socket.off('rtc:ice', handleRemoteIce);
+      try {
+        dc.close();
+      } catch {
+        // ignore
+      }
+      try {
+        pc.close();
+      } catch {
+        // ignore
+      }
+      if (dcRef.current === dc) dcRef.current = null;
+      if (pcRef.current === pc) pcRef.current = null;
+    };
+  }, [activeRoomCode, player, socketConnected]);
+
+  const sendRtcPacket = useCallback((packet: unknown): boolean => {
+    const dc = dcRef.current;
+    if (!dc || dc.readyState !== 'open') return false;
+    try {
+      dc.send(JSON.stringify(packet));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const emitInput = useCallback(
     (dx: number, dy: number) => {
-      const socket = socketRef.current;
-      if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
+      if (!activeRoomCode || roomPhase !== 'playing') return;
       seqRef.current += 1;
+      lastSentVectorRef.current = { dx, dy };
       lastEmitAtRef.current = performance.now();
+
+      if (
+        sendRtcPacket({
+          t: 'i',
+          roomCode: activeRoomCode,
+          dx,
+          dy,
+          seq: seqRef.current,
+          sentAt: Date.now(),
+        })
+      ) {
+        return;
+      }
+
+      const socket = socketRef.current;
+      if (!socket || !socket.connected) return;
       socket.emit('player:input', {
         roomCode: activeRoomCode,
         dx,
@@ -262,27 +444,43 @@ export function App() {
         sentAt: Date.now(),
       });
     },
-    [activeRoomCode, roomPhase]
+    [activeRoomCode, roomPhase, sendRtcPacket]
   );
 
-  // Keep steady input heartbeat while joystick is held (50Hz) and stop immediately when released
+  // Send-on-change input with lightweight stale-guard keepalive only when held steady >220ms
   useEffect(() => {
     if (!player || roomPhase !== 'playing') return;
     const handle = setInterval(() => {
       const { dx, dy } = activeVectorRef.current;
-      if ((dx !== 0 || dy !== 0) && performance.now() - lastEmitAtRef.current >= 20) {
+      if ((dx !== 0 || dy !== 0) && performance.now() - lastEmitAtRef.current >= 220) {
         emitInput(dx, dy);
       }
-    }, 20);
+    }, 240);
     return () => clearInterval(handle);
   }, [emitInput, player, roomPhase]);
+
+  // Mitigate mobile Wi-Fi power-save sleep & measure live UDP RTT while playing
+  useEffect(() => {
+    if (!player || roomPhase !== 'playing' || !rtcReady) return;
+    const ping = () => {
+      if (document.visibilityState === 'visible') {
+        sendRtcPacket({ t: 'k', ts: performance.now() });
+      }
+    };
+    ping();
+    const handle = setInterval(ping, 1500);
+    return () => clearInterval(handle);
+  }, [player, roomPhase, rtcReady, sendRtcPacket]);
 
   const handleVectorChange = useCallback(
     (dx: number, dy: number) => {
       activeVectorRef.current = { dx, dy };
-      const now = performance.now();
+      const prev = lastSentVectorRef.current;
       const isStop = dx === 0 && dy === 0;
-      if (isStop || now - lastEmitAtRef.current >= 16) {
+      const wasStopped = prev.dx === 0 && prev.dy === 0;
+      const delta = Math.hypot(dx - prev.dx, dy - prev.dy);
+
+      if ((isStop && !wasStopped) || (!isStop && (wasStopped || delta >= 0.02))) {
         emitInput(dx, dy);
       }
     },
@@ -291,26 +489,93 @@ export function App() {
 
   const emitAction = useCallback(
     (action: PlayerActionKind) => {
-      const socket = socketRef.current;
-      if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
+      if (!activeRoomCode || roomPhase !== 'playing') return;
       actionSeqRef.current += 1;
-      socket.emit('player:action', {
+
+      const sentViaRtc = sendRtcPacket({
+        t: 'a',
         roomCode: activeRoomCode,
         action,
         seq: actionSeqRef.current,
       });
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(action === 'heavy' || action === 'super' ? 22 : 10);
+
+      if (!sentViaRtc) {
+        const socket = socketRef.current;
+        if (!socket || !socket.connected) return;
+        socket.emit('player:action', {
+          roomCode: activeRoomCode,
+          action,
+          seq: actionSeqRef.current,
+        });
       }
+      triggerTactile(action === 'heavy' || action === 'super' ? 'heavy' : 'medium');
+    },
+    [activeRoomCode, roomPhase, sendRtcPacket]
+  );
+
+  const handleShakeAction = useCallback(() => {
+    const activeProfile = roomGameInfo?.controllerProfile ?? 'arena-shooter';
+    if (
+      activeProfile === 'kombat-fighter' ||
+      activeProfile === 'smash-brawler' ||
+      activeProfile === 'boss-raid'
+    ) {
+      emitAction('special');
+    } else if (activeProfile === 'arena-shooter') {
+      emitAction('dash');
+    }
+  }, [emitAction, roomGameInfo?.controllerProfile]);
+
+  const gyro = useGyroMotion({
+    disabled:
+      !socketConnected ||
+      roomPhase !== 'playing' ||
+      !player?.alive ||
+      roomGameInfo?.controllerProfile === 'blitz-pad' ||
+      roomGameInfo?.controllerProfile === 'table-pad' ||
+      roomGameInfo?.controllerProfile === 'pro-gamepad',
+    touchStickActive,
+    onVectorChange: handleVectorChange,
+    onShakeAction: handleShakeAction,
+  });
+
+  const emitPartyAction = useCallback(
+    (kind: PartyActionKind, value?: string, targetId?: string) => {
+      const socket = socketRef.current;
+      if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
+      actionSeqRef.current += 1;
+      socket.emit('player:party_action', {
+        roomCode: activeRoomCode,
+        kind,
+        value,
+        targetId,
+        seq: actionSeqRef.current,
+      });
     },
     [activeRoomCode, roomPhase]
   );
 
   const emitPadState = useCallback(
     (lx: number, ly: number, buttons: Record<string, boolean>) => {
-      const socket = socketRef.current;
-      if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
+      if (!activeRoomCode || roomPhase !== 'playing') return;
       seqRef.current += 1;
+
+      if (
+        sendRtcPacket({
+          t: 'p',
+          roomCode: activeRoomCode,
+          lx,
+          ly,
+          buttons,
+          seq: seqRef.current,
+          sentAt: Date.now(),
+        })
+      ) {
+        return;
+      }
+
+      const socket = socketRef.current;
+      if (!socket || !socket.connected) return;
       socket.emit('player:pad_state', {
         roomCode: activeRoomCode,
         lx,
@@ -320,7 +585,7 @@ export function App() {
         sentAt: Date.now(),
       });
     },
-    [activeRoomCode, roomPhase]
+    [activeRoomCode, roomPhase, sendRtcPacket]
   );
 
   const handleSelectLoadout = useCallback(
@@ -458,8 +723,10 @@ export function App() {
     if (socket && activeRoomCode) {
       socket.emit('player:leave', { roomCode: activeRoomCode });
     }
+    void phoneGuards.exitLockdown();
     clearSession(activeRoomCode);
     activeVectorRef.current = { dx: 0, dy: 0 };
+    setRtcRttMs(null);
     setPlayer(null);
     setActiveRoomCode(null);
     setRoomPhase('lobby');
@@ -534,6 +801,29 @@ export function App() {
             <span>B • DASH</span>
           </div>
 
+          {typeof window !== 'undefined' &&
+            !window.isSecureContext &&
+            tlsInfo?.httpsEnabled &&
+            tlsInfo.httpsPort && (
+              <div className="tls-hint-strip" data-testid="http-gyro-hint">
+                <span>HTTP mode blocks Gyro/Motion</span>
+                <div className="tls-hint-actions">
+                  <a
+                    href={`https://${window.location.hostname}:${tlsInfo.httpsPort}${window.location.pathname}`}
+                    className="tls-hint-link"
+                  >
+                    HTTPS (:{tlsInfo.httpsPort})
+                  </a>
+                  <a
+                    href={`http://${window.location.hostname}:${tlsInfo.httpPort}/trust${roomCodeInput.trim() ? `?room=${encodeURIComponent(roomCodeInput.trim().toUpperCase())}` : ''}`}
+                    className="tls-hint-link ghost"
+                  >
+                    CERT
+                  </a>
+                </div>
+              </div>
+            )}
+
           <button
             type="submit"
             className="ctrl-btn ctrl-btn-primary"
@@ -563,7 +853,7 @@ export function App() {
           </div>
         </header>
 
-        <section className="ctrl-card">
+        <section className="ctrl-card" data-scrollable="true">
           <BorderBeam colorFrom={player.colorHex} colorTo="#22D3EE" durationSec={6} />
           <div className="identity-showcase">
             <div
@@ -612,6 +902,29 @@ export function App() {
                 onSelectLoadout={handleSelectLoadout}
               />
             )}
+
+            {typeof window !== 'undefined' &&
+              !window.isSecureContext &&
+              tlsInfo?.httpsEnabled &&
+              tlsInfo.httpsPort && (
+                <div className="tls-hint-strip" data-testid="waiting-https-hint">
+                  <span>Gyro needs HTTPS</span>
+                  <div className="tls-hint-actions">
+                    <a
+                      href={`https://${window.location.hostname}:${tlsInfo.httpsPort}/join/${activeRoomCode}`}
+                      className="tls-hint-link"
+                    >
+                      HTTPS (:{tlsInfo.httpsPort})
+                    </a>
+                    <a
+                      href={`http://${window.location.hostname}:${tlsInfo.httpPort}/trust?room=${encodeURIComponent(activeRoomCode)}`}
+                      className="tls-hint-link ghost"
+                    >
+                      CA CERT
+                    </a>
+                  </div>
+                </div>
+              )}
           </div>
 
           <button
@@ -649,7 +962,9 @@ export function App() {
               {player.name}
             </div>
             <div className="player-room-sub">
-              {activeRoomCode} • {player.score} PTS
+              {activeRoomCode} • {player.score} PTS •{' '}
+              {rtcReady ? (rtcRttMs !== null ? `UDP ${rtcRttMs}ms` : 'WEBRTC UDP') : 'WS TCP'}
+              {phoneGuards.wakeLockActive ? ' • AWAKE' : ''}
             </div>
           </div>
         </div>
@@ -666,6 +981,35 @@ export function App() {
           )}
           <button
             type="button"
+            className="ctrl-btn ctrl-btn-compact km-mode-toggle"
+            onClick={() => {
+              void phoneGuards.toggleLockdown(
+                profile === 'blitz-pad' || profile === 'table-pad' ? 'any' : 'landscape'
+              );
+            }}
+            data-testid="phone-lock-toggle"
+            title="Lock fullscreen & landscape orientation on mobile"
+          >
+            {phoneGuards.orientationLocked
+              ? 'LOCKED'
+              : phoneGuards.isFullscreen
+                ? 'FULL'
+                : 'LOCK'}
+          </button>
+          <button
+            type="button"
+            className="ctrl-btn ctrl-btn-compact km-mode-toggle"
+            onClick={() => {
+              const next = !clickSfxOn;
+              setClickSfxOn(next);
+              setTactileAudioEnabled(next);
+            }}
+            data-testid="tactile-audio-toggle"
+          >
+            {clickSfxOn ? 'CLICK ON' : 'CLICK OFF'}
+          </button>
+          <button
+            type="button"
             className="ctrl-btn ctrl-btn-danger ctrl-btn-compact"
             onClick={handleLeave}
             data-testid="leave-game-btn"
@@ -675,7 +1019,37 @@ export function App() {
         </div>
       </div>
 
-      {profile === 'kombat-fighter' ? (
+      {profile !== 'blitz-pad' && profile !== 'table-pad' && profile !== 'pro-gamepad' && (
+        <GyroControlBar
+          gyro={gyro}
+          tlsInfo={tlsInfo}
+          roomCode={activeRoomCode}
+          disabled={!socketConnected || !player.alive}
+        />
+      )}
+
+      {profile === 'blitz-pad' ? (
+        <BlitzPad
+          disabled={!socketConnected}
+          hud={controllerHud?.blitz}
+          onPartyAction={emitPartyAction}
+        />
+      ) : profile === 'table-pad' ? (
+        <TablePad
+          playerId={player.id}
+          disabled={!socketConnected}
+          hud={controllerHud?.table}
+          onPartyAction={emitPartyAction}
+        />
+      ) : profile === 'mole-pad' ? (
+        <MolePad
+          accentColor={player.colorHex}
+          disabled={!socketConnected}
+          hud={controllerHud?.mole}
+          onVectorChange={handleVectorChange}
+          onPartyAction={emitPartyAction}
+        />
+      ) : profile === 'kombat-fighter' ? (
         <KombatPad
           playerId={player.id}
           accentColor={player.colorHex}
@@ -723,6 +1097,7 @@ export function App() {
             accentColor={player.colorHex}
             disabled={!socketConnected || !player.alive}
             onVectorChange={handleVectorChange}
+            onActiveChange={setTouchStickActive}
           />
 
           <div className="action-console-deck">

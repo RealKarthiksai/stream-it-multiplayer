@@ -7,9 +7,12 @@ import {
   type ModeKind,
 } from '../../../../shared/types/index.js';
 import { ArenaScene } from '../game/ArenaScene.js';
+import { BlitzScene } from '../game/BlitzScene.js';
 import { KombatScene } from '../game/KombatScene.js';
+import { MoleScene } from '../game/MoleScene.js';
 import { RaidScene } from '../game/RaidScene.js';
 import { SmashScene } from '../game/SmashScene.js';
+import { TableScene } from '../game/TableScene.js';
 import { GamepadBridgeMonitor } from './GamepadBridgeMonitor.js';
 
 interface ArenaCanvasProps {
@@ -17,10 +20,23 @@ interface ArenaCanvasProps {
   modeKind: ModeKind;
 }
 
-type ActivePhaserScene = ArenaScene | KombatScene | SmashScene | RaidScene;
+type ActivePhaserScene =
+  | ArenaScene
+  | KombatScene
+  | SmashScene
+  | RaidScene
+  | BlitzScene
+  | TableScene
+  | MoleScene;
 
 function createSceneForMode(modeKind: ModeKind): ActivePhaserScene {
   switch (modeKind) {
+    case 'blitz':
+      return new BlitzScene();
+    case 'table':
+      return new TableScene();
+    case 'mole':
+      return new MoleScene();
     case 'kombat':
       return new KombatScene();
     case 'smash':

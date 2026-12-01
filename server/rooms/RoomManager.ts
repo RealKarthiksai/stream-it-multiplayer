@@ -11,23 +11,32 @@ import {
   type GameSnapshot,
   type RoomPhase,
   type RoomPublicState,
+  type TransportProtocol,
 } from '../../shared/types/index.js';
 import { getModeRules } from '../../shared/game/layouts.js';
 import { ArenaSimulation } from '../game/ArenaSimulation.js';
+import { BlitzSimulation } from '../game/BlitzSimulation.js';
 import { GamepadBridgeSimulation } from '../game/GamepadBridgeSimulation.js';
 import { KombatSimulation } from '../game/KombatSimulation.js';
+import { MoleSimulation } from '../game/MoleSimulation.js';
 import { RaidSimulation } from '../game/RaidSimulation.js';
 import { SmashSimulation } from '../game/SmashSimulation.js';
+import { TableSimulation } from '../game/TableSimulation.js';
 import type { GameSimulation } from '../game/types.js';
 import {
   buildJoinUrl,
+  buildTrustUrl,
   discoverLanInterfaces,
   generateJoinQrDataUrl,
   isForbiddenHostIp,
   isValidIpv4,
   pickPrimaryLanIp,
 } from '../networking/networkDiscovery.js';
+import type { PartyRuntime } from '../party/PartyRuntime.js';
 import { PlayerRegistry } from '../players/PlayerRegistry.js';
+
+const HOST_GONE_LIMIT_MS = 30 * 60_000;
+const IDLE_LIMIT_MS = 6 * 60 * 60_000;
 
 export interface ManagedRoom {
   roomCode: string;
@@ -36,18 +45,31 @@ export interface ManagedRoom {
   hostSocketId: string;
   hostToken: string;
   hostConnected: boolean;
+  /** Monotonic time the host screen dropped; null while connected. */
+  hostGoneAt: number | null;
+  lastActivityAt: number;
   phase: RoomPhase;
   selectedHostIp: string | null;
+  protocol: TransportProtocol;
+  trustUrl: string | null;
   joinUrl: string | null;
   qrDataUrl: string | null;
   players: PlayerRegistry;
   simulation: GameSimulation;
+  /** Created by the first party started in this room; keeps the evening's standings. */
+  party: PartyRuntime | null;
   lastStepAtPerf: number;
 }
 
 function createSimulationForGame(players: PlayerRegistry, gameId: GameId): GameSimulation {
   const def = getGameDefinition(gameId);
   switch (def.modeKind) {
+    case 'blitz':
+      return new BlitzSimulation(players, gameId);
+    case 'table':
+      return new TableSimulation(players, gameId);
+    case 'mole':
+      return new MoleSimulation(players, gameId);
     case 'kombat':
       return new KombatSimulation(players, gameId);
     case 'smash':
@@ -66,10 +88,20 @@ export class RoomManager {
   private readonly rooms = new Map<string, ManagedRoom>();
   private readonly roomCodeBySocket = new Map<string, string>();
   private readonly port: number;
+  private readonly httpsPort: number | null;
+  private readonly defaultProtocol: TransportProtocol;
   private readonly explicitPrimaryIp?: string;
 
-  constructor(options: { port: number; primaryIp?: string }) {
+  constructor(options: {
+    port: number;
+    httpsPort?: number | null;
+    defaultProtocol?: TransportProtocol;
+    primaryIp?: string;
+  }) {
     this.port = options.port;
+    this.httpsPort = options.httpsPort ?? null;
+    this.defaultProtocol =
+      options.defaultProtocol === 'https' && this.httpsPort !== null ? 'https' : 'http';
     this.explicitPrimaryIp = options.primaryIp;
   }
 
@@ -106,10 +138,17 @@ export class RoomManager {
     if (!room.selectedHostIp) {
       room.joinUrl = null;
       room.qrDataUrl = null;
+      room.trustUrl = null;
       return;
     }
-    room.joinUrl = buildJoinUrl(room.selectedHostIp, this.port, room.roomCode);
+    const useHttps = room.protocol === 'https' && this.httpsPort !== null;
+    const protocol: TransportProtocol = useHttps ? 'https' : 'http';
+    const activePort = useHttps ? this.httpsPort! : this.port;
+    room.protocol = protocol;
+    room.joinUrl = buildJoinUrl(room.selectedHostIp, activePort, room.roomCode, protocol);
     room.qrDataUrl = await generateJoinQrDataUrl(room.joinUrl);
+    room.trustUrl =
+      this.httpsPort !== null ? buildTrustUrl(room.selectedHostIp, this.port, room.roomCode) : null;
   }
 
   toPublicState(room: ManagedRoom): RoomPublicState {
@@ -125,6 +164,10 @@ export class RoomManager {
       phase: room.phase,
       hostConnected: room.hostConnected,
       selectedHostIp: room.selectedHostIp,
+      protocol: room.protocol,
+      httpPort: this.port,
+      httpsPort: this.httpsPort,
+      trustUrl: room.trustUrl,
       joinUrl: room.joinUrl,
       qrDataUrl: room.qrDataUrl,
       maxPlayers: room.maxPlayers,
@@ -170,6 +213,7 @@ export class RoomManager {
     hostSocketId: string;
     preferredIp?: string;
     gameId?: GameId;
+    protocol?: TransportProtocol;
   }): Promise<{ room: RoomPublicState; hostToken: string; managed: ManagedRoom }> {
     const previousCode = this.roomCodeBySocket.get(params.hostSocketId);
     if (previousCode) {
@@ -184,6 +228,10 @@ export class RoomManager {
     const hostToken = crypto.randomBytes(24).toString('hex');
     const players = new PlayerRegistry(game.maxPlayers, game.id);
     const simulation = createSimulationForGame(players, game.id);
+    const desiredProtocol: TransportProtocol =
+      (params.protocol ?? this.defaultProtocol) === 'https' && this.httpsPort !== null
+        ? 'https'
+        : 'http';
 
     const managed: ManagedRoom = {
       roomCode,
@@ -192,12 +240,17 @@ export class RoomManager {
       hostSocketId: params.hostSocketId,
       hostToken,
       hostConnected: true,
+      hostGoneAt: null,
+      lastActivityAt: performance.now(),
       phase: 'lobby',
       selectedHostIp: this.resolveInitialHostIp(params.preferredIp),
+      protocol: desiredProtocol,
+      trustUrl: null,
       joinUrl: null,
       qrDataUrl: null,
       players,
       simulation,
+      party: null,
       lastStepAtPerf: performance.now(),
     };
 
@@ -238,7 +291,9 @@ export class RoomManager {
     roomCode: string;
     hostToken: string;
     newHostSocketId: string;
-  }): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
+  }):
+    | { ok: true; room: RoomPublicState; managed: ManagedRoom; replacedSocketId: string | null }
+    | { ok: false; error: string } {
     const room = this.getRoom(params.roomCode);
     if (!room) {
       return { ok: false, error: 'Room not found' };
@@ -246,13 +301,38 @@ export class RoomManager {
     if (room.hostToken !== params.hostToken) {
       return { ok: false, error: 'Unauthorized host token' };
     }
-    if (room.hostSocketId && room.hostSocketId !== params.newHostSocketId) {
-      this.roomCodeBySocket.delete(room.hostSocketId);
+    const replacedSocketId =
+      room.hostSocketId && room.hostSocketId !== params.newHostSocketId ? room.hostSocketId : null;
+    if (replacedSocketId) {
+      this.roomCodeBySocket.delete(replacedSocketId);
     }
     room.hostSocketId = params.newHostSocketId;
     room.hostConnected = true;
+    room.hostGoneAt = null;
     this.roomCodeBySocket.set(params.newHostSocketId, room.roomCode);
-    return { ok: true, room: this.toPublicState(room), managed: room };
+    return { ok: true, room: this.toPublicState(room), managed: room, replacedSocketId };
+  }
+
+  markHostGone(room: ManagedRoom, now: number = performance.now()): void {
+    this.roomCodeBySocket.delete(room.hostSocketId);
+    room.hostSocketId = '';
+    room.hostConnected = false;
+    room.hostGoneAt = now;
+  }
+
+  authorizeHost(roomCode: string, hostToken: string, socketId: string): ManagedRoom | null {
+    const room = this.getRoom(roomCode);
+    return room && room.hostSocketId === socketId && room.hostToken === hostToken ? room : null;
+  }
+
+  /** Deletes abandoned rooms. `onExpire` runs first so sockets can be told and detached. */
+  sweep(now: number, onExpire: (room: ManagedRoom) => void = () => undefined): void {
+    for (const room of this.listRooms()) {
+      const hostGone = room.hostGoneAt !== null && now - room.hostGoneAt > HOST_GONE_LIMIT_MS;
+      if (!hostGone && now - room.lastActivityAt <= IDLE_LIMIT_MS) continue;
+      onExpire(room);
+      this.deleteRoom(room.roomCode);
+    }
   }
 
   async selectIp(params: {
@@ -271,6 +351,29 @@ export class RoomManager {
     }
 
     room.selectedHostIp = params.ip.trim();
+    await this.refreshRoomQr(room);
+    return { ok: true, room: this.toPublicState(room) };
+  }
+
+  async setProtocol(params: {
+    roomCode: string;
+    hostSocketId: string;
+    hostToken: string;
+    protocol: TransportProtocol;
+  }): Promise<{ ok: true; room: RoomPublicState } | { ok: false; error: string }> {
+    const room = this.getRoom(params.roomCode);
+    if (!room) return { ok: false, error: 'Room not found' };
+    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+      return { ok: false, error: 'Only the room host can change the room protocol' };
+    }
+    if (params.protocol === 'https' && this.httpsPort === null) {
+      return {
+        ok: false,
+        error: 'HTTPS listener is unavailable on this server.',
+      };
+    }
+
+    room.protocol = params.protocol;
     await this.refreshRoomQr(room);
     return { ok: true, room: this.toPublicState(room) };
   }
@@ -375,6 +478,7 @@ export class RoomManager {
       room.simulation.resetPlayerPositions();
       room.simulation.resetTick();
     } else if (params.phase !== 'playing') {
+      room.simulation.onMatchEnd?.();
       for (const player of room.players.getAllInternal()) {
         player.inputDx = 0;
         player.inputDy = 0;

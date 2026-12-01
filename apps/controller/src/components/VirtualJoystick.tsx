@@ -1,33 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
+import { triggerTactile } from '../utils/tactile.js';
 import { PrismStickArrows } from './Doodles.js';
 
 interface VirtualJoystickProps {
   accentColor: string;
   disabled?: boolean;
   onVectorChange: (dx: number, dy: number) => void;
+  onActiveChange?: (active: boolean) => void;
 }
 
 const MAX_TRAVEL_PX = 62;
+const DRAG_FOLLOW_LIMIT_PX = 82;
 const DEADZONE = 0.08;
 
 export function VirtualJoystick({
   accentColor,
   disabled = false,
   onVectorChange,
+  onActiveChange,
 }: VirtualJoystickProps) {
+  const zoneRef = useRef<HTMLDivElement | null>(null);
   const baseRef = useRef<HTMLDivElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
-  const centerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const originRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const latestVectorRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const hitRimRef = useRef(false);
 
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [baseShift, setBaseShift] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isActive, setIsActive] = useState(false);
+  const [rimPulse, setRimPulse] = useState(false);
 
   const releaseStick = useCallback(() => {
     activePointerIdRef.current = null;
+    hitRimRef.current = false;
     setIsActive(false);
+    onActiveChange?.(false);
+    setRimPulse(false);
     setOffset({ x: 0, y: 0 });
+    setBaseShift({ x: 0, y: 0 });
     if (latestVectorRef.current.dx !== 0 || latestVectorRef.current.dy !== 0) {
       latestVectorRef.current = { dx: 0, dy: 0 };
       onVectorChange(0, 0);
@@ -36,17 +48,55 @@ export function VirtualJoystick({
 
   const updateFromClientPoint = useCallback(
     (clientX: number, clientY: number) => {
-      const dxRaw = clientX - centerRef.current.x;
-      const dyRaw = clientY - centerRef.current.y;
-      const distance = Math.hypot(dxRaw, dyRaw);
-      const clampedDist = Math.min(distance, MAX_TRAVEL_PX);
+      let dxRaw = clientX - originRef.current.x;
+      let dyRaw = clientY - originRef.current.y;
+      let distance = Math.hypot(dxRaw, dyRaw);
       const angle = Math.atan2(dyRaw, dxRaw);
 
+      // Floating follow: if the player's thumb drifts well past the rim, pull origin along
+      // smoothly inside the touch zone so blind thumb drift never loses steering direction.
+      if (distance > DRAG_FOLLOW_LIMIT_PX && zoneRef.current) {
+        const excess = distance - DRAG_FOLLOW_LIMIT_PX;
+        const zoneRect = zoneRef.current.getBoundingClientRect();
+        const pad = 42;
+        const nextOriginX = Math.max(
+          zoneRect.left + pad,
+          Math.min(zoneRect.right - pad, originRef.current.x + Math.cos(angle) * excess)
+        );
+        const nextOriginY = Math.max(
+          zoneRect.top + pad,
+          Math.min(zoneRect.bottom - pad, originRef.current.y + Math.sin(angle) * excess)
+        );
+
+        const baseRect = baseRef.current?.getBoundingClientRect();
+        if (baseRect) {
+          const restX = zoneRect.left + zoneRect.width / 2;
+          const restY = zoneRect.top + zoneRect.height / 2;
+          setBaseShift({ x: nextOriginX - restX, y: nextOriginY - restY });
+        }
+
+        originRef.current = { x: nextOriginX, y: nextOriginY };
+        dxRaw = clientX - nextOriginX;
+        dyRaw = clientY - nextOriginY;
+        distance = Math.hypot(dxRaw, dyRaw);
+      }
+
+      const clampedDist = Math.min(distance, MAX_TRAVEL_PX);
       const clampedX = distance > 0 ? Math.cos(angle) * clampedDist : 0;
       const clampedY = distance > 0 ? Math.sin(angle) * clampedDist : 0;
       setOffset({ x: clampedX, y: clampedY });
 
       const normalizedMag = clampedDist / MAX_TRAVEL_PX;
+      const atRim = normalizedMag >= 0.96;
+      if (atRim && !hitRimRef.current) {
+        hitRimRef.current = true;
+        setRimPulse(true);
+        triggerTactile('light');
+      } else if (!atRim && hitRimRef.current) {
+        hitRimRef.current = false;
+        setRimPulse(false);
+      }
+
       if (normalizedMag < DEADZONE) {
         if (latestVectorRef.current.dx !== 0 || latestVectorRef.current.dy !== 0) {
           latestVectorRef.current = { dx: 0, dy: 0 };
@@ -64,7 +114,6 @@ export function VirtualJoystick({
     [onVectorChange]
   );
 
-  // Stop immediately on browser interruption, tab switch, or loss of focus
   useEffect(() => {
     const handleInterrupt = () => {
       releaseStick();
@@ -93,30 +142,32 @@ export function VirtualJoystick({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
-    if (activePointerIdRef.current !== null) return; // Ignore secondary multitouch fingers
+    if (activePointerIdRef.current !== null) return;
     e.preventDefault();
 
-    const baseEl = baseRef.current;
-    if (!baseEl) return;
+    const zoneEl = zoneRef.current;
+    if (!zoneEl) return;
+    const zoneRect = zoneEl.getBoundingClientRect();
+    const restX = zoneRect.left + zoneRect.width / 2;
+    const restY = zoneRect.top + zoneRect.height / 2;
 
-    const rect = baseEl.getBoundingClientRect();
-    centerRef.current = {
-      x: rect.left + rect.width / 2,
-      y: rect.top + rect.height / 2,
-    };
+    // Anchor floating stick origin directly where the thumb touched inside the zone
+    const pad = 42;
+    const anchorX = Math.max(zoneRect.left + pad, Math.min(zoneRect.right - pad, e.clientX));
+    const anchorY = Math.max(zoneRect.top + pad, Math.min(zoneRect.bottom - pad, e.clientY));
+    originRef.current = { x: anchorX, y: anchorY };
+    setBaseShift({ x: anchorX - restX, y: anchorY - restY });
 
     activePointerIdRef.current = e.pointerId;
     setIsActive(true);
+    onActiveChange?.(true);
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Ignore on environments without pointer capture support
     }
 
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(8);
-    }
-
+    triggerTactile('light');
     updateFromClientPoint(e.clientX, e.clientY);
   };
 
@@ -142,6 +193,7 @@ export function VirtualJoystick({
 
   return (
     <div
+      ref={zoneRef}
       className="joystick-zone"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -151,7 +203,12 @@ export function VirtualJoystick({
       onContextMenu={(e) => e.preventDefault()}
       data-testid="joystick-zone"
     >
-      <div className="joystick-stage">
+      <div
+        className={`joystick-stage ${rimPulse ? 'rim-thump' : ''}`}
+        style={{
+          transform: `translate3d(${baseShift.x}px, ${baseShift.y}px, 0)`,
+        }}
+      >
         <PrismStickArrows active={isActive} />
         {isActive && <div className="doodle-stick-pulse" />}
         <div ref={baseRef} className="joystick-base" data-testid="joystick-base">
@@ -172,7 +229,7 @@ export function VirtualJoystick({
         </div>
       </div>
       <div className="joystick-caption" data-testid="joystick-status">
-        {isActive ? '● LIVE STEERING' : 'DRAG STICK TO AIM & MOVE'}
+        {isActive ? '● FLOATING STICK LIVE' : 'TOUCH ANYWHERE TO ANCHOR STICK'}
       </div>
     </div>
   );

@@ -676,8 +676,8 @@ export class KombatSimulation implements GameSimulation {
       return false;
     }
 
-    const dx = reg ? reg.inputDx : fighter.aiInputDx;
-    const dy = reg ? reg.inputDy : fighter.aiInputDy;
+    const dx = fighter.isVirtualCpu ? fighter.aiInputDx : reg?.inputDx ?? 0;
+    const dy = fighter.isVirtualCpu ? fighter.aiInputDy : reg?.inputDy ?? 0;
     const move = this.resolveDirectionalMove(fighter, action, dx, dy);
     if (!move) return false;
 

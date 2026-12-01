@@ -16,6 +16,7 @@ import {
   type GameSnapshot,
   type NetworkInterfaceInfo,
   type RoomPublicState,
+  type TransportProtocol,
 } from '../../../shared/types/index.js';
 import { getModeRules } from '../../../shared/game/layouts.js';
 import {
@@ -85,6 +86,21 @@ const MODE_SPEC_META: Record<
     specLabel: 'HAZARD',
     specValue: 'SHRINKING',
   },
+  'hyper-blitz': {
+    genreTag: 'PARTY BLITZ',
+    specLabel: 'ROUNDS',
+    specValue: 'MICRO-GAMES',
+  },
+  'vice-table': {
+    genreTag: 'BLUFF & CARD',
+    specLabel: 'TABLE',
+    specValue: 'SOCIAL',
+  },
+  'syndicate-mole': {
+    genreTag: 'SOCIAL DEDUCTION',
+    specLabel: 'ROLES',
+    specValue: 'HIDDEN MOLE',
+  },
 };
 
 export function App() {
@@ -106,6 +122,16 @@ export function App() {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
+  const [tlsStatus, setTlsStatus] = useState<{
+    httpsEnabled: boolean;
+    httpPort: number;
+    httpsPort: number | null;
+    caFingerprint256: string | null;
+  } | null>(null);
+  const [showTrustQr, setShowTrustQr] = useState(false);
+  const [trustQrData, setTrustQrData] = useState<{ trustUrl: string; qrDataUrl: string } | null>(
+    null
+  );
 
   const toggleSound = useCallback(() => {
     setSoundMuted((prev) => {
@@ -142,6 +168,22 @@ export function App() {
       setInterfaces(data.interfaces);
     } catch {
       // Ignore transient fetch errors; status pill handles disconnect state
+    }
+  }, []);
+
+  const fetchTlsStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/tls/status');
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        httpsEnabled: boolean;
+        httpPort: number;
+        httpsPort: number | null;
+        caFingerprint256: string | null;
+      };
+      setTlsStatus(data);
+    } catch {
+      // Ignore transient fetch errors
     }
   }, []);
 
@@ -210,6 +252,7 @@ export function App() {
 
   useEffect(() => {
     void fetchNetworkInterfaces();
+    void fetchTlsStatus();
 
     const socket: HostSocket = io({
       transports: ['websocket', 'polling'],
@@ -313,6 +356,21 @@ export function App() {
     [room]
   );
 
+  useEffect(() => {
+    if (!showTrustQr || !room?.selectedHostIp || !tlsStatus?.httpsEnabled) return;
+    const url = `/api/tls/trust-qr?ip=${encodeURIComponent(room.selectedHostIp)}&room=${encodeURIComponent(room.roomCode)}`;
+    fetch(url)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ok?: boolean; trustUrl?: string; qrDataUrl?: string } | null) => {
+        if (data?.ok && data.trustUrl && data.qrDataUrl) {
+          setTrustQrData({ trustUrl: data.trustUrl, qrDataUrl: data.qrDataUrl });
+        }
+      })
+      .catch(() => {
+        // Ignore transient QR fetch error
+      });
+  }, [room?.roomCode, room?.selectedHostIp, showTrustQr, tlsStatus?.httpsEnabled]);
+
   const handleSelectIp = useCallback(
     (ip: string) => {
       const socket = socketRef.current;
@@ -326,6 +384,27 @@ export function App() {
           setRoom(res.room);
         }
       });
+    },
+    [room]
+  );
+
+  const handleSetProtocol = useCallback(
+    (protocol: TransportProtocol) => {
+      const socket = socketRef.current;
+      const hostToken = hostTokenRef.current;
+      if (!socket || !room || !hostToken) return;
+      setErrorMsg(null);
+      socket.emit(
+        'host:set_protocol',
+        { roomCode: room.roomCode, hostToken, protocol },
+        (res) => {
+          if (!res.ok) {
+            setErrorMsg(res.error);
+          } else {
+            setRoom(res.room);
+          }
+        }
+      );
     },
     [room]
   );
@@ -804,12 +883,82 @@ export function App() {
               </div>
             </div>
 
+            {tlsStatus?.httpsEnabled && (
+              <div className="pa-tls-box" data-testid="host-tls-panel">
+                <div className="pa-tls-row">
+                  <span
+                    className={`pa-tls-badge ${room?.protocol === 'http' ? 'http' : ''}`}
+                    data-testid="host-protocol-badge"
+                  >
+                    {room?.protocol === 'https'
+                      ? `HTTPS • GYRO READY (:${tlsStatus.httpsPort})`
+                      : `HTTP • NO CERT PROMPT (:${tlsStatus.httpPort})`}
+                  </span>
+                  <div className="pa-tls-actions">
+                    <button
+                      type="button"
+                      className="pa-btn pa-btn-glass pa-btn-xs"
+                      onClick={() =>
+                        handleSetProtocol(room?.protocol === 'https' ? 'http' : 'https')
+                      }
+                      data-testid="toggle-protocol-btn"
+                    >
+                      {room?.protocol === 'https' ? 'USE HTTP' : 'USE HTTPS'}
+                    </button>
+                    <button
+                      type="button"
+                      className="pa-btn pa-btn-glass pa-btn-xs"
+                      onClick={() => setShowTrustQr((prev) => !prev)}
+                      data-testid="toggle-trust-qr-btn"
+                    >
+                      {showTrustQr ? 'HIDE CERT' : 'CERT QR'}
+                    </button>
+                  </div>
+                </div>
+
+                {showTrustQr && (
+                  <div className="pa-tls-qr-card" data-testid="host-trust-qr-card">
+                    {trustQrData ? (
+                      <>
+                        <img
+                          src={trustQrData.qrDataUrl}
+                          alt="Scan to install local Root CA certificate on your phone"
+                        />
+                        <div className="pa-tls-meta">
+                          Scan this first to trust Local CA for Safari/Chrome HTTPS + Gyro:
+                          <br />
+                          <strong>{trustQrData.trustUrl}</strong>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="pa-tls-meta">Generating Local CA trust QR...</div>
+                    )}
+                    <a
+                      href="/api/tls/ca.crt"
+                      download="pulse-arena-local-ca.crt"
+                      className="pa-btn pa-btn-glass pa-btn-xs"
+                    >
+                      DOWNLOAD CA.CRT
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
             <details className="pa-troubleshoot">
               <summary>Phone connection guide</summary>
               <ul>
                 <li>Ensure phone &amp; laptop share the same Wi-Fi (disable VPN / mobile data).</li>
                 <li>Pick your Wi-Fi IPv4 adapter above if a virtual adapter appears.</li>
-                <li>Allow TCP port {window.location.port || '3000'} in Windows Firewall.</li>
+                <li>
+                  For <strong>Gyro &amp; Motion</strong> on iOS/Android, keep{' '}
+                  <strong>HTTPS</strong> active and scan <strong>CERT QR</strong> once to trust the
+                  local CA (or tap Advanced → Proceed on Chrome).
+                </li>
+                <li>
+                  Allow TCP ports {room?.httpPort ?? window.location.port ?? '3000'}
+                  {tlsStatus?.httpsPort ? ` & ${tlsStatus.httpsPort}` : ''} in Windows Firewall.
+                </li>
               </ul>
             </details>
           </section>
@@ -1024,6 +1173,11 @@ export function App() {
               <img src={room.qrDataUrl} alt={`QR code for room ${room.roomCode}`} />
             </div>
             <div className="pa-join-url">{room.joinUrl}</div>
+            {room.trustUrl && room.protocol === 'https' && (
+              <div className="pa-tls-meta">
+                Need phone CA trust? Open <strong>{room.trustUrl}</strong>
+              </div>
+            )}
           </div>
         </div>
       )}
