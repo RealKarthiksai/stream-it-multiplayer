@@ -1,100 +1,42 @@
-/* PulseBit Arena — Hybrid PlayBit × Campus Arcade Tokens */
+/* PULSE ARENA — Original Prism Obsidian & Ceramic Tokens */
 
 :root {
-  --studio-outer: #f6f4f0;
-  --stage-light: #d4cbc5;
-  --stage-mid: #c4b8b0;
-  --stage-edge: #ae9f97;
-  --console-cream: #f2eae1;
-  --console-cream-dark: #e6dbd0;
-  --panel-frosted: rgba(246, 243, 239, 0.84);
-  --pill-track: rgba(176, 165, 158, 0.42);
-  --pill-active: #ede7e3;
-  --obsidian: #141414;
-  --ink-dark: #181716;
-  --ink-muted: #5b5450;
-  --accent-orange: #ff6400;
-  --accent-orange-hi: #ff8633;
-  --accent-orange-lo: #d94e00;
-  --volt-yellow: #ffe14d;
-  --acid-mint: #3ce582;
-  --led-green: #22c55e;
-
-  --shadow-stage: 0 28px 64px rgba(32, 24, 19, 0.16);
-  --shadow-card: 0 14px 32px rgba(32, 24, 19, 0.10);
-  --shadow-orange: 0 12px 26px rgba(255, 100, 0, 0.30);
+  --bg-canvas: #090c14;
+  --surface-glass: rgba(15, 19, 32, 0.72);
+  --surface-elevated: rgba(23, 29, 46, 0.88);
+  --border-subtle: rgba(255, 255, 255, 0.11);
+  --ceramic: #ffffff;
+  --ceramic-ink: #090c14;
+  --tangerine: #ff5c35;
+  --aqua: #22d3ee;
+  --indigo: #818cf8;
+  --emerald: #10b981;
+  --ivory: #f8fafc;
+  --mist: #94a3b8;
 
   --font-display: 'Plus Jakarta Sans', sans-serif;
-  --font-extended: 'Chakra Petch', sans-serif;
-  --font-mono: 'IBM Plex Mono', monospace;
+  --font-hud: 'Bebas Neue', sans-serif;
+  --font-ui: 'Plus Jakarta Sans', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
 }
 
-.studio-stage-backdrop {
-  border-radius: 26px;
-  border: 1.5px solid rgba(24, 23, 22, 0.16);
-  background: radial-gradient(
-    ellipse at 50% 34%,
-    var(--stage-light) 0%,
-    var(--stage-mid) 56%,
-    var(--stage-edge) 100%
-  );
-  box-shadow: var(--shadow-stage);
-}
-
-.console-faceplate {
-  background: linear-gradient(160deg, #f7f1ea 0%, var(--console-cream) 65%, var(--console-cream-dark) 100%);
-  border: 1.5px solid rgba(24, 23, 22, 0.18);
-  border-radius: 20px;
-  box-shadow:
-    var(--shadow-card),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.85);
-}
-
-.lcd-screen {
-  background: linear-gradient(165deg, #1b1c20 0%, #101113 100%);
-  border: 1.5px solid var(--accent-orange);
+.pa-glass-panel {
+  background: var(--surface-glass);
+  backdrop-filter: blur(22px);
+  border: 1px solid var(--border-subtle);
   border-radius: 16px;
-  box-shadow: 0 12px 26px rgba(17, 17, 17, 0.24);
+  box-shadow: 0 24px 52px rgba(0, 0, 0, 0.5);
 }
 
-.btn-chamfer {
-  appearance: none;
-  border: none;
-  clip-path: polygon(10px 0%, calc(100% - 10px) 0%, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0% 50%);
-  font-family: var(--font-extended);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  padding: 11px 22px;
-  cursor: pointer;
+.pa-btn-ceramic {
+  background: var(--ceramic);
+  color: var(--ceramic-ink);
+  border-radius: 12px;
+  font-weight: 800;
 }
 
-.btn-chamfer-orange {
-  background: linear-gradient(135deg, var(--accent-orange-hi) 0%, var(--accent-orange) 100%);
+.pa-btn-tangerine {
+  background: linear-gradient(135deg, #ff5c35 0%, #f43f5e 100%);
   color: #ffffff;
-  box-shadow: var(--shadow-orange);
-}
-
-.btn-chamfer-white {
-  background: #ffffff;
-  color: var(--accent-orange);
-  box-shadow: var(--shadow-card);
-}
-
-.campus-sticker {
-  display: inline-flex;
-  align-items: center;
-  background: var(--volt-yellow);
-  color: var(--ink-dark);
-  border: 1.5px solid var(--ink-dark);
-  box-shadow: 2px 2px 0 var(--ink-dark);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  padding: 3px 8px;
-  border-radius: 4px;
-  text-transform: uppercase;
-  transform: rotate(-2.5deg);
+  border-radius: 10px;
 }

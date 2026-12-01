@@ -1,184 +1,213 @@
-export function PlayBitDpadLogo({ size = 28 }: { size?: number }) {
+import { getArenaObstacles } from '../../../../shared/game/layouts.js';
+import { getSpawnPoint } from '../../../../shared/game/spawns.js';
+import { ARENA_HEIGHT, ARENA_WIDTH, type GameId } from '../../../../shared/types/index.js';
+
+export function PrismPulseLogo({ size = 36 }: { size?: number }) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 36 36"
-      fill="none"
-      aria-hidden="true"
-      className="pb-logo-icon"
-    >
-      <defs>
-        <linearGradient id="pbLogoGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FF8533" />
-          <stop offset="100%" stopColor="#E65100" />
-        </linearGradient>
-      </defs>
-      <rect width="36" height="36" rx="9" fill="url(#pbLogoGrad)" stroke="#181716" strokeWidth="1.6" />
-      <path
-        d="M15 9.5H21V15H26.5V21H21V26.5H15V21H9.5V15H15V9.5Z"
-        fill="#F4EDE5"
+    <svg width={size} height={size} viewBox="0 0 44 44" fill="none" aria-hidden="true">
+      <rect
+        x="2"
+        y="2"
+        width="40"
+        height="40"
+        rx="12"
+        fill="#111626"
+        stroke="#22D3EE"
+        strokeWidth="2.2"
       />
+      <circle cx="22" cy="22" r="12" stroke="#818CF8" strokeWidth="2.4" strokeDasharray="18 6" />
+      <circle cx="22" cy="22" r="5.5" fill="#FF5C35" />
+      <circle cx="22" cy="22" r="2" fill="#FFFFFF" />
     </svg>
   );
 }
 
-export function HardwareVents({ className = '' }: { className?: string }) {
-  return (
-    <div className={`pb-vents ${className}`} aria-hidden="true">
-      <span />
-      <span />
-      <span />
-    </div>
-  );
-}
-
-export function SpeakerMatrix({
-  rows = 5,
-  cols = 5,
-  className = '',
-}: {
-  rows?: number;
-  cols?: number;
-  className?: string;
-}) {
-  const dots = Array.from({ length: rows * cols }, (_, i) => i);
-  return (
-    <div
-      className={`pb-speaker-matrix ${className}`}
-      style={{ gridTemplateColumns: `repeat(${cols}, 4px)` }}
-      aria-hidden="true"
-    >
-      {dots.map((i) => (
-        <span key={i} />
-      ))}
-    </div>
-  );
-}
-
-export function SketchSquiggle({
-  width = 160,
-  color = '#FF6400',
-  className = '',
-}: {
-  width?: number;
-  color?: string;
-  className?: string;
-}) {
-  return (
-    <svg
-      width={width}
-      height="12"
-      viewBox="0 0 200 16"
-      fill="none"
-      aria-hidden="true"
-      className={`hybrid-svg ${className}`}
-    >
-      <path
-        d="M3 10 Q15 3 27 10 T51 10 T75 10 T99 10 T123 10 T147 10 T171 10 T197 9"
-        stroke={color}
-        strokeWidth="3"
-        strokeLinecap="round"
-        className="hybrid-draw-path"
-      />
-    </svg>
-  );
-}
-
-export function SketchSparkles({ className = '' }: { className?: string }) {
-  return (
-    <svg
-      width="30"
-      height="30"
-      viewBox="0 0 48 48"
-      fill="none"
-      aria-hidden="true"
-      className={`hybrid-svg hybrid-float ${className}`}
-    >
-      <path
-        d="M16 4 Q17 15 28 16 Q17 17 16 28 Q15 17 4 16 Q15 15 16 4 Z"
-        fill="#FFE14D"
-        stroke="#181716"
-        strokeWidth="2"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M36 24 Q37 31 44 32 Q37 33 36 40 Q35 33 28 32 Q35 31 36 24 Z"
-        fill="#FF6400"
-        stroke="#181716"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-export function SketchCurvedArrow({ className = '' }: { className?: string }) {
-  return (
-    <svg
-      width="46"
-      height="30"
-      viewBox="0 0 90 56"
-      fill="none"
-      aria-hidden="true"
-      className={`hybrid-svg hybrid-float ${className}`}
-    >
-      <path
-        d="M6 12 C28 4, 52 10, 68 38"
-        stroke="#FF6400"
-        strokeWidth="3.2"
-        strokeLinecap="round"
-        className="hybrid-draw-path"
-      />
-      <path
-        d="M54 33 L70 40 L74 23"
-        stroke="#FF6400"
-        strokeWidth="3.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-export function PixelGameThumbnail({
+export function ModeTacticalMap({
+  gameId,
   maxPlayers,
   accentColor,
 }: {
+  gameId: GameId;
   maxPlayers: number;
   accentColor: string;
 }) {
-  const dots = Array.from({ length: maxPlayers }, (_, i) => i);
-  const cols = maxPlayers <= 2 ? 2 : maxPlayers <= 4 ? 2 : 4;
+  if (gameId === 'vice-kombat') {
+    return (
+      <svg viewBox="0 0 400 240" className="pa-tactical-map" aria-hidden="true">
+        <rect width="400" height="240" fill="#0B0E18" />
+        <polygon points="90,0 140,200 40,200" fill="rgba(255, 92, 53, 0.14)" />
+        <polygon points="310,0 360,200 260,200" fill="rgba(34, 211, 238, 0.14)" />
+        <rect x="26" y="22" width="140" height="12" rx="6" fill="#FF5C35" />
+        <rect x="234" y="22" width="140" height="12" rx="6" fill="#22D3EE" />
+        <text x="200" y="33" textAnchor="middle" fill="#FFFFFF" fontSize="13" fontWeight="800">VS</text>
+        <rect x="20" y="182" width="360" height="32" rx="8" fill="#171D30" stroke="rgba(255,255,255,0.16)" strokeWidth="2" />
+        <circle cx="110" cy="136" r="28" fill="rgba(255,92,53,0.22)" stroke="#FF5C35" strokeWidth="2.5" />
+        <text x="110" y="141" textAnchor="middle" fill="#FFFFFF" fontSize="14" fontWeight="800">P1</text>
+        <circle cx="290" cy="136" r="28" fill="rgba(34,211,238,0.22)" stroke="#22D3EE" strokeWidth="2.5" />
+        <text x="290" y="141" textAnchor="middle" fill="#FFFFFF" fontSize="14" fontWeight="800">P2</text>
+      </svg>
+    );
+  }
+
+  if (gameId === 'rooftop-smash') {
+    return (
+      <svg viewBox="0 0 400 240" className="pa-tactical-map" aria-hidden="true">
+        <rect width="400" height="240" fill="#0B0E18" />
+        <rect x="16" y="16" width="368" height="208" rx="10" fill="none" stroke="rgba(34,211,238,0.28)" strokeWidth="2" strokeDasharray="8 6" />
+        <rect x="65" y="96" width="95" height="10" rx="5" fill="#22D3EE" />
+        <rect x="240" y="96" width="95" height="10" rx="5" fill="#FF5C35" />
+        <rect x="148" y="56" width="104" height="10" rx="5" fill="#818CF8" />
+        <rect x="75" y="170" width="250" height="24" rx="8" fill="#171D30" stroke="#22D3EE" strokeWidth="2" />
+        <circle cx="115" cy="150" r="13" fill="#FF5C35" stroke="#FFFFFF" strokeWidth="2" />
+        <circle cx="200" cy="150" r="13" fill="#22D3EE" stroke="#090C14" strokeWidth="2" />
+        <circle cx="285" cy="150" r="13" fill="#818CF8" stroke="#FFFFFF" strokeWidth="2" />
+        <circle cx="200" cy="40" r="11" fill="#10B981" stroke="#090C14" strokeWidth="2" />
+      </svg>
+    );
+  }
+
+  if (gameId === 'syndicate-raid') {
+    return (
+      <svg viewBox="0 0 400 240" className="pa-tactical-map" aria-hidden="true">
+        <rect width="400" height="240" fill="#0B0E18" />
+        <circle cx="200" cy="120" r="88" fill="none" stroke="rgba(129, 140, 248, 0.25)" strokeWidth="2" strokeDasharray="10 8" />
+        <circle cx="200" cy="120" r="54" fill="rgba(255, 92, 53, 0.14)" stroke="#FF5C35" strokeWidth="2.5" />
+        <polygon points="200,84 232,120 200,156 168,120" fill="#818CF8" stroke="#FFFFFF" strokeWidth="2.5" />
+        <text x="200" y="125" textAnchor="middle" fill="#FFFFFF" fontSize="12" fontWeight="900">TITAN</text>
+        <circle cx="80" cy="64" r="15" fill="#22D3EE" stroke="#FFFFFF" strokeWidth="2" />
+        <circle cx="320" cy="64" r="15" fill="#10B981" stroke="#090C14" strokeWidth="2" />
+        <circle cx="80" cy="176" r="15" fill="#FF5C35" stroke="#FFFFFF" strokeWidth="2" />
+        <circle cx="320" cy="176" r="15" fill="#FFFFFF" stroke="#090C14" strokeWidth="2" />
+      </svg>
+    );
+  }
+
+  if (gameId === 'pc-gamepad') {
+    return (
+      <svg viewBox="0 0 400 240" className="pa-tactical-map" aria-hidden="true">
+        <rect width="400" height="240" fill="#0B0E18" />
+        <rect x="64" y="42" width="272" height="156" rx="28" fill="#171D30" stroke="#10B981" strokeWidth="2.5" />
+        <circle cx="132" cy="120" r="34" fill="#090C14" stroke="#22D3EE" strokeWidth="2.5" />
+        <circle cx="132" cy="120" r="13" fill="#22D3EE" />
+        <circle cx="268" cy="88" r="12" fill="#818CF8" />
+        <circle cx="300" cy="120" r="12" fill="#FF5C35" />
+        <circle cx="236" cy="120" r="12" fill="#22D3EE" />
+        <circle cx="268" cy="152" r="12" fill="#10B981" />
+        <rect x="176" y="110" width="48" height="20" rx="10" fill="rgba(16,185,129,0.2)" stroke="#10B981" strokeWidth="1.5" />
+        <text x="200" y="124" textAnchor="middle" fill="#10B981" fontSize="11" fontWeight="800">PAD</text>
+      </svg>
+    );
+  }
+
+  const obstacles = getArenaObstacles(gameId);
+  const spawns = Array.from({ length: maxPlayers }, (_, idx) =>
+    getSpawnPoint(idx, maxPlayers)
+  );
+
   return (
-    <div
-      className="pb-mini-screen"
-      style={{ borderColor: accentColor === '#1C1C1C' ? '#FF6400' : accentColor }}
+    <svg
+      viewBox={`0 0 ${ARENA_WIDTH} ${ARENA_HEIGHT}`}
+      className="pa-tactical-map"
+      aria-hidden="true"
     >
-      <div className="pb-mini-screen-hud">
-        <span>MODE // {String(maxPlayers).padStart(2, '0')}P</span>
-        <span className="pb-mini-hearts">♥♥♥</span>
-      </div>
-      <div
-        className="pb-mini-screen-grid"
-        style={{ gridTemplateColumns: `repeat(${cols}, auto)` }}
-        aria-hidden="true"
-      >
-        {dots.map((idx) => (
-          <span
-            key={idx}
-            className="pb-mini-pixel-node"
-            style={{
-              backgroundColor: idx % 2 === 0 ? '#FF6400' : '#FFE14D',
-              boxShadow:
-                idx % 2 === 0
-                  ? '0 0 8px rgba(255, 100, 0, 0.55)'
-                  : '0 0 6px rgba(255, 225, 77, 0.45)',
-            }}
+      <rect
+        x="36"
+        y="36"
+        width={ARENA_WIDTH - 72}
+        height={ARENA_HEIGHT - 72}
+        rx="20"
+        fill="#0D111D"
+        stroke="rgba(255, 255, 255, 0.18)"
+        strokeWidth="6"
+      />
+      <line x1="600" y1="36" x2="600" y2={ARENA_HEIGHT - 36} stroke="rgba(255, 255, 255, 0.06)" strokeWidth="4" strokeDasharray="20 14" />
+      <line x1="36" y1="360" x2={ARENA_WIDTH - 36} y2="360" stroke="rgba(255, 255, 255, 0.06)" strokeWidth="4" strokeDasharray="20 14" />
+      <circle cx="600" cy="360" r="190" fill="none" stroke="rgba(129, 140, 248, 0.22)" strokeWidth="4" />
+
+      {gameId === 'mega-arena' && (
+        <rect
+          x="130"
+          y="130"
+          width={ARENA_WIDTH - 260}
+          height={ARENA_HEIGHT - 260}
+          rx="12"
+          fill="rgba(255, 92, 53, 0.08)"
+          stroke="#FF5C35"
+          strokeWidth="6"
+          strokeDasharray="24 14"
+        />
+      )}
+
+      {obstacles.map((obs, idx) => (
+        <g key={idx}>
+          <rect
+            x={obs.x}
+            y={obs.y}
+            width={obs.w}
+            height={obs.h}
+            rx="8"
+            fill="#1B2236"
+            stroke={accentColor}
+            strokeWidth="5"
           />
-        ))}
-      </div>
-      <div className="pb-mini-screen-floor" />
-    </div>
+        </g>
+      ))}
+
+      {spawns.map((sp, idx) => (
+        <g key={idx}>
+          <circle
+            cx={sp.x}
+            cy={sp.y}
+            r="34"
+            fill="none"
+            stroke={idx % 2 === 0 ? accentColor : '#FFFFFF'}
+            strokeWidth="3"
+            opacity="0.3"
+          />
+          <circle
+            cx={sp.x}
+            cy={sp.y}
+            r="20"
+            fill={idx % 2 === 0 ? accentColor : '#FFFFFF'}
+            stroke="#090C14"
+            strokeWidth="4"
+          />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+export function SpatialGridHorizon() {
+  return (
+    <svg
+      className="pa-spatial-horizon"
+      viewBox="0 0 1600 900"
+      preserveAspectRatio="xMidYMid slice"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="paPerspectiveFade" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="rgba(34, 211, 238, 0)" />
+          <stop offset="55%" stopColor="rgba(129, 140, 248, 0.14)" />
+          <stop offset="100%" stopColor="rgba(34, 211, 238, 0.25)" />
+        </linearGradient>
+      </defs>
+
+      {/* Concentric Orbital Rings */}
+      <circle cx="1140" cy="430" r="320" fill="none" stroke="rgba(255,255,255,0.045)" strokeWidth="1.5" />
+      <circle cx="1140" cy="430" r="460" fill="none" stroke="rgba(34,211,238,0.06)" strokeWidth="1.5" strokeDasharray="10 14" />
+
+      {/* Perspective Acoustic/Spatial Horizon Mesh */}
+      <g stroke="url(#paPerspectiveFade)" strokeWidth="1">
+        <line x1="800" y1="540" x2="-120" y2="900" />
+        <line x1="800" y1="540" x2="240" y2="900" />
+        <line x1="800" y1="540" x2="540" y2="900" />
+        <line x1="800" y1="540" x2="800" y2="900" />
+        <line x1="800" y1="540" x2="1060" y2="900" />
+        <line x1="800" y1="540" x2="1360" y2="900" />
+        <line x1="800" y1="540" x2="1720" y2="900" />
+      </g>
+    </svg>
   );
 }

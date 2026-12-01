@@ -3,18 +3,26 @@ import type React from 'react';
 import { io, type Socket } from 'socket.io-client';
 import type {
   ClientToServerEvents,
+  ControllerHudPayload,
+  PlayerActionKind,
   ServerToClientEvents,
 } from '../../../shared/events/index.js';
-import type { PlayerPublicState, RoomPhase } from '../../../shared/types/index.js';
+import type { CrowdModifierId } from '../../../shared/game/rosters.js';
+import type {
+  ControllerProfile,
+  GameId,
+  PlayerPublicState,
+  RoomPhase,
+} from '../../../shared/types/index.js';
+import { GamepadBridgePad } from './components/GamepadBridgePad.js';
+import { KombatPad } from './components/KombatPad.js';
+import { LobbyLoadoutPicker } from './components/LobbyLoadoutPicker.js';
+import { RaidPad } from './components/RaidPad.js';
+import { SmashPad } from './components/SmashPad.js';
 import { VirtualJoystick } from './components/VirtualJoystick.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
-import {
-  HardwareVents,
-  PlayBitDpadLogo,
-  SketchSparkles,
-  SketchSquiggle,
-  SpeakerMatrix,
-} from './components/Doodles.js';
+import { BorderBeam } from '../../shared/ui/ViralPrimitives.js';
+import { PrismPulseLogo } from './components/Doodles.js';
 
 type ControllerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -53,8 +61,11 @@ export function App() {
   const [player, setPlayer] = useState<PlayerPublicState | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [roomPhase, setRoomPhase] = useState<RoomPhase>('lobby');
+  const [controllerHud, setControllerHud] = useState<ControllerHudPayload | null>(null);
   const [roomGameInfo, setRoomGameInfo] = useState<{
+    gameId?: GameId;
     gameName: string;
+    controllerProfile?: ControllerProfile;
     maxPlayers: number;
     connectedCount?: number;
   } | null>(null);
@@ -105,7 +116,9 @@ export function App() {
         setPlayer(res.player);
         setRoomPhase(res.roomPhase);
         setRoomGameInfo((prev) => ({
+          gameId: res.gameId,
           gameName: res.gameName,
+          controllerProfile: res.controllerProfile,
           maxPlayers: res.maxPlayers,
           connectedCount: prev?.connectedCount,
         }));
@@ -165,7 +178,9 @@ export function App() {
     socket.on('room:updated', (room) => {
       setRoomPhase(room.phase);
       setRoomGameInfo({
+        gameId: room.gameId,
         gameName: room.gameName,
+        controllerProfile: room.controllerProfile,
         maxPlayers: room.maxPlayers,
         connectedCount: room.connectedCount,
       });
@@ -178,8 +193,15 @@ export function App() {
       }
     });
 
+    socket.on('controller:hud', (hud) => {
+      setControllerHud(hud);
+    });
+
     socket.on('player:phase', ({ phase }) => {
       setRoomPhase(phase);
+      if (phase === 'lobby') {
+        setControllerHud(null);
+      }
     });
 
     socket.on('room:closed', ({ roomCode: closedCode, reason }) => {
@@ -268,7 +290,7 @@ export function App() {
   );
 
   const emitAction = useCallback(
-    (action: 'fire' | 'dash') => {
+    (action: PlayerActionKind) => {
       const socket = socketRef.current;
       if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
       actionSeqRef.current += 1;
@@ -278,10 +300,45 @@ export function App() {
         seq: actionSeqRef.current,
       });
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(action === 'fire' ? 10 : 18);
+        navigator.vibrate(action === 'heavy' || action === 'super' ? 22 : 10);
       }
     },
     [activeRoomCode, roomPhase]
+  );
+
+  const emitPadState = useCallback(
+    (lx: number, ly: number, buttons: Record<string, boolean>) => {
+      const socket = socketRef.current;
+      if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
+      seqRef.current += 1;
+      socket.emit('player:pad_state', {
+        roomCode: activeRoomCode,
+        lx,
+        ly,
+        buttons,
+        seq: seqRef.current,
+        sentAt: Date.now(),
+      });
+    },
+    [activeRoomCode, roomPhase]
+  );
+
+  const handleSelectLoadout = useCallback(
+    (loadoutId: string) => {
+      const socket = socketRef.current;
+      if (!socket || !socket.connected || !activeRoomCode) return;
+      socket.emit('player:select_loadout', { roomCode: activeRoomCode, loadoutId });
+    },
+    [activeRoomCode]
+  );
+
+  const handleCrowdVote = useCallback(
+    (modifierId: CrowdModifierId) => {
+      const socket = socketRef.current;
+      if (!socket || !socket.connected || !activeRoomCode) return;
+      socket.emit('player:crowd_vote', { roomCode: activeRoomCode, modifierId });
+    },
+    [activeRoomCode]
   );
 
   const stopFireHold = useCallback(() => {
@@ -308,22 +365,78 @@ export function App() {
       stopFireHold();
       return;
     }
+    const profile = roomGameInfo?.controllerProfile ?? 'arena-shooter';
+    const pressedDirs = new Set<string>();
+    const syncKeyboardVector = () => {
+      let dx = 0;
+      let dy = 0;
+      if (pressedDirs.has('ArrowLeft') || pressedDirs.has('KeyA')) dx -= 1;
+      if (pressedDirs.has('ArrowRight') || pressedDirs.has('KeyD')) dx += 1;
+      if (pressedDirs.has('ArrowUp') || pressedDirs.has('KeyW')) dy -= 1;
+      if (pressedDirs.has('ArrowDown') || pressedDirs.has('KeyS')) dy += 1;
+      const mag = Math.hypot(dx, dy);
+      handleVectorChange(mag > 1 ? dx / mag : dx, mag > 1 ? dy / mag : dy);
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'KeyA' || e.code === 'KeyD' || e.code === 'KeyW' || e.code === 'KeyS') {
+        if (!pressedDirs.has(e.code)) {
+          pressedDirs.add(e.code);
+          syncKeyboardVector();
+        }
+        return;
+      }
       if (e.repeat) return;
-      if (e.code === 'Space' || e.code === 'KeyJ') {
-        e.preventDefault();
-        emitAction('fire');
-      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') {
-        e.preventDefault();
-        emitAction('dash');
+
+      if (profile === 'kombat-fighter') {
+        if (e.code === 'KeyJ') { e.preventDefault(); emitAction('attack'); }
+        else if (e.code === 'KeyK') { e.preventDefault(); emitAction('heavy'); }
+        else if (e.code === 'KeyL') { e.preventDefault(); emitAction('special'); }
+        else if (e.code === 'KeyU' || e.code === 'ShiftLeft') { e.preventDefault(); emitAction('block'); }
+        else if (e.code === 'KeyI') { e.preventDefault(); emitAction('throw'); }
+        else if (e.code === 'KeyO') { e.preventDefault(); emitAction('super'); }
+        else if (e.code === 'Space') { e.preventDefault(); emitAction('jump'); }
+      } else if (profile === 'smash-brawler') {
+        if (e.code === 'Space') { e.preventDefault(); emitAction('jump'); }
+        else if (e.code === 'KeyJ') { e.preventDefault(); emitAction('attack'); }
+        else if (e.code === 'KeyK') { e.preventDefault(); emitAction('heavy'); }
+        else if (e.code === 'KeyL') { e.preventDefault(); emitAction('special'); }
+        else if (e.code === 'KeyU') { e.preventDefault(); emitAction('block'); }
+        else if (e.code === 'ShiftLeft') { e.preventDefault(); emitAction('dash'); }
+      } else if (profile === 'boss-raid') {
+        if (e.code === 'Space' || e.code === 'KeyJ') { e.preventDefault(); emitAction('attack'); }
+        else if (e.code === 'KeyL') { e.preventDefault(); emitAction('special'); }
+        else if (e.code === 'ShiftLeft' || e.code === 'KeyK') { e.preventDefault(); emitAction('dash'); }
+        else if (e.code === 'KeyO') { e.preventDefault(); emitAction('super'); }
+      } else {
+        if (e.code === 'Space' || e.code === 'KeyJ') {
+          e.preventDefault();
+          emitAction('fire');
+        } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') {
+          e.preventDefault();
+          emitAction('dash');
+        }
       }
     };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (pressedDirs.has(e.code)) {
+        pressedDirs.delete(e.code);
+        syncKeyboardVector();
+      }
+      if ((profile === 'kombat-fighter' || profile === 'smash-brawler') && (e.code === 'KeyU' || e.code === 'ShiftLeft')) {
+        emitAction('block_release');
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       stopFireHold();
     };
-  }, [emitAction, roomPhase, stopFireHold]);
+  }, [emitAction, handleVectorChange, roomGameInfo?.controllerProfile, roomPhase, stopFireHold]);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -359,31 +472,25 @@ export function App() {
         <DoodleCursor />
         <header className="ctrl-header">
           <div className="ctrl-brand-row">
-            <PlayBitDpadLogo size={22} />
-            <div className="ctrl-brand">PULSEBIT</div>
+            <PrismPulseLogo size={26} />
+            <div className="ctrl-brand">PULSE ARENA</div>
           </div>
           <div className="status-pill" data-testid="controller-conn-status">
             <span className={`dot ${socketConnected ? '' : 'offline'}`} />
-            <span>{socketConnected ? 'READY' : 'SYNCING'}</span>
+            <span>{socketConnected ? 'ONLINE' : 'SYNCING'}</span>
           </div>
         </header>
 
         <form className="ctrl-card" onSubmit={handleJoinSubmit}>
-          <div className="ctrl-hardware-strip">
-            <HardwareVents />
-            <span className="pb-year-tag">/ 2026 • HANDHELD</span>
-            <SpeakerMatrix rows={3} cols={5} />
-          </div>
-
+          <BorderBeam colorFrom="#22D3EE" colorTo="#FF5C35" durationSec={6} />
           <div className="join-hero">
             <span className="join-sticker">
               {roomGameInfo
-                ? `${roomGameInfo.gameName.toUpperCase()} • ${roomGameInfo.maxPlayers}P MAX`
-                : 'NO APP NEEDED'}
+                ? `${roomGameInfo.gameName.toUpperCase()} • ${roomGameInfo.maxPlayers}P ROOM`
+                : 'WI-FI PHONE CONTROLLER'}
             </span>
-            <h1>JOIN ARENA</h1>
-            <SketchSquiggle width={140} color="#FF6400" />
-            <p>Enter the room code to pair your phone as a pocket controller.</p>
+            <h1>JOIN MATCH</h1>
+            <p>Enter the room code shown on the host screen to pair your controller.</p>
           </div>
 
           {errorMsg && (
@@ -393,7 +500,7 @@ export function App() {
           )}
 
           <div className="field-group">
-            <label htmlFor="room-code-input">Room Code</label>
+            <label htmlFor="room-code-input">ROOM CODE</label>
             <input
               id="room-code-input"
               className="ctrl-input mono"
@@ -408,17 +515,23 @@ export function App() {
           </div>
 
           <div className="field-group">
-            <label htmlFor="nickname-input">Your Nickname</label>
+            <label htmlFor="nickname-input">PLAYER NAME</label>
             <input
               id="nickname-input"
               className="ctrl-input"
               value={nickname}
               maxLength={16}
               autoComplete="off"
-              placeholder="e.g. Nova, Ace, Bolt"
+              placeholder="e.g. ALEX, NOVA, KAI"
               onChange={(e) => setNickname(e.target.value)}
               data-testid="nickname-input"
             />
+          </div>
+
+          <div className="join-rig-legend" aria-hidden="true">
+            <span>AIM &amp; MOVE</span>
+            <span>A • FIRE</span>
+            <span>B • DASH</span>
           </div>
 
           <button
@@ -427,7 +540,7 @@ export function App() {
             disabled={joining || !socketConnected}
             data-testid="join-submit-btn"
           >
-            {joining ? 'PAIRING...' : 'JOIN GAME'}
+            {joining ? 'PAIRING...' : 'CONNECT CONTROLLER →'}
           </button>
         </form>
       </div>
@@ -441,62 +554,69 @@ export function App() {
         <DoodleCursor />
         <header className="ctrl-header">
           <div className="ctrl-brand-row">
-            <PlayBitDpadLogo size={22} />
+            <PrismPulseLogo size={26} />
             <div className="ctrl-brand">ROOM {activeRoomCode}</div>
           </div>
           <div className="status-pill" data-testid="controller-conn-status">
             <span className={`dot ${socketConnected ? '' : 'offline'}`} />
-            <span>{socketConnected ? 'PAIRED' : 'RECONNECTING'}</span>
+            <span>{socketConnected ? 'READY' : 'SYNCING'}</span>
           </div>
         </header>
 
         <section className="ctrl-card">
-          <div className="ctrl-lcd-showcase">
-            <div className="identity-showcase">
-              <SketchSparkles />
-              <div
-                className="player-avatar-badge"
-                style={{ backgroundColor: player.colorHex }}
-                data-testid="assigned-color-badge"
-              >
-                {player.name.slice(0, 2).toUpperCase()}
-              </div>
-
-              <h2 className="waiting-title" data-testid="controller-player-name">
-                {player.name}
-              </h2>
-
-              <div className="status-pill" style={{ background: 'rgba(255,255,255,0.1)' }}>
-                <span
-                  className="dot"
-                  style={{ backgroundColor: player.colorHex }}
-                />
-                <span>
-                  {player.colorName}
-                  {roomGameInfo
-                    ? ` • ${roomGameInfo.gameName.toUpperCase()} (${
-                        roomGameInfo.connectedCount ?? 1
-                      }/${roomGameInfo.maxPlayers})`
-                    : ''}
-                </span>
-              </div>
-
-              <p className="waiting-sub" data-testid="waiting-message">
-                {roomPhase === 'ended'
-                  ? 'Match ended! Waiting for host to restart or return to lobby...'
-                  : 'Controller synced! Waiting for the host to launch the arena...'}
-              </p>
+          <BorderBeam colorFrom={player.colorHex} colorTo="#22D3EE" durationSec={6} />
+          <div className="identity-showcase">
+            <div
+              className="player-avatar-badge"
+              style={{
+                backgroundColor: player.colorHex,
+                boxShadow: `0 0 42px ${player.colorHex}77`,
+              }}
+              data-testid="assigned-color-badge"
+            >
+              {player.name.slice(0, 2).toUpperCase()}
             </div>
-          </div>
 
-          <div className="ctrl-hardware-strip">
-            <HardwareVents />
-            <SpeakerMatrix rows={3} cols={6} />
+            <h2 className="waiting-title" data-testid="controller-player-name">
+              {player.name}
+            </h2>
+
+            <div className="status-pill">
+              <span
+                className="dot"
+                style={{
+                  backgroundColor: player.colorHex,
+                  boxShadow: `0 0 10px ${player.colorHex}`,
+                }}
+              />
+              <span>
+                {player.colorName}
+                {roomGameInfo
+                  ? ` • ${roomGameInfo.gameName.toUpperCase()} (${
+                      roomGameInfo.connectedCount ?? 1
+                    }/${roomGameInfo.maxPlayers})`
+                  : ''}
+              </span>
+            </div>
+
+            <p className="waiting-sub" data-testid="waiting-message">
+              {roomPhase === 'ended'
+                ? 'MATCH COMPLETE — WAITING FOR HOST REMATCH OR LOBBY...'
+                : 'PAIRED — WAITING FOR HOST TO START MATCH...'}
+            </p>
+
+            {roomGameInfo?.gameId && (
+              <LobbyLoadoutPicker
+                gameId={roomGameInfo.gameId}
+                selectedLoadoutId={player.loadoutId}
+                onSelectLoadout={handleSelectLoadout}
+              />
+            )}
           </div>
 
           <button
             type="button"
-            className="ctrl-btn ctrl-btn-white"
+            className="ctrl-btn ctrl-btn-danger"
             onClick={handleLeave}
             data-testid="leave-game-btn"
           >
@@ -507,40 +627,46 @@ export function App() {
     );
   }
 
-  // Screen 3: Active Virtual Joystick Controller
+  // Screen 3: Active Multi-Profile Phone Controller
+  const profile: ControllerProfile = roomGameInfo?.controllerProfile ?? 'arena-shooter';
   const hpHearts = Array.from({ length: Math.max(1, player.maxHp) }, (_, i) => i < player.hp);
   const ammoSlots = Array.from({ length: Math.max(1, player.maxAmmo) }, (_, i) => i < player.ammo);
 
   return (
-    <div className="controller-shell" data-screen="controller">
+    <div className="controller-shell" data-screen="controller" data-profile={profile}>
       <DoodleCursor />
       <div className="player-hud-bar">
         <div className="player-id-cluster">
           <span
             className="player-dot"
-            style={{ backgroundColor: player.colorHex }}
+            style={{
+              backgroundColor: player.colorHex,
+              boxShadow: `0 0 12px ${player.colorHex}`,
+            }}
           />
           <div style={{ minWidth: 0 }}>
             <div className="player-name-label" data-testid="controller-player-name">
               {player.name}
             </div>
             <div className="player-room-sub">
-              ROOM {activeRoomCode} • {player.score} PTS
+              {activeRoomCode} • {player.score} PTS
             </div>
           </div>
         </div>
 
         <div className="player-combat-pills">
-          <div className="hp-hearts-pill" aria-label={`HP ${player.hp} of ${player.maxHp}`}>
-            {hpHearts.map((filled, idx) => (
-              <span key={idx} className={`hp-pip ${filled ? 'on' : ''}`}>
-                ♥
-              </span>
-            ))}
-          </div>
+          {profile === 'arena-shooter' && (
+            <div className="hp-hearts-pill" aria-label={`HP ${player.hp} of ${player.maxHp}`}>
+              {hpHearts.map((filled, idx) => (
+                <span key={idx} className={`hp-pip ${filled ? 'on' : ''}`}>
+                  ♥
+                </span>
+              ))}
+            </div>
+          )}
           <button
             type="button"
-            className="ctrl-btn ctrl-btn-white ctrl-btn-compact"
+            className="ctrl-btn ctrl-btn-danger ctrl-btn-compact"
             onClick={handleLeave}
             data-testid="leave-game-btn"
           >
@@ -549,61 +675,101 @@ export function App() {
         </div>
       </div>
 
-      {!player.alive && (
-        <div className="respawn-banner" data-testid="controller-respawn-banner">
-          ELIMINATED • RESPAWNING IN {(player.respawnMs / 1000).toFixed(1)}S
-        </div>
-      )}
+      {profile === 'kombat-fighter' ? (
+        <KombatPad
+          playerId={player.id}
+          accentColor={player.colorHex}
+          loadoutId={player.loadoutId}
+          disabled={!socketConnected}
+          hud={controllerHud?.kombat}
+          onVectorChange={handleVectorChange}
+          onAction={emitAction}
+          onCrowdVote={handleCrowdVote}
+        />
+      ) : profile === 'smash-brawler' ? (
+        <SmashPad
+          playerId={player.id}
+          accentColor={player.colorHex}
+          disabled={!socketConnected}
+          hud={controllerHud?.smash}
+          onVectorChange={handleVectorChange}
+          onAction={emitAction}
+        />
+      ) : profile === 'boss-raid' ? (
+        <RaidPad
+          playerId={player.id}
+          accentColor={player.colorHex}
+          loadoutId={player.loadoutId}
+          disabled={!socketConnected}
+          hud={controllerHud?.raid}
+          onVectorChange={handleVectorChange}
+          onAction={emitAction}
+        />
+      ) : profile === 'pro-gamepad' ? (
+        <GamepadBridgePad
+          accentColor={player.colorHex}
+          disabled={!socketConnected}
+          onPadStateChange={emitPadState}
+        />
+      ) : (
+        <>
+          {!player.alive && (
+            <div className="respawn-banner" data-testid="controller-respawn-banner">
+              ELIMINATED • RESPAWN IN {(player.respawnMs / 1000).toFixed(1)}S
+            </div>
+          )}
 
-      <VirtualJoystick
-        accentColor={player.colorHex}
-        disabled={!socketConnected || !player.alive}
-        onVectorChange={handleVectorChange}
-      />
+          <VirtualJoystick
+            accentColor={player.colorHex}
+            disabled={!socketConnected || !player.alive}
+            onVectorChange={handleVectorChange}
+          />
 
-      <div className="action-console-deck">
-        <div className="ammo-telemetry-box">
-          <span className="ammo-label">BLASTER CHARGE</span>
-          <div className="ammo-led-row" aria-label={`Ammo ${player.ammo} of ${player.maxAmmo}`}>
-            {ammoSlots.map((charged, idx) => (
-              <span key={idx} className={`ammo-led ${charged ? 'charged' : ''}`} />
-            ))}
+          <div className="action-console-deck">
+            <div className="ammo-telemetry-box">
+              <span className="ammo-label">BLASTER CHARGE</span>
+              <div className="ammo-led-row" aria-label={`Ammo ${player.ammo} of ${player.maxAmmo}`}>
+                {ammoSlots.map((charged, idx) => (
+                  <span key={idx} className={`ammo-led ${charged ? 'charged' : ''}`} />
+                ))}
+              </div>
+              <span className="ammo-hint">HOLD A TO AUTO-FIRE</span>
+            </div>
+
+            <div className="ab-button-cluster">
+              <button
+                type="button"
+                className="ab-btn ab-btn-b"
+                disabled={!socketConnected || !player.alive}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  emitAction('dash');
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                data-testid="dash-btn"
+              >
+                <span className="ab-letter">B</span>
+                <span className="ab-sub">DASH</span>
+              </button>
+
+              <button
+                type="button"
+                className="ab-btn ab-btn-a"
+                disabled={!socketConnected || !player.alive}
+                onPointerDown={startFireHold}
+                onPointerUp={stopFireHold}
+                onPointerCancel={stopFireHold}
+                onPointerLeave={stopFireHold}
+                onContextMenu={(e) => e.preventDefault()}
+                data-testid="fire-btn"
+              >
+                <span className="ab-letter">A</span>
+                <span className="ab-sub">FIRE</span>
+              </button>
+            </div>
           </div>
-          <span className="ammo-hint">HOLD A TO AUTO-FIRE</span>
-        </div>
-
-        <div className="ab-button-cluster">
-          <button
-            type="button"
-            className="ab-btn ab-btn-b"
-            disabled={!socketConnected || !player.alive}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              emitAction('dash');
-            }}
-            onContextMenu={(e) => e.preventDefault()}
-            data-testid="dash-btn"
-          >
-            <span className="ab-letter">B</span>
-            <span className="ab-sub">DASH</span>
-          </button>
-
-          <button
-            type="button"
-            className="ab-btn ab-btn-a"
-            disabled={!socketConnected || !player.alive}
-            onPointerDown={startFireHold}
-            onPointerUp={stopFireHold}
-            onPointerCancel={stopFireHold}
-            onPointerLeave={stopFireHold}
-            onContextMenu={(e) => e.preventDefault()}
-            data-testid="fire-btn"
-          >
-            <span className="ab-letter">A</span>
-            <span className="ab-sub">FIRE</span>
-          </button>
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 }

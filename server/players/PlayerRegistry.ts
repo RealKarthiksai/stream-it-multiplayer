@@ -10,9 +10,30 @@ import {
 import { getModeRules } from '../../shared/game/layouts.js';
 import { getSpawnPoint } from '../../shared/game/spawns.js';
 
+const BOT_CALLSIGNS = [
+  'CPU-VIPER',
+  'CPU-JAX',
+  'CPU-NOVA',
+  'CPU-RAZOR',
+  'CPU-ECHO',
+  'CPU-BLITZ',
+  'CPU-FANG',
+  'CPU-GHOST',
+  'CPU-SHARK',
+  'CPU-COBRA',
+  'CPU-TITAN',
+  'CPU-PULSE',
+  'CPU-STORM',
+  'CPU-APEX',
+  'CPU-ONYX',
+  'CPU-ZERO',
+];
+
 export interface InternalPlayer extends PlayerPublicState {
   socketId: string;
   reconnectToken: string;
+  isBot: boolean;
+  loadoutId: string;
   inputDx: number;
   inputDy: number;
   lastInputReceivedAt: number;
@@ -23,6 +44,10 @@ export interface InternalPlayer extends PlayerPublicState {
   dashDirY: number;
   ringHitCooldownMs: number;
   lastActionSeq: number;
+  botDecisionMs: number;
+  padButtons: Record<string, boolean>;
+  rx: number;
+  ry: number;
 }
 
 export type JoinPlayerResult =
@@ -38,6 +63,18 @@ export type JoinPlayerResult =
       code: JoinErrorCode;
       error: string;
     };
+
+function defaultLoadoutForGame(gameId: GameId, slotIndex: number): string {
+  if (gameId === 'vice-kombat') {
+    const fighters = ['vex', 'kai', 'titan', 'nyx'] as const;
+    return fighters[slotIndex % fighters.length]!;
+  }
+  if (gameId === 'syndicate-raid') {
+    const classes = ['vanguard', 'striker', 'medic', 'engineer'] as const;
+    return classes[slotIndex % classes.length]!;
+  }
+  return 'default';
+}
 
 export class PlayerRegistry {
   private readonly playersById = new Map<string, InternalPlayer>();
@@ -59,11 +96,17 @@ export class PlayerRegistry {
     this.maxPlayers = Math.max(1, Math.min(MAX_PLAYERS, maxPlayers));
     if (gameId) {
       this.gameId = gameId;
+      for (const player of this.playersById.values()) {
+        player.loadoutId = defaultLoadoutForGame(gameId, player.slotIndex);
+      }
     }
   }
 
   setGameId(gameId: GameId): void {
     this.gameId = gameId;
+    for (const player of this.playersById.values()) {
+      player.loadoutId = defaultLoadoutForGame(gameId, player.slotIndex);
+    }
   }
 
   resetCombatState(gameId: GameId = this.gameId): void {
@@ -102,6 +145,8 @@ export class PlayerRegistry {
       vy: player.vy,
       angle: player.angle,
       connected: player.connected,
+      isBot: player.isBot,
+      loadoutId: player.loadoutId,
       score: player.score,
       deaths: player.deaths,
       hp: player.hp,
@@ -128,6 +173,62 @@ export class PlayerRegistry {
       if (!usedSlots.has(slot)) return slot;
     }
     return null;
+  }
+
+  private createInternalPlayer(params: {
+    socketId: string;
+    name: string;
+    slotIndex: number;
+    isBot: boolean;
+  }): InternalPlayer {
+    const palette = PLAYER_PALETTE[params.slotIndex % PLAYER_PALETTE.length]!;
+    const spawn = getSpawnPoint(params.slotIndex, this.maxPlayers);
+    const rules = getModeRules(this.gameId);
+    const id = crypto.randomUUID();
+    const reconnectToken = crypto.randomBytes(24).toString('hex');
+
+    return {
+      id,
+      slotIndex: params.slotIndex,
+      name: params.name,
+      colorHex: palette.hex,
+      colorName: palette.name,
+      x: spawn.x,
+      y: spawn.y,
+      vx: 0,
+      vy: 0,
+      angle: spawn.angle,
+      connected: true,
+      isBot: params.isBot,
+      loadoutId: defaultLoadoutForGame(this.gameId, params.slotIndex),
+      score: 0,
+      deaths: 0,
+      hp: rules.maxHp,
+      maxHp: rules.maxHp,
+      alive: true,
+      respawnMs: 0,
+      ammo: rules.maxAmmo,
+      maxAmmo: rules.maxAmmo,
+      dashCooldownMs: 0,
+      invulnMs: 900,
+      lastInputSeq: 0,
+      socketId: params.socketId,
+      reconnectToken,
+      inputDx: 0,
+      inputDy: 0,
+      lastInputReceivedAt: Date.now(),
+      fireCooldownMs: 0,
+      ammoRegenTimerMs: 0,
+      dashActiveMs: 0,
+      dashDirX: 0,
+      dashDirY: 0,
+      ringHitCooldownMs: 0,
+      lastActionSeq: -1,
+      botDecisionMs: 0,
+      padButtons: {},
+      rx: 0,
+      ry: 0,
+    };
   }
 
   joinPlayer(params: {
@@ -212,59 +313,80 @@ export class PlayerRegistry {
       };
     }
 
-    const palette = PLAYER_PALETTE[slotIndex]!;
-    const spawn = getSpawnPoint(slotIndex, this.maxPlayers);
-    const rules = getModeRules(this.gameId);
-    const id = crypto.randomUUID();
-    const reconnectToken = crypto.randomBytes(24).toString('hex');
-
-    const created: InternalPlayer = {
-      id,
-      slotIndex,
-      name: cleanName,
-      colorHex: palette.hex,
-      colorName: palette.name,
-      x: spawn.x,
-      y: spawn.y,
-      vx: 0,
-      vy: 0,
-      angle: spawn.angle,
-      connected: true,
-      score: 0,
-      deaths: 0,
-      hp: rules.maxHp,
-      maxHp: rules.maxHp,
-      alive: true,
-      respawnMs: 0,
-      ammo: rules.maxAmmo,
-      maxAmmo: rules.maxAmmo,
-      dashCooldownMs: 0,
-      invulnMs: 900,
-      lastInputSeq: 0,
+    const created = this.createInternalPlayer({
       socketId: params.socketId,
-      reconnectToken,
-      inputDx: 0,
-      inputDy: 0,
-      lastInputReceivedAt: Date.now(),
-      fireCooldownMs: 0,
-      ammoRegenTimerMs: 0,
-      dashActiveMs: 0,
-      dashDirX: 0,
-      dashDirY: 0,
-      ringHitCooldownMs: 0,
-      lastActionSeq: -1,
-    };
+      name: cleanName,
+      slotIndex,
+      isBot: false,
+    });
 
-    this.playersById.set(id, created);
-    this.idBySocketId.set(params.socketId, id);
-    this.idByReconnectToken.set(reconnectToken, id);
+    this.playersById.set(created.id, created);
+    this.idBySocketId.set(params.socketId, created.id);
+    this.idByReconnectToken.set(created.reconnectToken, created.id);
 
     return {
       ok: true,
       player: this.toPublicState(created),
-      reconnectToken,
+      reconnectToken: created.reconnectToken,
       isReconnect: false,
     };
+  }
+
+  addBot(): { ok: true; player: PlayerPublicState } | { ok: false; error: string } {
+    if (this.playersById.size >= this.maxPlayers) {
+      return {
+        ok: false,
+        error: `Room is already full (${this.maxPlayers}/${this.maxPlayers}).`,
+      };
+    }
+    const slotIndex = this.findFreeSlotIndex();
+    if (slotIndex === null) {
+      return { ok: false, error: 'No open slot available.' };
+    }
+
+    const existingNames = new Set(
+      Array.from(this.playersById.values()).map((p) => p.name.toLowerCase())
+    );
+    let botName = BOT_CALLSIGNS.find((n) => !existingNames.has(n.toLowerCase()));
+    if (!botName) {
+      let suffix = 1;
+      while (existingNames.has(`cpu-${suffix}`)) suffix += 1;
+      botName = `CPU-${suffix}`;
+    }
+
+    const bot = this.createInternalPlayer({
+      socketId: `bot:${crypto.randomUUID()}`,
+      name: botName,
+      slotIndex,
+      isBot: true,
+    });
+    this.playersById.set(bot.id, bot);
+    return { ok: true, player: this.toPublicState(bot) };
+  }
+
+  removeBot(playerId?: string): PlayerPublicState | null {
+    let target: InternalPlayer | undefined;
+    if (playerId) {
+      const candidate = this.playersById.get(playerId);
+      if (candidate?.isBot) target = candidate;
+    } else {
+      const bots = Array.from(this.playersById.values())
+        .filter((p) => p.isBot)
+        .sort((a, b) => b.slotIndex - a.slotIndex);
+      target = bots[0];
+    }
+
+    if (!target) return null;
+    this.playersById.delete(target.id);
+    this.idByReconnectToken.delete(target.reconnectToken);
+    return this.toPublicState(target);
+  }
+
+  setLoadout(playerId: string, loadoutId: string): boolean {
+    const player = this.playersById.get(playerId);
+    if (!player) return false;
+    player.loadoutId = loadoutId;
+    return true;
   }
 
   markDisconnected(socketId: string): PlayerPublicState | null {
@@ -324,6 +446,33 @@ export class PlayerRegistry {
     player.lastInputReceivedAt = receivedAt;
     if (sentAt !== undefined) {
       player.lastInputSentAt = sentAt;
+    }
+    return true;
+  }
+
+  updatePadState(
+    playerId: string,
+    pad: {
+      lx: number;
+      ly: number;
+      rx?: number;
+      ry?: number;
+      buttons: Record<string, boolean>;
+      seq: number;
+      sentAt?: number;
+    },
+    receivedAt: number = Date.now()
+  ): boolean {
+    const ok = this.updateInput(playerId, pad.lx, pad.ly, pad.seq, pad.sentAt, receivedAt);
+    if (!ok) return false;
+    const player = this.playersById.get(playerId);
+    if (!player) return false;
+    player.padButtons = { ...pad.buttons };
+    if (pad.rx !== undefined && Number.isFinite(pad.rx)) {
+      player.rx = Math.max(-1, Math.min(1, pad.rx));
+    }
+    if (pad.ry !== undefined && Number.isFinite(pad.ry)) {
+      player.ry = Math.max(-1, Math.min(1, pad.ry));
     }
     return true;
   }

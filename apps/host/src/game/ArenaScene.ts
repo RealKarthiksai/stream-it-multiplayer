@@ -13,7 +13,7 @@ import { getSpawnPoint } from '../../../../shared/game/spawns.js';
 
 interface PlayerVisual {
   container: Phaser.GameObjects.Container;
-  shadow: Phaser.GameObjects.Arc;
+  halo: Phaser.GameObjects.Arc;
   shieldRing: Phaser.GameObjects.Arc;
   body: Phaser.GameObjects.Arc;
   barrel: Phaser.GameObjects.Rectangle;
@@ -52,7 +52,7 @@ function hexToColorNumber(hex: string): number {
 export class ArenaScene extends Phaser.Scene {
   private readonly visuals = new Map<string, PlayerVisual>();
   private readonly projectileVisuals = new Map<string, ProjectileVisual>();
-  private readonly doodleProps: Phaser.GameObjects.GameObject[] = [];
+  private readonly cornerProps: Phaser.GameObjects.GameObject[] = [];
   private spawnPadsGraphics: Phaser.GameObjects.Graphics | null = null;
   private obstaclesGraphics: Phaser.GameObjects.Graphics | null = null;
   private ringGraphics: Phaser.GameObjects.Graphics | null = null;
@@ -97,17 +97,17 @@ export class ArenaScene extends Phaser.Scene {
     const innerW = ARENA_WIDTH - ARENA_PADDING * 2;
     const innerH = ARENA_HEIGHT - ARENA_PADDING * 2;
 
-    // Obsidian outer LCD bezel margin
-    g.fillStyle(0x111215, 1);
+    // Deep Ink Slate perimeter frame
+    g.fillStyle(0x090c14, 1);
     g.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
 
-    // Backlit dark retro display floor
-    g.fillStyle(0x18191d, 1);
+    // Smoked Midnight Blue court deck
+    g.fillStyle(0x101524, 1);
     g.fillRect(ARENA_PADDING, ARENA_PADDING, innerW, innerH);
 
-    // Subtle precision technical grid
-    g.lineStyle(1, 0xffffff, 0.055);
-    const gridStep = 48;
+    // Precision grid overlay
+    g.lineStyle(1, 0x22d3ee, 0.08);
+    const gridStep = 56;
     for (let x = ARENA_PADDING + gridStep; x < ARENA_WIDTH - ARENA_PADDING; x += gridStep) {
       g.lineBetween(x, ARENA_PADDING, x, ARENA_HEIGHT - ARENA_PADDING);
     }
@@ -115,53 +115,50 @@ export class ArenaScene extends Phaser.Scene {
       g.lineBetween(ARENA_PADDING, y, ARENA_WIDTH - ARENA_PADDING, y);
     }
 
-    // PlayBit orange center court reticle
+    // Center spatial orbital rings
     const cx = ARENA_WIDTH / 2;
     const cy = ARENA_HEIGHT / 2;
-    g.fillStyle(0xff6400, 0.07);
-    g.fillRect(cx - 88, cy - 88, 176, 176);
-    g.lineStyle(1.5, 0xff6400, 0.32);
-    g.strokeRect(cx - 88, cy - 88, 176, 176);
-    g.lineStyle(1.5, 0xffffff, 0.12);
-    g.strokeCircle(cx, cy, 220);
-    g.lineBetween(cx - 24, cy, cx + 24, cy);
-    g.lineBetween(cx, cy - 24, cx, cy + 24);
+    g.fillStyle(0x818cf8, 0.06);
+    g.fillCircle(cx, cy, 190);
+    g.lineStyle(2, 0x22d3ee, 0.28);
+    g.strokeCircle(cx, cy, 190);
+    g.lineStyle(1.5, 0xffffff, 0.14);
+    g.strokeCircle(cx, cy, 96);
+    g.lineBetween(cx - 32, cy, cx + 32, cy);
+    g.lineBetween(cx, cy - 32, cx, cy + 32);
 
-    // Dynamic spawn pad markers & cover obstacles
     this.spawnPadsGraphics = this.add.graphics();
     this.redrawSpawnPads(16);
 
     this.obstaclesGraphics = this.add.graphics().setDepth(5);
     this.ringGraphics = this.add.graphics().setDepth(6);
 
-    // Crisp orange LCD inner rim
-    g.lineStyle(2, 0xff6400, 0.68);
+    // Subtle porcelain-aqua border line
+    g.lineStyle(2, 0x22d3ee, 0.72);
     g.strokeRect(ARENA_PADDING, ARENA_PADDING, innerW, innerH);
 
-    // Stamped corner LCD telemetry badge
+    // Clean modern mode badge top-left
     this.arenaStampText = this.add
-      .text(ARENA_PADDING + 14, ARENA_PADDING + 10, 'PULSEBIT // 1200x720', {
-        fontFamily: '"IBM Plex Mono", monospace',
-        fontSize: '11px',
+      .text(ARENA_PADDING + 14, ARENA_PADDING + 10, 'PULSE // ARENA', {
+        fontFamily: '"JetBrains Mono", monospace',
+        fontSize: '12px',
         fontStyle: 'bold',
-        color: '#FFFFFF',
-        backgroundColor: '#FF6400',
-        padding: { x: 8, y: 4 },
+        color: '#090C14',
+        backgroundColor: '#FFFFFF',
+        padding: { x: 10, y: 4 },
       })
       .setDepth(20);
 
-    // Corner retro LCD hardware pixels (Orange + Volt Yellow + Acid Mint)
-    const doodleCoords = [
-      { x: ARENA_WIDTH - ARENA_PADDING - 28, y: ARENA_PADDING + 28, color: 0xff6400 },
-      { x: ARENA_PADDING + 28, y: ARENA_HEIGHT - ARENA_PADDING - 28, color: 0xffe14d },
-      { x: ARENA_WIDTH - ARENA_PADDING - 28, y: ARENA_HEIGHT - ARENA_PADDING - 28, color: 0x3ce582 },
+    const cornerCoords = [
+      { x: ARENA_WIDTH - ARENA_PADDING - 22, y: ARENA_PADDING + 22, color: 0x22d3ee },
+      { x: ARENA_PADDING + 22, y: ARENA_HEIGHT - ARENA_PADDING - 22, color: 0x818cf8 },
+      { x: ARENA_WIDTH - ARENA_PADDING - 22, y: ARENA_HEIGHT - ARENA_PADDING - 22, color: 0xff5c35 },
     ];
-    this.doodleProps.length = 0;
-    for (const d of doodleCoords) {
-      const pip = this.add.rectangle(d.x, d.y, 12, 12, d.color, 0.9);
-      pip.setStrokeStyle(1.5, 0xffffff, 0.35);
+    this.cornerProps.length = 0;
+    for (const d of cornerCoords) {
+      const pip = this.add.rectangle(d.x, d.y, 10, 10, d.color, 0.9);
       pip.setDepth(2);
-      this.doodleProps.push(pip);
+      this.cornerProps.push(pip);
     }
   }
 
@@ -170,15 +167,10 @@ export class ArenaScene extends Phaser.Scene {
     this.drawnMaxPlayers = maxPlayers;
     const g = this.spawnPadsGraphics;
     g.clear();
-    g.lineStyle(1.5, 0xff6400, 0.25);
+    g.lineStyle(1.5, 0x22d3ee, 0.25);
     for (let slot = 0; slot < maxPlayers; slot++) {
       const sp = getSpawnPoint(slot, maxPlayers);
-      g.strokeRect(
-        sp.x - (PLAYER_RADIUS + 4),
-        sp.y - (PLAYER_RADIUS + 4),
-        (PLAYER_RADIUS + 4) * 2,
-        (PLAYER_RADIUS + 4) * 2
-      );
+      g.strokeCircle(sp.x, sp.y, PLAYER_RADIUS + 6);
     }
   }
 
@@ -189,20 +181,17 @@ export class ArenaScene extends Phaser.Scene {
     g.clear();
 
     for (const obs of obstacles) {
-      // Soft offset shadow
-      g.fillStyle(0x000000, 0.42);
-      g.fillRect(obs.x + 5, obs.y + 5, obs.w, obs.h);
+      g.fillStyle(0x05070d, 0.6);
+      g.fillRect(obs.x + 8, obs.y + 8, obs.w, obs.h);
 
-      // Matte hardware block body
-      g.fillStyle(0x2a2c34, 1);
+      g.fillStyle(0x1b2236, 1);
       g.fillRect(obs.x, obs.y, obs.w, obs.h);
 
-      // Cream outer rim + orange ricochet bumper highlight
-      g.lineStyle(2, 0xf2eae1, 0.85);
+      g.lineStyle(2, 0x22d3ee, 0.85);
       g.strokeRect(obs.x, obs.y, obs.w, obs.h);
 
-      g.fillStyle(0xff6400, 0.9);
-      g.fillRect(obs.x + 3, obs.y + 3, Math.max(4, obs.w - 6), 4);
+      g.fillStyle(0xff5c35, 0.9);
+      g.fillRect(obs.x + 2, obs.y + 2, Math.max(4, obs.w - 4), 5);
     }
   }
 
@@ -222,30 +211,27 @@ export class ArenaScene extends Phaser.Scene {
     const safeW = Math.max(40, maxX - minX - ringInset * 2);
     const safeH = Math.max(40, maxY - minY - ringInset * 2);
 
-    // Subtle danger zone wash around the perimeter
-    g.fillStyle(0xff6400, 0.14);
+    g.fillStyle(0xff5c35, 0.2);
     g.fillRect(minX, minY, maxX - minX, ringInset);
     g.fillRect(minX, safeY + safeH, maxX - minX, ringInset);
     g.fillRect(minX, safeY, ringInset, safeH);
     g.fillRect(safeX + safeW, safeY, ringInset, safeH);
 
-    // Crisp orange safe-zone border
-    g.lineStyle(2.5, 0xff6400, 0.92);
+    g.lineStyle(3, 0xff5c35, 1);
     g.strokeRect(safeX, safeY, safeW, safeH);
   }
 
   private spawnBurst(x: number, y: number, colorNum: number, count = 8): void {
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
-      const dist = 24 + Math.random() * 28;
-      const spark = this.add.rectangle(x, y, 7, 7, colorNum, 1).setDepth(15);
+      const dist = 24 + Math.random() * 32;
+      const spark = this.add.circle(x, y, 4.5, colorNum, 1).setDepth(15);
       this.tweens.add({
         targets: spark,
         x: x + Math.cos(angle) * dist,
         y: y + Math.sin(angle) * dist,
         alpha: 0,
         scale: 0.2,
-        angle: 90,
         duration: 280,
         onComplete: () => spark.destroy(),
       });
@@ -278,9 +264,9 @@ export class ArenaScene extends Phaser.Scene {
       }
 
       if (visual.alive && !player.alive) {
-        this.spawnBurst(visual.container.x, visual.container.y, visual.colorNum, 10);
+        this.spawnBurst(visual.container.x, visual.container.y, visual.colorNum, 12);
       } else if (player.hp < visual.lastHp && player.alive) {
-        this.spawnBurst(visual.container.x, visual.container.y, 0xffffff, 5);
+        this.spawnBurst(visual.container.x, visual.container.y, 0x22d3ee, 6);
       }
 
       visual.targetX = player.x;
@@ -298,13 +284,13 @@ export class ArenaScene extends Phaser.Scene {
       visual.offlineBadge.setVisible(!player.connected);
       visual.respawnBadge.setVisible(player.connected && !player.alive);
       if (!player.alive) {
-        visual.respawnBadge.setText(`RESP ${(player.respawnMs / 1000).toFixed(1)}S`);
+        visual.respawnBadge.setText(`RESPAWN ${(player.respawnMs / 1000).toFixed(1)}S`);
       }
 
       const labelText = `${player.name} [${player.score}]`;
       if (visual.nameText.text !== labelText) {
         visual.nameText.setText(labelText);
-        const tagW = Math.max(58, visual.nameText.width + 14);
+        const tagW = Math.max(60, visual.nameText.width + 14);
         visual.nameBg.setSize(tagW, 21);
         visual.nameAccent.setSize(tagW, 3);
         visual.hpBg.setSize(tagW, 4);
@@ -314,7 +300,7 @@ export class ArenaScene extends Phaser.Scene {
       const barMaxW = visual.hpBg.width;
       visual.hpFill.setSize(Math.max(0, barMaxW * hpRatio), 4);
       visual.hpFill.setX(-barMaxW / 2 + (barMaxW * hpRatio) / 2);
-      visual.hpFill.setFillStyle(hpRatio <= 0.35 ? 0xff6400 : 0x3ce582, 1);
+      visual.hpFill.setFillStyle(hpRatio <= 0.35 ? 0xff5c35 : 0x22d3ee, 1);
     }
 
     for (const [playerId, visual] of this.visuals.entries()) {
@@ -334,7 +320,7 @@ export class ArenaScene extends Phaser.Scene {
       if (!pv) {
         const colorNum = hexToColorNumber(proj.colorHex);
         const container = this.add.container(proj.x, proj.y).setDepth(12);
-        const halo = this.add.circle(0, 0, proj.radius + 4, colorNum, 0.32);
+        const halo = this.add.circle(0, 0, proj.radius + 5, 0x22d3ee, 0.36);
         const core = this.add.circle(0, 0, proj.radius, 0xffffff, 1);
         core.setStrokeStyle(2, colorNum, 1);
         container.add([halo, core]);
@@ -356,7 +342,7 @@ export class ArenaScene extends Phaser.Scene {
 
     for (const [projId, pv] of this.projectileVisuals.entries()) {
       if (!activeProjIds.has(projId)) {
-        this.spawnBurst(pv.container.x, pv.container.y, 0xff6400, 4);
+        this.spawnBurst(pv.container.x, pv.container.y, 0xff5c35, 4);
         pv.container.destroy(true);
         this.projectileVisuals.delete(projId);
       }
@@ -367,18 +353,18 @@ export class ArenaScene extends Phaser.Scene {
     const colorNum = hexToColorNumber(player.colorHex);
     const container = this.add.container(player.x, player.y);
 
-    const shadow = this.add.circle(0, 0, PLAYER_RADIUS + 5, colorNum, 0.22);
-    const shieldRing = this.add.circle(0, 0, PLAYER_RADIUS + 7, 0xffe14d, 0.14);
-    shieldRing.setStrokeStyle(2, 0xffe14d, 0.85);
+    const halo = this.add.circle(0, 0, PLAYER_RADIUS + 7, colorNum, 0.22);
+    const shieldRing = this.add.circle(0, 0, PLAYER_RADIUS + 9, 0x22d3ee, 0.16);
+    shieldRing.setStrokeStyle(2, 0x22d3ee, 0.92);
     shieldRing.setVisible(player.invulnMs > 0);
 
-    const barrel = this.add.rectangle(PLAYER_RADIUS - 2, 0, 14, 7, 0xf2eae1, 1);
-    barrel.setStrokeStyle(1.5, 0x141518, 1);
+    const barrel = this.add.rectangle(PLAYER_RADIUS - 2, 0, 15, 7, 0xffffff, 1);
+    barrel.setStrokeStyle(1.5, 0x090c14, 1);
     barrel.setOrigin(0, 0.5);
     barrel.setRotation(player.angle);
 
     const body = this.add.circle(0, 0, PLAYER_RADIUS, colorNum, 1);
-    body.setStrokeStyle(2.5, 0xf2eae1, 0.95);
+    body.setStrokeStyle(2.5, 0xffffff, 0.95);
 
     const visor = this.add.triangle(
       0,
@@ -389,50 +375,50 @@ export class ArenaScene extends Phaser.Scene {
       -7,
       3,
       7,
-      0x141518,
+      0x090c14,
       0.92
     );
     visor.setRotation(player.angle);
 
     const initialLabel = `${player.name} [${player.score}]`;
     const nameText = this.add.text(0, -(PLAYER_RADIUS + 22), initialLabel, {
-      fontFamily: '"Plus Jakarta Sans", sans-serif',
-      fontSize: '12px',
+      fontFamily: '"JetBrains Mono", monospace',
+      fontSize: '11px',
       fontStyle: 'bold',
       color: '#FFFFFF',
     });
     nameText.setOrigin(0.5, 0.5);
 
-    const tagW = Math.max(58, nameText.width + 14);
-    const nameBg = this.add.rectangle(0, -(PLAYER_RADIUS + 22), tagW, 21, 0x111215, 0.92);
+    const tagW = Math.max(60, nameText.width + 14);
+    const nameBg = this.add.rectangle(0, -(PLAYER_RADIUS + 22), tagW, 21, 0x090c14, 0.92);
     const nameAccent = this.add.rectangle(0, -(PLAYER_RADIUS + 10.5), tagW, 3, colorNum, 1);
-    const hpBg = this.add.rectangle(0, -(PLAYER_RADIUS + 7), tagW, 4, 0x111215, 0.9);
-    const hpFill = this.add.rectangle(0, -(PLAYER_RADIUS + 7), tagW, 4, 0x3ce582, 1);
+    const hpBg = this.add.rectangle(0, -(PLAYER_RADIUS + 7), tagW, 4, 0x1b2236, 0.95);
+    const hpFill = this.add.rectangle(0, -(PLAYER_RADIUS + 7), tagW, 4, 0x22d3ee, 1);
 
     const offlineBadge = this.add.text(0, PLAYER_RADIUS + 16, 'OFFLINE', {
-      fontFamily: '"IBM Plex Mono", monospace',
+      fontFamily: '"JetBrains Mono", monospace',
       fontSize: '10px',
       fontStyle: 'bold',
       color: '#FFFFFF',
-      backgroundColor: '#FF6400',
-      padding: { x: 5, y: 2 },
+      backgroundColor: '#FF5C35',
+      padding: { x: 6, y: 2 },
     });
     offlineBadge.setOrigin(0.5, 0.5);
     offlineBadge.setVisible(!player.connected);
 
     const respawnBadge = this.add.text(0, PLAYER_RADIUS + 16, 'RESP', {
-      fontFamily: '"IBM Plex Mono", monospace',
+      fontFamily: '"JetBrains Mono", monospace',
       fontSize: '10px',
       fontStyle: 'bold',
-      color: '#141518',
-      backgroundColor: '#FFE14D',
-      padding: { x: 5, y: 2 },
+      color: '#090C14',
+      backgroundColor: '#22D3EE',
+      padding: { x: 6, y: 2 },
     });
     respawnBadge.setOrigin(0.5, 0.5);
     respawnBadge.setVisible(false);
 
     container.add([
-      shadow,
+      halo,
       shieldRing,
       barrel,
       body,
@@ -449,7 +435,7 @@ export class ArenaScene extends Phaser.Scene {
 
     return {
       container,
-      shadow,
+      halo,
       shieldRing,
       body,
       barrel,
@@ -480,10 +466,10 @@ export class ArenaScene extends Phaser.Scene {
     const lerpAlpha = 1 - Math.exp(-32 * dt);
 
     this.boilElapsed += dt;
-    this.doodleProps.forEach((prop, idx) => {
+    this.cornerProps.forEach((prop, idx) => {
       if (prop instanceof Phaser.GameObjects.Rectangle) {
-        prop.setRotation(this.boilElapsed * 0.8 + idx * 0.7);
-        prop.setScale(1 + 0.08 * Math.sin(this.boilElapsed * 2.4 + idx * 0.9));
+        prop.setRotation(this.boilElapsed * 0.8 + idx * 0.8);
+        prop.setScale(1 + 0.1 * Math.sin(this.boilElapsed * 2.5 + idx));
       }
     });
 
@@ -509,20 +495,18 @@ export class ArenaScene extends Phaser.Scene {
         visual.trailTimer += deltaMs;
         if (visual.trailTimer >= 65) {
           visual.trailTimer = 0;
-          const stamp = this.add.rectangle(
+          const stamp = this.add.circle(
             visual.container.x,
             visual.container.y,
-            10,
-            10,
+            5,
             visual.colorNum,
-            0.75
+            0.55
           );
           stamp.setDepth(4);
           this.tweens.add({
             targets: stamp,
             alpha: 0,
             scale: 0.25,
-            angle: 45,
             duration: 240,
             onComplete: () => stamp.destroy(),
           });

@@ -3,7 +3,6 @@ import {
   ARENA_HEIGHT,
   ARENA_PADDING,
   ARENA_WIDTH,
-  DEFAULT_GAME_ID,
   INPUT_STALE_MS,
   PLAYER_RADIUS,
   PLAYER_SPEED,
@@ -16,8 +15,15 @@ import type { PlayerActionKind } from '../../shared/events/index.js';
 import { getArenaObstacles, getModeRules } from '../../shared/game/layouts.js';
 import { getSpawnPoint } from '../../shared/game/spawns.js';
 import type { InternalPlayer, PlayerRegistry } from '../players/PlayerRegistry.js';
+import {
+  clamp,
+  resolveCircleVsRect,
+  type GameSimulation,
+  type SimulationStepResult,
+} from './types.js';
 
 export { getSpawnPoint };
+export type { SimulationStepResult };
 
 interface InternalProjectile extends ProjectilePublicState {
   ttlMs: number;
@@ -25,62 +31,7 @@ interface InternalProjectile extends ProjectilePublicState {
   initialBounces: number;
 }
 
-export interface SimulationStepResult {
-  matchEnded: boolean;
-  combatChanged: boolean;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function resolveCircleVsObstacle(
-  entity: { x: number; y: number },
-  radius: number,
-  rect: ArenaObstacle
-): 'x' | 'y' | null {
-  const closestX = clamp(entity.x, rect.x, rect.x + rect.w);
-  const closestY = clamp(entity.y, rect.y, rect.y + rect.h);
-  const dx = entity.x - closestX;
-  const dy = entity.y - closestY;
-  const distSq = dx * dx + dy * dy;
-
-  if (distSq >= radius * radius) return null;
-
-  if (distSq > 0.0001) {
-    const dist = Math.sqrt(distSq);
-    const overlap = radius - dist;
-    const nx = dx / dist;
-    const ny = dy / dist;
-    entity.x += nx * overlap;
-    entity.y += ny * overlap;
-    return Math.abs(nx) >= Math.abs(ny) ? 'x' : 'y';
-  }
-
-  // Center is inside obstacle rect: push out along nearest edge
-  const leftPen = entity.x - rect.x;
-  const rightPen = rect.x + rect.w - entity.x;
-  const topPen = entity.y - rect.y;
-  const bottomPen = rect.y + rect.h - entity.y;
-  const minPen = Math.min(leftPen, rightPen, topPen, bottomPen);
-
-  if (minPen === leftPen) {
-    entity.x = rect.x - radius;
-    return 'x';
-  }
-  if (minPen === rightPen) {
-    entity.x = rect.x + rect.w + radius;
-    return 'x';
-  }
-  if (minPen === topPen) {
-    entity.y = rect.y - radius;
-    return 'y';
-  }
-  entity.y = rect.y + rect.h + radius;
-  return 'y';
-}
-
-export class ArenaSimulation {
+export class ArenaSimulation implements GameSimulation {
   private readonly registry: PlayerRegistry;
   private gameId: GameId;
   private obstacles: ArenaObstacle[];
@@ -91,7 +42,7 @@ export class ArenaSimulation {
   private winnerId: string | null = null;
   private winnerName: string | null = null;
 
-  constructor(registry: PlayerRegistry, gameId: GameId = DEFAULT_GAME_ID) {
+  constructor(registry: PlayerRegistry, gameId: GameId = 'mega-arena') {
     this.registry = registry;
     this.gameId = gameId;
     this.obstacles = getArenaObstacles(gameId);
@@ -167,7 +118,7 @@ export class ArenaSimulation {
 
     const rules = getModeRules(this.gameId);
 
-    if (action === 'fire') {
+    if (action === 'fire' || action === 'attack') {
       if (player.fireCooldownMs > 0 || player.ammo <= 0) return false;
       player.ammo -= 1;
       player.fireCooldownMs = rules.fireCooldownMs;
@@ -191,9 +142,8 @@ export class ArenaSimulation {
         ageMs: 0,
       };
 
-      // Handle point-blank firing into an obstacle cleanly
       for (const obs of this.obstacles) {
-        const axis = resolveCircleVsObstacle(proj, proj.radius, obs);
+        const axis = resolveCircleVsRect(proj, proj.radius, obs);
         if (axis) {
           if (proj.bouncesLeft <= 0) return true;
           proj.bouncesLeft -= 1;
@@ -241,6 +191,7 @@ export class ArenaSimulation {
       player.inputDx = 0;
       player.inputDy = 0;
       player.lastActionSeq = -1;
+      player.botDecisionMs = 0;
     }
   }
 
@@ -266,6 +217,50 @@ export class ArenaSimulation {
       }
     }
     return false;
+  }
+
+  private stepBotAi(bot: InternalPlayer, dtMs: number, allPlayers: InternalPlayer[]): void {
+    bot.botDecisionMs -= dtMs;
+    const enemies = allPlayers.filter((p) => p.id !== bot.id && p.alive && p.connected);
+    if (enemies.length === 0) {
+      bot.inputDx = 0;
+      bot.inputDy = 0;
+      return;
+    }
+
+    let nearest = enemies[0]!;
+    let bestDist = Math.hypot(nearest.x - bot.x, nearest.y - bot.y);
+    for (let i = 1; i < enemies.length; i++) {
+      const candidate = enemies[i]!;
+      const d = Math.hypot(candidate.x - bot.x, candidate.y - bot.y);
+      if (d < bestDist) {
+        bestDist = d;
+        nearest = candidate;
+      }
+    }
+
+    const tx = nearest.x - bot.x;
+    const ty = nearest.y - bot.y;
+    const angle = Math.atan2(ty, tx);
+
+    if (bot.botDecisionMs <= 0) {
+      bot.botDecisionMs = 150 + Math.random() * 140;
+      const strafe = Math.sin(this.elapsedMatchMs * 0.002 + bot.slotIndex) * 0.65;
+      const desired = bestDist > 260 ? 0.85 : bestDist < 140 ? -0.75 : 0.15;
+      const dx = Math.cos(angle) * desired - Math.sin(angle) * strafe;
+      const dy = Math.sin(angle) * desired + Math.cos(angle) * strafe;
+      const mag = Math.hypot(dx, dy) || 1;
+      bot.inputDx = dx / mag;
+      bot.inputDy = dy / mag;
+      bot.lastInputReceivedAt = Date.now();
+    }
+
+    if (bestDist < 520 && bot.fireCooldownMs <= 0 && bot.ammo > 0 && Math.random() < 0.18) {
+      bot.angle = angle;
+      this.triggerAction(bot.id, 'fire', bot.lastActionSeq + 1);
+    } else if (bestDist < 120 && bot.dashCooldownMs <= 0 && Math.random() < 0.08) {
+      this.triggerAction(bot.id, 'dash', bot.lastActionSeq + 1);
+    }
   }
 
   step(phase: RoomPhase, dtSeconds: number, now: number = Date.now()): SimulationStepResult {
@@ -297,9 +292,10 @@ export class ArenaSimulation {
       );
     }
 
+    const allInternal = Array.from(this.registry.getAllInternal());
     const alivePlayers: InternalPlayer[] = [];
 
-    for (const player of this.registry.getAllInternal()) {
+    for (const player of allInternal) {
       if (!player.connected) {
         player.vx = 0;
         player.vy = 0;
@@ -313,7 +309,6 @@ export class ArenaSimulation {
         player.ringHitCooldownMs = Math.max(0, player.ringHitCooldownMs - dtMs);
       }
 
-      // Ammo recharge
       if (player.ammo < player.maxAmmo) {
         player.ammoRegenTimerMs += dtMs;
         if (player.ammoRegenTimerMs >= rules.ammoRegenMs) {
@@ -325,7 +320,6 @@ export class ArenaSimulation {
         player.ammoRegenTimerMs = 0;
       }
 
-      // Respawn timer
       if (!player.alive) {
         player.vx = 0;
         player.vy = 0;
@@ -345,7 +339,9 @@ export class ArenaSimulation {
         continue;
       }
 
-      if (
+      if (player.isBot) {
+        this.stepBotAi(player, dtMs, allInternal);
+      } else if (
         (player.inputDx !== 0 || player.inputDy !== 0) &&
         now - player.lastInputReceivedAt > INPUT_STALE_MS
       ) {
@@ -370,12 +366,11 @@ export class ArenaSimulation {
       }
 
       for (const obs of this.obstacles) {
-        resolveCircleVsObstacle(player, PLAYER_RADIUS, obs);
+        resolveCircleVsRect(player, PLAYER_RADIUS, obs);
       }
       player.x = clamp(player.x, minX, maxX);
       player.y = clamp(player.y, minY, maxY);
 
-      // Shrinking hazard ring zap (Mega Arena)
       if (this.ringInset > 0 && player.invulnMs <= 0 && player.ringHitCooldownMs <= 0) {
         const ringMinX = minX + this.ringInset;
         const ringMaxX = maxX - this.ringInset;
@@ -402,7 +397,6 @@ export class ArenaSimulation {
       alivePlayers.push(player);
     }
 
-    // Player-vs-player collision & dash knockback
     for (let i = 0; i < alivePlayers.length; i++) {
       const a = alivePlayers[i]!;
       for (let j = i + 1; j < alivePlayers.length; j++) {
@@ -430,7 +424,6 @@ export class ArenaSimulation {
       }
     }
 
-    // Sub-stepped projectiles for reliable wall ricochets & hit detection
     const subSteps = 2;
     const subDt = dtSeconds / subSteps;
     const activeProjectiles: InternalProjectile[] = [];
@@ -449,7 +442,6 @@ export class ArenaSimulation {
         proj.x += proj.vx * subDt;
         proj.y += proj.vy * subDt;
 
-        // Outer boundary bounce
         let bouncedWall = false;
         if (proj.x < pMinX) {
           proj.x = pMinX;
@@ -478,9 +470,8 @@ export class ArenaSimulation {
           proj.bouncesLeft -= 1;
         }
 
-        // Obstacle bounce
         for (const obs of this.obstacles) {
-          const axis = resolveCircleVsObstacle(proj, proj.radius, obs);
+          const axis = resolveCircleVsRect(proj, proj.radius, obs);
           if (axis) {
             if (proj.bouncesLeft <= 0) {
               destroyed = true;
@@ -493,11 +484,9 @@ export class ArenaSimulation {
         }
         if (destroyed) break;
 
-        // Player hit check
         for (const target of alivePlayers) {
           if (target.invulnMs > 0) continue;
           const isSelf = target.id === proj.ownerId;
-          // Own shot can only hit self after ricocheting at least once
           if (isSelf && proj.bouncesLeft === proj.initialBounces) continue;
 
           const hitR = PLAYER_RADIUS + proj.radius;

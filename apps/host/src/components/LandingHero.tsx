@@ -1,51 +1,113 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
+import gsap from 'gsap';
+import { motion } from 'motion/react';
 import { GAME_CATALOG, type GameId } from '../../../../shared/types/index.js';
 import {
-  HardwareVents,
-  PlayBitDpadLogo,
-  SketchCurvedArrow,
-  SketchSparkles,
-  SketchSquiggle,
-  SpeakerMatrix,
-} from './Doodles.js';
+  AnimatedConnectBeam,
+  BorderBeam,
+  NumberTicker,
+  PrismShaderCanvas,
+  SparklesPrism,
+  TiltedCard,
+} from '../../../shared/ui/ViralPrimitives.js';
+import { SpatialGridHorizon } from './Doodles.js';
 
 interface LandingHeroProps {
   onLaunchGames: (preselectGameId?: GameId) => void;
 }
 
-interface TrailDot {
+interface MiniBolt {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  bounces: number;
+}
+
+interface MiniSpark {
   id: number;
   x: number;
   y: number;
 }
 
+const FEATURED_HERO_IDS: readonly GameId[] = [
+  'vice-kombat',
+  'rooftop-smash',
+  'syndicate-raid',
+  'mega-arena',
+];
+
 export function LandingHero({ onLaunchGames }: LandingHeroProps) {
-  const flowSectionRef = useRef<HTMLElement | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
+  const heroStackRef = useRef<HTMLDivElement | null>(null);
   const padRef = useRef<HTMLDivElement | null>(null);
   const activePointerRef = useRef<number | null>(null);
-  const trailCounterRef = useRef(0);
+  const idCounterRef = useRef(0);
 
-  // Interactive mini-playground state (auto-orbits smoothly when user is not dragging)
   const [isDragging, setIsDragging] = useState(false);
-  const [stickVec, setStickVec] = useState<{ dx: number; dy: number }>({ dx: 0.55, dy: -0.35 });
-  const [avatarPos, setAvatarPos] = useState<{ x: number; y: number }>({ x: 52, y: 48 });
-  const [trails, setTrails] = useState<TrailDot[]>([]);
-  const [previewGameId, setPreviewGameId] = useState<GameId>('quad-clash');
+  const [stickVec, setStickVec] = useState<{ dx: number; dy: number }>({ dx: 0.72, dy: -0.26 });
+  const [avatarPos, setAvatarPos] = useState<{ x: number; y: number; angle: number }>({
+    x: 42,
+    y: 54,
+    angle: -0.35,
+  });
+  const [bolts, setBolts] = useState<MiniBolt[]>([]);
+  const [sparks, setSparks] = useState<MiniSpark[]>([]);
+  const [scoreCount, setScoreCount] = useState(1240);
+  const [mouseRatio, setMouseRatio] = useState<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+  const [parallax, setParallax] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [focusGameId, setFocusGameId] = useState<GameId>('vice-kombat');
 
   const stickVecRef = useRef(stickVec);
   stickVecRef.current = stickVec;
   const isDraggingRef = useRef(isDragging);
   isDraggingRef.current = isDragging;
+  const avatarPosRef = useRef(avatarPos);
+  avatarPosRef.current = avatarPos;
 
-  // Live synced simulation loop driving both the hero diorama and interactive playground
+  useEffect(() => {
+    const ctx = gsap.context(() => {
+      gsap.from('.gsap-stage-in', {
+        y: 20,
+        opacity: 0,
+        duration: 0.58,
+        stagger: 0.075,
+        ease: 'power3.out',
+        clearProps: 'transform,opacity',
+      });
+    }, heroStackRef);
+    return () => ctx.revert();
+  }, []);
+
+  const fireDemoBolt = useCallback(() => {
+    const pos = avatarPosRef.current;
+    const id = ++idCounterRef.current;
+    const speed = 82;
+    setBolts((prev) => [
+      ...prev.slice(-9),
+      {
+        id,
+        x: pos.x + Math.cos(pos.angle) * 5,
+        y: pos.y + Math.sin(pos.angle) * 5,
+        vx: Math.cos(pos.angle) * speed,
+        vy: Math.sin(pos.angle) * speed,
+        bounces: 2,
+      },
+    ]);
+    setScoreCount((c) => c + 125);
+  }, []);
+
+  // Interactive physics simulation inside hero viewport (bounces off outer walls + inner prism pillars)
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
     let elapsed = 0;
-    let trailAcc = 0;
-    let posX = 50;
-    let posY = 50;
+    let autoFireTimer = 0;
+    let posX = 42;
+    let posY = 54;
+    let angle = -0.35;
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -56,22 +118,72 @@ export function LandingHero({ onLaunchGames }: LandingHeroProps) {
       let vy = stickVecRef.current.dy;
 
       if (!isDraggingRef.current) {
-        // Smooth figure-8 autopilot so the thumbstick and screen avatar animate together
-        vx = Math.cos(elapsed * 1.45) * 0.78;
-        vy = Math.sin(elapsed * 2.9) * 0.62;
+        vx = Math.cos(elapsed * 1.15) * 0.84;
+        vy = Math.sin(elapsed * 1.8) * 0.64;
         setStickVec({ dx: vx, dy: vy });
       }
 
-      posX = Math.max(14, Math.min(86, posX + vx * 34 * dt));
-      posY = Math.max(18, Math.min(82, posY + vy * 34 * dt));
-      setAvatarPos({ x: posX, y: posY });
-
-      trailAcc += dt;
-      if (trailAcc >= 0.09 && Math.hypot(vx, vy) > 0.15) {
-        trailAcc = 0;
-        const id = ++trailCounterRef.current;
-        setTrails((prev) => [...prev.slice(-7), { id, x: posX, y: posY }]);
+      if (Math.hypot(vx, vy) > 0.1) {
+        angle = Math.atan2(vy, vx);
       }
+
+      posX = Math.max(12, Math.min(88, posX + vx * 32 * dt));
+      posY = Math.max(16, Math.min(84, posY + vy * 32 * dt));
+      const nextAvatar = { x: posX, y: posY, angle };
+      avatarPosRef.current = nextAvatar;
+      setAvatarPos(nextAvatar);
+
+      autoFireTimer += dt;
+      if (!isDraggingRef.current && autoFireTimer >= 0.85) {
+        autoFireTimer = 0;
+        const id = ++idCounterRef.current;
+        setBolts((prev) => [
+          ...prev.slice(-7),
+          {
+            id,
+            x: posX + Math.cos(angle) * 5,
+            y: posY + Math.sin(angle) * 5,
+            vx: Math.cos(angle) * 78,
+            vy: Math.sin(angle) * 78,
+            bounces: 2,
+          },
+        ]);
+      }
+
+      setBolts((prev) => {
+        if (prev.length === 0) return prev;
+        const nextBolts: MiniBolt[] = [];
+        for (const b of prev) {
+          let nx = b.x + b.vx * dt;
+          let ny = b.y + b.vy * dt;
+          let nvx = b.vx;
+          let nvy = b.vy;
+          let bounces = b.bounces;
+          let bounced = false;
+
+          if (nx < 6 || nx > 94) {
+            nx = nx < 6 ? 6 : 94;
+            nvx = -nvx;
+            bounced = true;
+          }
+          if (ny < 8 || ny > 92) {
+            ny = ny < 8 ? 8 : 92;
+            nvy = -nvy;
+            bounced = true;
+          }
+
+          if (bounced) {
+            if (bounces <= 0) {
+              const sid = ++idCounterRef.current;
+              setSparks((s) => [...s.slice(-6), { id: sid, x: nx, y: ny }]);
+              continue;
+            }
+            bounces -= 1;
+          }
+          nextBolts.push({ ...b, x: nx, y: ny, vx: nvx, vy: nvy, bounces });
+        }
+        return nextBolts;
+      });
 
       rafId = requestAnimationFrame(tick);
     };
@@ -79,6 +191,16 @@ export function LandingHero({ onLaunchGames }: LandingHeroProps) {
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, []);
+
+  const handleStageMouseMove = (e: React.MouseEvent<HTMLElement>) => {
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const rx = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const ry = (e.clientY - rect.top) / Math.max(1, rect.height);
+    setMouseRatio({ x: rx, y: ry });
+    setParallax({ x: (rx - 0.5) * 14, y: (ry - 0.5) * 10 });
+  };
 
   const updateStickFromPointer = useCallback((clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -123,345 +245,220 @@ export function LandingHero({ onLaunchGames }: LandingHeroProps) {
     setStickVec({ dx: 0, dy: 0 });
   };
 
-  const scrollToFlow = () => {
-    flowSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+  const quickModes = useMemo(
+    () =>
+      FEATURED_HERO_IDS.map((id) => GAME_CATALOG.find((g) => g.id === id)).filter(
+        (g): g is NonNullable<typeof g> => Boolean(g)
+      ),
+    []
+  );
 
-  const activePreviewGame =
-    GAME_CATALOG.find((g) => g.id === previewGameId) ?? GAME_CATALOG[1]!;
-
-  const avatarAngleDeg = (Math.atan2(stickVec.dy, stickVec.dx) * 180) / Math.PI;
+  const focusedGame = useMemo(
+    () => GAME_CATALOG.find((g) => g.id === focusGameId) ?? quickModes[0]!,
+    [quickModes, focusGameId]
+  );
 
   return (
-    <main className="landing-stage" data-testid="landing-hero-page">
-      {/* SECTION 1: FULL-VIEWPORT PLAYBIT × CAMPUS HERO */}
-      <section className="landing-hero-viewport">
-        <div className="landing-col-left">
-          <div className="hero-tag-row">
-            <span className="pb-year-tag">/ 2026 • LOCAL WI-FI PARTY</span>
-            <span className="campus-sticker campus-sticker-mint">ZERO DOWNLOAD</span>
+    <main
+      ref={stageRef}
+      className="pa-hero-stage"
+      onMouseMove={handleStageMouseMove}
+      data-testid="landing-hero-page"
+    >
+      {/* LAYER 0: Real OGL Prism WebGL Fluid Backdrop + Spatial Grid */}
+      <PrismShaderCanvas mouseRatio={mouseRatio} />
+      <div
+        className="pa-horizon-parallax"
+        style={{
+          transform: `translate3d(${-parallax.x}px, ${-parallax.y}px, 0) scale(1.03)`,
+        }}
+        aria-hidden="true"
+      >
+        <SpatialGridHorizon />
+      </div>
+
+      {/* LAYER 1: Dual Spatial Showcase Stage (Zero SaaS Paragraphs, Instant Visual Clarity) */}
+      <section className="pa-hero-grid">
+        {/* LEFT COLUMN */}
+        <div ref={heroStackRef} className="pa-hero-left">
+          <div className="pa-eyebrow-pill gsap-stage-in">
+            <span className="pa-pulse-dot" />
+            <span>WI-FI COUCH CONSOLE • ZERO APP INSTALL • 2–16 PHONES</span>
           </div>
 
-          <h2 className="landing-headline">
-            SCAN ONE QR
-            <span className="indent-1">TURN PHONES INTO</span>
-            <span className="indent-2">CONTROLLERS</span>
+          <h2 className="pa-hero-headline gsap-stage-in">
+            <span className="pa-line-top">ONE DISPLAY.</span>
+            <SparklesPrism>
+              <span className="pa-line-accent">EVERY PHONE.</span>
+            </SparklesPrism>
           </h2>
 
-          <SketchSquiggle width={205} color="#FF6400" />
+          {/* Visual 3-Step Flow Diagram */}
+          <div className="gsap-stage-in" style={{ width: '100%' }}>
+            <AnimatedConnectBeam />
+          </div>
 
-          <div className="landing-cta-row">
-            <button
+          <div className="pa-hero-cta-row gsap-stage-in">
+            <motion.button
               type="button"
-              className="btn-chamfer btn-chamfer-orange landing-cta-main"
+              whileHover={{ scale: 1.03, y: -2 }}
+              whileTap={{ scale: 0.97 }}
+              className="pa-btn pa-btn-ceramic pa-btn-xl"
               onClick={() => onLaunchGames()}
               data-testid="hero-start-btn"
             >
-              PLAY NOW
-            </button>
-            <button
-              type="button"
-              className="btn-chamfer btn-chamfer-white"
-              onClick={scrollToFlow}
-            >
-              SEE IT WORK ↓
-            </button>
+              <span>CHOOSE A MODE</span>
+              <span className="pa-btn-arrow">→</span>
+            </motion.button>
           </div>
 
-          <div className="landing-big-word-left" aria-hidden="true">
-            PLAY
+          {/* 4-Card Quick-Launch Dock */}
+          <div className="pa-quick-dock gsap-stage-in">
+            <div className="pa-quick-head">
+              <span>INSTANT MODES</span>
+              <span className="pa-quick-meta">
+                {focusedGame.name.toUpperCase()} · {focusedGame.tickRate}HZ · {focusedGame.maxPlayers}P
+              </span>
+            </div>
+            <div className="pa-quick-grid">
+              {quickModes.map((g, idx) => {
+                const active = focusGameId === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`pa-quick-tile ${active ? 'active' : ''}`}
+                    style={{ '--tile-accent': g.accentColor } as React.CSSProperties}
+                    onMouseEnter={() => setFocusGameId(g.id)}
+                    onClick={() => onLaunchGames(g.id)}
+                  >
+                    <span className="pa-tile-idx">0{idx + 1}</span>
+                    <span className="pa-tile-cap">{g.maxPlayers}P</span>
+                    <span className="pa-tile-name">{g.name}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* CENTERPIECE: LIVE ANIMATED LAPTOP ARENA + SYNCED PHONES DIORAMA */}
-        <div className="hero-diorama" aria-label="Animated preview showing phones controlling the shared arena">
-          {/* Animated SVG Wi-Fi Signal Beams linking Left QR Phone & Right Controller Phone to Center Screen */}
-          <svg className="diorama-signals" viewBox="0 0 600 420" fill="none" aria-hidden="true">
-            <path
-              d="M110 210 C155 150, 200 155, 240 190"
-              stroke="#FF6400"
-              strokeWidth="2.5"
-              strokeDasharray="6 6"
-              className="signal-flow-path"
-            />
-            <path
-              d="M490 235 C445 190, 410 190, 365 215"
-              stroke="#FFE14D"
-              strokeWidth="2.8"
-              strokeDasharray="6 6"
-              className="signal-flow-path signal-flow-fast"
-            />
-            <circle cx="240" cy="190" r="5" fill="#FF6400" className="signal-node-pulse" />
-            <circle cx="365" cy="215" r="5" fill="#FFE14D" className="signal-node-pulse" />
-          </svg>
-
-          {/* Left Orbit Card: Smartphone Scanning QR */}
-          <div className="diorama-qr-phone">
-            <span className="campus-sticker diorama-scan-sticker">01. SCAN</span>
-            <div className="diorama-phone-screen">
-              <div className="diorama-qr-box">
-                <div className="diorama-qr-squares" />
-                <div className="diorama-scan-laser" />
+        {/* RIGHT COLUMN: Tilted Spatial Live Console Screen + Floating Telemetry + Ceramic Phone Rig */}
+        <div
+          className="pa-spatial-rig"
+          style={{
+            transform: `translate3d(${parallax.x * 0.3}px, ${parallax.y * 0.3}px, 0)`,
+          }}
+        >
+          <TiltedCard className="pa-monitor-card" maxTilt={4} glareColor="rgba(34, 211, 238, 0.16)">
+            <BorderBeam colorFrom="#22D3EE" colorTo="#FF5C35" durationSec={6.5} />
+            <div className="pa-monitor-chrome">
+              <div className="pa-chrome-left">
+                <span className="pa-rec-dot" />
+                <span>LIVE ARENA PREVIEW // 60HZ</span>
               </div>
-              <div className="diorama-pair-badge">
-                <span className="dot" />
-                <span>PAIRED • 0.2S</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Centerpiece: PlayBit Console / Shared Screen Arena */}
-          <div className="diorama-console-shell">
-            <div className="diorama-console-top">
-              <PlayBitDpadLogo size={20} />
-              <span className="diorama-console-name">SHARED SCREEN • 35HZ</span>
-              <span className="qr-lcd-dot" />
+              <span className="pa-chrome-right">TEST THE VIRTUAL RIG</span>
             </div>
 
-            <div className="diorama-lcd-screen">
-              <div className="diorama-lcd-grid" />
-              <div className="diorama-court-ring" />
-              <span className="diorama-lcd-stamp">LIVE ARENA // 16P MAX</span>
+            <div className="pa-sim-viewport">
+              <div className="pa-sim-grid" />
+              <div className="pa-sim-ring" />
+              <div className="pa-sim-pillar p1" />
+              <div className="pa-sim-pillar p2" />
 
-              {/* Trailing pixels for Hero Player */}
-              {trails.map((t, idx) => (
+              {sparks.map((s) => (
                 <span
-                  key={t.id}
-                  className="diorama-trail-pip"
+                  key={s.id}
+                  className="pa-sim-spark"
+                  style={{ left: `${s.x}%`, top: `${s.y}%` }}
+                />
+              ))}
+
+              {bolts.map((b) => (
+                <span
+                  key={b.id}
+                  className="pa-sim-bolt"
                   style={{
-                    left: `${t.x}%`,
-                    top: `${t.y}%`,
-                    opacity: (idx + 1) / (trails.length + 2),
-                    transform: `translate(-50%, -50%) scale(${0.4 + idx * 0.08})`,
+                    left: `${b.x}%`,
+                    top: `${b.y}%`,
+                    transform: `translate(-50%, -50%) rotate(${(Math.atan2(b.vy, b.vx) * 180) / Math.PI}deg)`,
                   }}
                 />
               ))}
 
-              {/* Hero Controlled Player (synced directly to right-side handheld thumbstick!) */}
               <div
-                className="diorama-player-orb hero-orb"
-                style={{
-                  left: `${avatarPos.x}%`,
-                  top: `${avatarPos.y}%`,
-                }}
+                className="pa-sim-orb you"
+                style={{ left: `${avatarPos.x}%`, top: `${avatarPos.y}%` }}
               >
-                <span className="diorama-player-tag">YOU</span>
+                <span className="pa-orb-tag">YOU</span>
                 <span
-                  className="diorama-player-visor"
-                  style={{ transform: `rotate(${avatarAngleDeg}deg)` }}
+                  className="pa-orb-barrel"
+                  style={{ transform: `rotate(${(avatarPos.angle * 180) / Math.PI}deg)` }}
                 />
               </div>
 
-              {/* Rival Autonomous Orbiting Players */}
-              <div className="diorama-player-orb rival-orb-1">
-                <span className="diorama-player-tag">NOVA</span>
+              <div className="pa-sim-orb rival-1">
+                <span className="pa-orb-tag">P2</span>
               </div>
-              <div className="diorama-player-orb rival-orb-2">
-                <span className="diorama-player-tag">ACE</span>
+              <div className="pa-sim-orb rival-2">
+                <span className="pa-orb-tag">P3</span>
               </div>
             </div>
+          </TiltedCard>
 
-            <div className="diorama-console-bottom">
-              <HardwareVents />
-              <div className="diorama-ab-buttons" aria-hidden="true">
-                <span />
-                <span />
-              </div>
-              <SpeakerMatrix rows={3} cols={5} />
+          {/* Bottom-Left Floating Telemetry Card */}
+          <div className="pa-float-telemetry" aria-hidden="true">
+            <div className="pa-telemetry-top">
+              <span className="pa-tel-dot" />
+              <span>SYNC TELEMETRY</span>
+            </div>
+            <div className="pa-telemetry-score">
+              <NumberTicker value={scoreCount} /> PTS
+            </div>
+            <div className="pa-telemetry-bars">
+              <span />
+              <span />
+              <span />
+              <span />
             </div>
           </div>
 
-          {/* Right Orbit Card: Live Synced Phone Controller (Interactive!) */}
-          <div className="diorama-handheld-phone">
-            <span className="campus-sticker campus-sticker-mint diorama-ctrl-sticker">
-              {isDragging ? 'LIVE!' : '02. DRAG ME'}
-            </span>
-            <div className="diorama-handheld-face">
-              <div className="diorama-handheld-hud">
-                <span className="diorama-led-dot" />
-                <span>CONTROLLER</span>
-              </div>
+          {/* Bottom-Right Porcelain Ceramic Interactive Phone Rig */}
+          <div className="pa-ceramic-handset">
+            <BorderBeam colorFrom="#818CF8" colorTo="#22D3EE" durationSec={5} />
+            <div className="pa-handset-head">
+              <span>{isDragging ? '● LIVE STEERING' : 'PHONE HANDSET'}</span>
+              <span className="pa-qr-badge">QR SYNCED</span>
+            </div>
 
+            <div className="pa-handset-deck">
               <div
                 ref={padRef}
-                className="diorama-mini-pad"
+                className="pa-mini-stick-base"
                 onPointerDown={handlePadPointerDown}
                 onPointerMove={handlePadPointerMove}
                 onPointerUp={handlePadPointerEnd}
                 onPointerCancel={handlePadPointerEnd}
                 data-testid="landing-interactive-stick"
               >
-                <div className="diorama-mini-ring" />
+                <div className="pa-mini-stick-ring" />
                 <div
-                  className={`diorama-mini-knob ${isDragging ? 'active' : ''}`}
+                  className={`pa-mini-stick-knob ${isDragging ? 'active' : ''}`}
                   style={{
-                    transform: `translate3d(${stickVec.dx * 24}px, ${stickVec.dy * 24}px, 0)`,
+                    transform: `translate3d(${stickVec.dx * 22}px, ${stickVec.dy * 22}px, 0)`,
                   }}
                 />
               </div>
 
-              <div className="diorama-handheld-footer">
-                <HardwareVents />
-                <SpeakerMatrix rows={2} cols={4} />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Floating Retro Card + Capacity Wordmark */}
-        <div className="landing-col-right">
-          <div className="floating-arcade-preview" onClick={() => onLaunchGames()}>
-            <SketchSparkles className="preview-float-sparkle" />
-            <div className="preview-arcade-bezel">
-              <div className="preview-sky">
-                <span className="preview-sun" />
-                <span className="preview-cloud p-c1" />
-                <span className="preview-cloud p-c2" />
-              </div>
-              <div className="preview-hud-bar">
-                <span>SQUAD READY</span>
-                <span style={{ color: '#FF6400' }}>♥♥♥</span>
-              </div>
-              <div className="preview-runner" />
-              <div className="preview-ground" />
-            </div>
-            <button type="button" className="preview-pop-arrow" aria-label="Open games">
-              ↗
-            </button>
-          </div>
-
-          <div className="landing-right-caption">
-            <div className="stat-chip-stack">
-              <span className="pill pill-mono">2–16 PLAYERS</span>
-              <span className="pill">ONE WI-FI • ZERO INSTALL</span>
-            </div>
-            <div className="landing-big-word-right" aria-hidden="true">
-              2–16P
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 2: 3-BEAT VISUAL SHOWCASE (INTERACTIVE, MINIMAL TEXT) */}
-      <section className="landing-visual-strip" ref={flowSectionRef}>
-        {/* BEAT 1: Interactive Player Capacity Morph */}
-        <div className="visual-beat-card">
-          <div className="beat-top-row">
-            <span className="pb-year-tag">01 / PICK CAPACITY</span>
-            <SketchCurvedArrow />
-          </div>
-          <h3 className="beat-title">CHOOSE YOUR SQUAD SIZE</h3>
-
-          <div className="beat-mode-tabs">
-            {GAME_CATALOG.map((g) => (
               <button
-                key={g.id}
                 type="button"
-                className={`beat-mode-pill ${previewGameId === g.id ? 'active' : ''}`}
-                onClick={() => setPreviewGameId(g.id)}
+                className="pa-mini-fire-btn"
+                onClick={fireDemoBolt}
+                data-testid="landing-demo-fire-btn"
               >
-                {g.maxPlayers}P
+                FIRE
               </button>
-            ))}
-          </div>
-
-          <div className="beat-lcd-box">
-            <div className="beat-lcd-head">
-              <span>{activePreviewGame.name.toUpperCase()}</span>
-              <span style={{ color: '#FF6400' }}>{activePreviewGame.maxPlayers} SLOTS</span>
-            </div>
-            <div
-              className="beat-spawn-matrix"
-              style={{
-                gridTemplateColumns: `repeat(${
-                  activePreviewGame.maxPlayers <= 4 ? 2 : 4
-                }, auto)`,
-              }}
-            >
-              {Array.from({ length: activePreviewGame.maxPlayers }, (_, idx) => (
-                <span
-                  key={`${activePreviewGame.id}-${idx}`}
-                  className="beat-spawn-node"
-                  style={{
-                    animationDelay: `${idx * 45}ms`,
-                    backgroundColor: idx % 2 === 0 ? '#FF6400' : '#FFE14D',
-                  }}
-                />
-              ))}
             </div>
           </div>
-
-          <button
-            type="button"
-            className="btn-chamfer btn-chamfer-white beat-action-btn"
-            onClick={() => onLaunchGames(activePreviewGame.id)}
-          >
-            OPEN {activePreviewGame.maxPlayers}P MODE →
-          </button>
-        </div>
-
-        {/* BEAT 2: Animated Phone Scan -> Instant Roster */}
-        <div className="visual-beat-card">
-          <div className="beat-top-row">
-            <span className="pb-year-tag">02 / INSTANT JOIN</span>
-            <span className="campus-sticker">NO APP STORE</span>
-          </div>
-          <h3 className="beat-title">CAMERA SCAN TO PLAY</h3>
-
-          <div className="beat-scan-demo">
-            <div className="beat-mini-qr">
-              <div className="diorama-qr-squares" />
-              <div className="diorama-scan-laser" />
-            </div>
-            <div className="beat-roster-cascade">
-              <div className="cascade-chip chip-1">
-                <span className="cascade-dot" style={{ background: '#FF3B6B' }} />
-                <span>NOVA</span>
-                <span className="cascade-badge">ONLINE</span>
-              </div>
-              <div className="cascade-chip chip-2">
-                <span className="cascade-dot" style={{ background: '#00C8F8' }} />
-                <span>ACE</span>
-                <span className="cascade-badge">ONLINE</span>
-              </div>
-              <div className="cascade-chip chip-3">
-                <span className="cascade-dot" style={{ background: '#3CE582' }} />
-                <span>BOLT</span>
-                <span className="cascade-badge">ONLINE</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="beat-hardware-footer">
-            <HardwareVents />
-            <span className="pb-year-tag">AUTO RECONNECT</span>
-            <SpeakerMatrix rows={2} cols={5} />
-          </div>
-        </div>
-
-        {/* BEAT 3: Interactive Launch Pad */}
-        <div className="visual-beat-card beat-card-launch">
-          <div className="beat-top-row">
-            <span className="pb-year-tag">03 / DORM READY</span>
-            <SketchSparkles />
-          </div>
-          <h3 className="beat-title">HOST IT IN ONE CLICK</h3>
-
-          <div className="beat-launch-visual">
-            <div className="launch-radar-ring r1" />
-            <div className="launch-radar-ring r2" />
-            <div className="launch-center-core">
-              <PlayBitDpadLogo size={38} />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="btn-chamfer btn-chamfer-orange beat-action-btn"
-            onClick={() => onLaunchGames()}
-          >
-            CHOOSE A GAME →
-          </button>
         </div>
       </section>
     </main>

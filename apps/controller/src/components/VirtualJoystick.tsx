@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { DoodleJoystickArrows, HardwareVents, SpeakerMatrix } from './Doodles.js';
+import { PrismStickArrows } from './Doodles.js';
 
 interface VirtualJoystickProps {
   accentColor: string;
@@ -151,16 +151,8 @@ export function VirtualJoystick({
       onContextMenu={(e) => e.preventDefault()}
       data-testid="joystick-zone"
     >
-      <div className="joystick-top-hardware">
-        <HardwareVents />
-        <div className="start-select-pills" aria-hidden="true">
-          <span className="pill-decal">SELECT</span>
-          <span className="pill-decal">START</span>
-        </div>
-        <SpeakerMatrix rows={3} cols={5} />
-      </div>
       <div className="joystick-stage">
-        <DoodleJoystickArrows active={isActive} />
+        <PrismStickArrows active={isActive} />
         {isActive && <div className="doodle-stick-pulse" />}
         <div ref={baseRef} className="joystick-base" data-testid="joystick-base">
           <div className="joystick-ring" />
@@ -171,6 +163,7 @@ export function VirtualJoystick({
             data-testid="joystick-knob"
             style={{
               backgroundColor: accentColor,
+              boxShadow: `0 0 24px ${accentColor}88`,
               transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
             }}
           >
@@ -179,7 +172,7 @@ export function VirtualJoystick({
         </div>
       </div>
       <div className="joystick-caption" data-testid="joystick-status">
-        {isActive ? 'ACTIVE • RELEASE TO BRAKE' : 'DRAG THUMBSTICK TO STEER'}
+        {isActive ? '● LIVE STEERING' : 'DRAG STICK TO AIM & MOVE'}
       </div>
     </div>
   );

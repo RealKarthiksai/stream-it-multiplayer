@@ -1,8 +1,27 @@
+import type { CrowdModifierId, KombatFighterId, RaidClassId } from '../game/rosters.js';
+
 export const MAX_PLAYERS = 16;
 export const ROOM_CODE_LENGTH = 6;
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-export type GameId = 'duel-1v1' | 'quad-clash' | 'octo-scramble' | 'mega-arena';
+export type GameId =
+  | 'vice-kombat'
+  | 'rooftop-smash'
+  | 'syndicate-raid'
+  | 'pc-gamepad'
+  | 'duel-1v1'
+  | 'quad-clash'
+  | 'octo-scramble'
+  | 'mega-arena';
+
+export type ModeKind = 'arena' | 'kombat' | 'smash' | 'raid' | 'gamepad';
+
+export type ControllerProfile =
+  | 'arena-shooter'
+  | 'kombat-fighter'
+  | 'smash-brawler'
+  | 'boss-raid'
+  | 'pro-gamepad';
 
 export interface GameDefinition {
   id: GameId;
@@ -12,44 +31,120 @@ export interface GameDefinition {
   maxPlayers: number;
   accentColor: string;
   arenaLabel: string;
+  modeKind: ModeKind;
+  controllerProfile: ControllerProfile;
+  tickRate: number;
+  category: 'big-tier' | 'classic-arena';
 }
 
 export const GAME_CATALOG: readonly GameDefinition[] = [
   {
+    id: 'vice-kombat',
+    name: 'Vice Kombat',
+    tagline:
+      '60Hz 2.5D fighter: 4 unique fighters, directional specials, parries, Overdrive bursts & 8P King-of-the-Hill queue.',
+    badge: '60HZ FIGHTER • 2-8P',
+    maxPlayers: 8,
+    accentColor: '#FF5C35',
+    arenaLabel: 'VICE KOMBAT // 60HZ FIGHT',
+    modeKind: 'kombat',
+    controllerProfile: 'kombat-fighter',
+    tickRate: 60,
+    category: 'big-tier',
+  },
+  {
+    id: 'rooftop-smash',
+    name: 'Rooftop Smash',
+    tagline:
+      '8-player platform brawler: knockback % damage, double jumps, directional recoveries, shields & blast zones.',
+    badge: 'PLATFORM BRAWLER • 8P',
+    maxPlayers: 8,
+    accentColor: '#22D3EE',
+    arenaLabel: 'ROOFTOP SMASH // 60HZ BRAWL',
+    modeKind: 'smash',
+    controllerProfile: 'smash-brawler',
+    tickRate: 60,
+    category: 'big-tier',
+  },
+  {
+    id: 'syndicate-raid',
+    name: 'Syndicate Raid',
+    tagline:
+      'Co-op or 1v7 Boss Raid against El Patrón Mech-Titan! Pick Vanguard, Striker, Medic, Engineer—or hijack the Boss.',
+    badge: 'BOSS RAID • 1-8P',
+    maxPlayers: 8,
+    accentColor: '#818CF8',
+    arenaLabel: 'SYNDICATE RAID // BOSS FIGHT',
+    modeKind: 'raid',
+    controllerProfile: 'boss-raid',
+    tickRate: 60,
+    category: 'big-tier',
+  },
+  {
+    id: 'pc-gamepad',
+    name: 'PC Gamepad Bridge',
+    tagline:
+      'Turn phones into virtual Xbox 360 / 6-button Fightsticks for MK1, Street Fighter 6, Tekken 8, Rocket League & Smash.',
+    badge: 'PC BRIDGE • 8P',
+    maxPlayers: 8,
+    accentColor: '#10B981',
+    arenaLabel: 'PC BRIDGE // VIRTUAL XBOX',
+    modeKind: 'gamepad',
+    controllerProfile: 'pro-gamepad',
+    tickRate: 60,
+    category: 'big-tier',
+  },
+  {
     id: 'duel-1v1',
     name: 'Duel 1v1',
     tagline: 'Ricochet maze duel: 1-hit lasers with 2 wall bounces. First to 5 wins.',
-    badge: 'RICOCHET • 2 PLAYERS',
+    badge: 'RICOCHET 1V1 • 2P',
     maxPlayers: 2,
-    accentColor: '#FF6400',
+    accentColor: '#818CF8',
     arenaLabel: 'DUEL 1V1 // RICOCHET',
+    modeKind: 'arena',
+    controllerProfile: 'arena-shooter',
+    tickRate: 35,
+    category: 'classic-arena',
   },
   {
     id: 'quad-clash',
     name: 'Quad Clash',
     tagline: 'Tactical laser tag across cover pillars. 3 HP, rapid shots & dash.',
-    badge: 'LASER TAG • 4 PLAYERS',
+    badge: 'SQUAD LASER • 4P',
     maxPlayers: 4,
-    accentColor: '#FF8A2B',
+    accentColor: '#22D3EE',
     arenaLabel: 'QUAD CLASH // LASER TAG',
+    modeKind: 'arena',
+    controllerProfile: 'arena-shooter',
+    tickRate: 35,
+    category: 'classic-arena',
   },
   {
     id: 'octo-scramble',
     name: 'Octo Scramble',
     tagline: 'Rebounding plasma discs & speed dashes for 8 players. First to 10.',
-    badge: 'DISC BRAWL • 8 PLAYERS',
+    badge: 'DISC BRAWL • 8P',
     maxPlayers: 8,
-    accentColor: '#1C1C1C',
+    accentColor: '#10B981',
     arenaLabel: 'OCTO SCRAMBLE // DISC BRAWL',
+    modeKind: 'arena',
+    controllerProfile: 'arena-shooter',
+    tickRate: 35,
+    category: 'classic-arena',
   },
   {
     id: 'mega-arena',
     name: 'Mega Arena',
-    tagline: '16-player knockout blaster with dash knockback & shrinking ring.',
-    badge: 'KNOCKOUT • 16 PLAYERS',
+    tagline: '16-player knockout blaster with dash knockback & shrinking plasma ring.',
+    badge: 'KNOCKOUT • 16P',
     maxPlayers: 16,
-    accentColor: '#FF6400',
+    accentColor: '#FF5C35',
     arenaLabel: 'MEGA ARENA // KNOCKOUT',
+    modeKind: 'arena',
+    controllerProfile: 'arena-shooter',
+    tickRate: 35,
+    category: 'classic-arena',
   },
 ] as const;
 
@@ -116,6 +211,8 @@ export interface PlayerPublicState {
   vy: number;
   angle: number;
   connected: boolean;
+  isBot?: boolean;
+  loadoutId?: string;
   score: number;
   deaths: number;
   hp: number;
@@ -149,10 +246,241 @@ export interface ArenaObstacle {
   h: number;
 }
 
+export type FighterAnimState =
+  | 'idle'
+  | 'walk'
+  | 'crouch'
+  | 'jump'
+  | 'attack_light'
+  | 'attack_heavy'
+  | 'attack_sweep'
+  | 'special_neutral'
+  | 'special_forward'
+  | 'special_up'
+  | 'special_down'
+  | 'throw'
+  | 'super'
+  | 'block'
+  | 'parry'
+  | 'hitstun'
+  | 'knockdown'
+  | 'dizzy'
+  | 'ko'
+  | 'victory';
+
+export interface KombatFighterState {
+  playerId: string;
+  name: string;
+  fighterId: KombatFighterId;
+  colorHex: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  meter: number; // 0..100
+  roundsWon: number;
+  anim: FighterAnimState;
+  animFrame: number;
+  blocking: boolean;
+  comboHits: number;
+  comboDamage: number;
+  grounded: boolean;
+  armorFrames: number;
+  hitstunFrames: number;
+  hitFlashFrames: number;
+}
+
+export interface KombatFxEvent {
+  id: string;
+  kind: 'hit' | 'heavy' | 'block' | 'parry' | 'super' | 'fatality' | 'crate';
+  x: number;
+  y: number;
+  colorHex: string;
+  label?: string;
+}
+
+export interface KombatSnapshotState {
+  round: number;
+  maxRounds: number;
+  roundTimerSec: number;
+  bannerText: string | null;
+  hitstopFrames: number;
+  activeModifier: CrowdModifierId | null;
+  modifierTimerSec: number;
+  fighters: KombatFighterState[];
+  projectiles: Array<{
+    id: string;
+    ownerId: string;
+    x: number;
+    y: number;
+    vx: number;
+    radius: number;
+    colorHex: string;
+    kind: 'fireball' | 'blade' | 'kunai' | 'shockwave' | 'crate';
+  }>;
+  fx: KombatFxEvent[];
+  finishHim: {
+    active: boolean;
+    winnerId: string | null;
+    loserId: string | null;
+    sequence: Array<'LEFT' | 'RIGHT' | 'UP' | 'DOWN' | 'FATAL'>;
+    progress: number;
+    remainingMs: number;
+    executed: boolean;
+  };
+  queuePlayerIds: string[];
+  crowdVotes: Record<CrowdModifierId, number>;
+}
+
+export interface SmashPlatform {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  passThrough: boolean;
+}
+
+export interface SmashFighterState {
+  playerId: string;
+  name: string;
+  colorHex: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  damagePct: number;
+  stocks: number;
+  jumpsLeft: number;
+  shieldHp: number;
+  shielding: boolean;
+  grounded: boolean;
+  attackKind: 'none' | 'jab' | 'smash' | 'up_sp' | 'side_sp' | 'down_sp' | 'dodge';
+  attackTimerMs: number;
+  hitstunMs: number;
+  invulnMs: number;
+  koCount: number;
+  weaponBuffMs: number;
+  respawnMs: number;
+}
+
+export interface SmashPickup {
+  id: string;
+  kind: 'star' | 'bomb' | 'medkit' | 'bat';
+  x: number;
+  y: number;
+}
+
+export interface SmashSnapshotState {
+  timeLeftSec: number;
+  suddenDeath: boolean;
+  blastMargin: number;
+  platforms: SmashPlatform[];
+  fighters: SmashFighterState[];
+  pickups: SmashPickup[];
+  fx: KombatFxEvent[];
+}
+
+export interface RaidHeroState {
+  playerId: string;
+  name: string;
+  classId: RaidClassId;
+  colorHex: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  downed: boolean;
+  reviveProgress: number; // 0..100
+  skillCooldownMs: number;
+  skillMaxCooldownMs: number;
+  dashCooldownMs: number;
+  ultimateCharge: number; // 0..100
+  shieldActiveMs: number;
+  damageDealt: number;
+  revives: number;
+}
+
+export interface RaidHazardZone {
+  id: string;
+  kind: 'mortar' | 'laser' | 'heal' | 'stasis';
+  x: number;
+  y: number;
+  radius: number;
+  angle?: number;
+  length?: number;
+  progress: number; // 0..1 before detonation / remaining ratio
+  ownerId?: string;
+}
+
+export interface RaidDeployable {
+  id: string;
+  kind: 'turret' | 'pylon';
+  ownerId: string;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  colorHex: string;
+}
+
+export interface RaidSnapshotState {
+  waveTimeSec: number;
+  boss: {
+    name: string;
+    controlledByPlayerId: string | null;
+    x: number;
+    y: number;
+    angle: number;
+    hp: number;
+    maxHp: number;
+    phase: 1 | 2 | 3;
+    stagger: number; // 0..100
+    staggeredMs: number;
+    shielded: boolean;
+    telegraphLabel: string | null;
+  };
+  heroes: RaidHeroState[];
+  hazards: RaidHazardZone[];
+  deployables: RaidDeployable[];
+  projectiles: ProjectilePublicState[];
+  fx: KombatFxEvent[];
+}
+
+export interface GamepadSlotState {
+  slotIndex: number;
+  playerId: string;
+  name: string;
+  colorHex: string;
+  connected: boolean;
+  lx: number;
+  ly: number;
+  rx: number;
+  ry: number;
+  buttons: Record<string, boolean>;
+  lastInputAt: number;
+}
+
+export interface GamepadBridgeSnapshotState {
+  driverStatus: 'ready' | 'monitor-only' | 'error';
+  driverMessage: string;
+  slots: GamepadSlotState[];
+}
+
 export interface RoomPublicState {
   roomCode: string;
   gameId: GameId;
   gameName: string;
+  modeKind: ModeKind;
+  controllerProfile: ControllerProfile;
+  tickRate: number;
   phase: RoomPhase;
   hostConnected: boolean;
   selectedHostIp: string | null;
@@ -168,6 +496,7 @@ export interface GameSnapshot {
   roomCode: string;
   gameId: GameId;
   gameName: string;
+  modeKind: ModeKind;
   arenaLabel: string;
   phase: RoomPhase;
   tick: number;
@@ -186,6 +515,10 @@ export interface GameSnapshot {
   obstacles: ArenaObstacle[];
   projectiles: ProjectilePublicState[];
   players: PlayerPublicState[];
+  kombat?: KombatSnapshotState;
+  smash?: SmashSnapshotState;
+  raid?: RaidSnapshotState;
+  gamepad?: GamepadBridgeSnapshotState;
 }
 
 export type JoinErrorCode =

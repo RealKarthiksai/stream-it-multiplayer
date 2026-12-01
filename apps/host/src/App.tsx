@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
+import confetti from 'canvas-confetti';
+import { motion } from 'motion/react';
 import type {
   ClientToServerEvents,
   ServerToClientEvents,
@@ -8,27 +10,29 @@ import {
   DEFAULT_GAME_ID,
   GAME_CATALOG,
   MAX_PLAYERS,
+  getGameDefinition,
   type GameDefinition,
   type GameId,
   type GameSnapshot,
   type NetworkInterfaceInfo,
   type RoomPublicState,
 } from '../../../shared/types/index.js';
+import { getModeRules } from '../../../shared/game/layouts.js';
+import {
+  BorderBeam,
+  PrismShaderCanvas,
+  SparklesPrism,
+  TiltedCard,
+} from '../../shared/ui/ViralPrimitives.js';
+import { hostSoundEngine } from './audio/SoundEngine.js';
 import { ArenaCanvas } from './components/ArenaCanvas.js';
 import { LandingHero } from './components/LandingHero.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
-import {
-  HardwareVents,
-  PixelGameThumbnail,
-  PlayBitDpadLogo,
-  SketchCurvedArrow,
-  SketchSparkles,
-  SketchSquiggle,
-  SpeakerMatrix,
-} from './components/Doodles.js';
+import { ModeTacticalMap, PrismPulseLogo } from './components/Doodles.js';
 
 type HostSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 type HostView = 'landing' | 'games' | 'room';
+type CatalogFilter = 'all' | 'big-tier' | 'classic-arena';
 
 const HOST_SESSION_KEY = 'pulse-arena:host-session';
 
@@ -37,14 +41,62 @@ interface StoredHostSession {
   hostToken: string;
 }
 
+const MODE_SPEC_META: Record<
+  GameId,
+  { genreTag: string; specLabel: string; specValue: string }
+> = {
+  'vice-kombat': {
+    genreTag: '2.5D FIGHTER',
+    specLabel: 'FORMAT',
+    specValue: 'BEST OF 3',
+  },
+  'rooftop-smash': {
+    genreTag: 'PLATFORM BRAWL',
+    specLabel: 'STOCKS',
+    specValue: '3 LIVES',
+  },
+  'syndicate-raid': {
+    genreTag: 'BOSS RAID',
+    specLabel: 'CLASSES',
+    specValue: '4 + BOSS',
+  },
+  'pc-gamepad': {
+    genreTag: 'WINDOWS XINPUT',
+    specLabel: 'TARGET',
+    specValue: 'XBOX / STICK',
+  },
+  'duel-1v1': {
+    genreTag: 'LASER DUEL',
+    specLabel: 'BOUNCES',
+    specValue: '2x WALL',
+  },
+  'quad-clash': {
+    genreTag: 'TACTICAL TAG',
+    specLabel: 'BOUNCES',
+    specValue: '1x WALL',
+  },
+  'octo-scramble': {
+    genreTag: 'DISC SCRAMBLE',
+    specLabel: 'BOUNCES',
+    specValue: '2x WALL',
+  },
+  'mega-arena': {
+    genreTag: 'RING KNOCKOUT',
+    specLabel: 'HAZARD',
+    specValue: 'SHRINKING',
+  },
+};
+
 export function App() {
   const socketRef = useRef<HostSocket | null>(null);
   const hostTokenRef = useRef<string | null>(null);
+  const confettiFiredRef = useRef<string | null>(null);
 
   const [socketConnected, setSocketConnected] = useState(false);
   const [view, setView] = useState<HostView>(() =>
     typeof window !== 'undefined' && window.location.pathname === '/host' ? 'games' : 'landing'
   );
+  const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
   const [selectedGameId, setSelectedGameId] = useState<GameId>(DEFAULT_GAME_ID);
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
@@ -53,6 +105,29 @@ export function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [soundMuted, setSoundMuted] = useState(false);
+
+  const toggleSound = useCallback(() => {
+    setSoundMuted((prev) => {
+      const next = !prev;
+      hostSoundEngine.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleBotCommand = useCallback(
+    (kind: 'host:add_bot' | 'host:remove_bot') => {
+      const socket = socketRef.current;
+      const hostToken = hostTokenRef.current;
+      if (!socket || !room || !hostToken) return;
+      setErrorMsg(null);
+      socket.emit(kind, { roomCode: room.roomCode, hostToken }, (res) => {
+        if (!res.ok) setErrorMsg(res.error);
+        else setRoom(res.room);
+      });
+    },
+    [room]
+  );
 
   const fetchNetworkInterfaces = useCallback(async (forceRefresh = false) => {
     try {
@@ -163,7 +238,6 @@ export function App() {
                 setView('room');
               } else {
                 sessionStorage.removeItem(HOST_SESSION_KEY);
-                setView('games');
               }
             }
           );
@@ -191,6 +265,27 @@ export function App() {
       socketRef.current = null;
     };
   }, [fetchNetworkInterfaces]);
+
+  const phase = room?.phase ?? 'lobby';
+
+  useEffect(() => {
+    const key = room ? `${room.roomCode}:${phase}:${snapshot?.tick ?? 0}` : null;
+    if (phase === 'ended' && key && confettiFiredRef.current !== `${room?.roomCode}:ended`) {
+      confettiFiredRef.current = `${room?.roomCode}:ended`;
+      try {
+        void confetti({
+          particleCount: 85,
+          spread: 80,
+          origin: { y: 0.56 },
+          colors: ['#22D3EE', '#FF5C35', '#818CF8', '#10B981', '#FFFFFF'],
+        });
+      } catch {
+        // Ignore confetti failures in headless environments
+      }
+    } else if (phase !== 'ended') {
+      confettiFiredRef.current = null;
+    }
+  }, [phase, room, snapshot?.tick]);
 
   const sendHostCommand = useCallback(
     (
@@ -255,9 +350,16 @@ export function App() {
     return Array.from({ length: maxPlayers }, (_, i) => bySlot.get(i) ?? null);
   }, [maxPlayers, room?.players]);
 
+  const filteredGames = useMemo(
+    () =>
+      catalogFilter === 'all'
+        ? GAME_CATALOG
+        : GAME_CATALOG.filter((g) => g.category === catalogFilter),
+    [catalogFilter]
+  );
+
   const totalJoined = room?.players.length ?? 0;
   const connectedCount = room?.connectedCount ?? 0;
-  const phase = room?.phase ?? 'lobby';
   const activeStep =
     view === 'landing'
       ? 'landing'
@@ -269,581 +371,662 @@ export function App() {
 
   return (
     <div
-      className="host-studio-outer"
+      className="host-shell"
       data-phase={view === 'landing' ? 'landing' : view === 'games' ? 'games' : phase}
     >
+      {view !== 'landing' && <PrismShaderCanvas className="vp-subdued-shader" />}
+      <div className="pa-mesh-dots" aria-hidden="true" />
       <DoodleCursor />
-      <div className={`host-shell ${view === 'landing' ? 'host-shell-landing' : ''}`}>
-        <div className="pb-grid-overlay" aria-hidden="true" />
-        <div className="pb-watermark" aria-hidden="true">
-          {view === 'landing'
-            ? 'PULSEBIT'
-            : view === 'games'
-              ? 'RETRO'
-              : phase === 'lobby'
-                ? 'LOBBY'
-                : 'ARENA'}
+
+      <header className="pa-topbar">
+        <div
+          className="brand-group"
+          onClick={() => setView('landing')}
+          role="button"
+          tabIndex={0}
+        >
+          <PrismPulseLogo size={36} />
+          <div>
+            <h1 className="brand-title">PULSE ARENA</h1>
+            <div className="brand-sub">LOCAL MULTIPLAYER CONSOLE</div>
+          </div>
         </div>
 
-        <header className="top-bar">
-          <nav className="pb-nav-track" aria-label="Session Stages">
-            <button
-              type="button"
-              className={`pb-nav-item ${activeStep === 'landing' ? 'active' : ''}`}
-              onClick={() => setView('landing')}
-              data-testid="nav-home-btn"
-            >
-              Home
-            </button>
-            <button
-              type="button"
-              className={`pb-nav-item ${activeStep === 'games' ? 'active' : ''}`}
-              onClick={() => setView('games')}
-              data-testid="change-game-btn"
-            >
-              Games
-            </button>
-            <button
-              type="button"
-              className={`pb-nav-item ${activeStep === 'lobby' ? 'active' : ''}`}
-              disabled={!room}
-              onClick={() => {
-                if (room && phase !== 'lobby') {
-                  sendHostCommand('host:back_to_lobby');
-                }
+        <nav className="pa-pill-nav" aria-label="Primary Navigation">
+          {[
+            { id: 'landing' as const, label: 'STAGE', testId: 'nav-home-btn', disabled: false, onClick: () => setView('landing') },
+            { id: 'games' as const, label: 'MODES', testId: 'change-game-btn', disabled: false, onClick: () => setView('games') },
+            {
+              id: 'lobby' as const,
+              label: 'LOBBY',
+              disabled: !room,
+              onClick: () => {
+                if (room && phase !== 'lobby') sendHostCommand('host:back_to_lobby');
                 setView('room');
-              }}
-            >
-              Lobby
-            </button>
-            <button
-              type="button"
-              className={`pb-nav-item ${activeStep === 'arena' ? 'active' : ''}`}
-              disabled={!room || totalJoined === 0}
-              onClick={() => {
-                if (room && phase === 'lobby' && totalJoined > 0) {
-                  sendHostCommand('host:start_game');
-                }
+              },
+            },
+            {
+              id: 'arena' as const,
+              label: 'ARENA',
+              disabled: !room || totalJoined === 0,
+              onClick: () => {
+                if (room && phase === 'lobby' && totalJoined > 0) sendHostCommand('host:start_game');
                 setView('room');
-              }}
-            >
-              Arena
-            </button>
-          </nav>
+              },
+            },
+          ].map((tab) => {
+            const isActive = activeStep === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                className={`pa-nav-tab ${isActive ? 'active' : ''}`}
+                disabled={tab.disabled}
+                onClick={tab.onClick}
+                data-testid={tab.testId}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="paNavOrb"
+                    className="pa-nav-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  />
+                )}
+                <span className="pa-nav-label">{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
-          <div className="brand-group">
-            <PlayBitDpadLogo size={28} />
-            <h1 className="brand-title">PULSEBIT</h1>
-            <span className="campus-sticker">CAMPUS ARCADE</span>
+        <div className="top-actions">
+          <div className="pa-status-chip" data-testid="server-status">
+            <span className={`status-dot ${socketConnected ? '' : 'offline'}`} />
+            <span>{socketConnected ? 'WI-FI' : 'SYNC'}</span>
           </div>
 
-          <div className="top-right-cluster">
-            <div className="pill" data-testid="server-status">
-              <span className={`status-dot ${socketConnected ? '' : 'offline'}`} />
-              <span>{socketConnected ? 'LIVE' : 'SYNC...'}</span>
-            </div>
+          <button
+            type="button"
+            className="pa-btn pa-btn-glass pa-btn-xs"
+            onClick={toggleSound}
+            data-testid="sound-toggle-btn"
+          >
+            {soundMuted ? 'MUTE' : 'SFX'}
+          </button>
 
-            {view === 'landing' ? (
-              <>
-                {room && (
-                  <button
-                    type="button"
-                    className="btn-pill-cream"
-                    onClick={() => setView('room')}
-                    data-testid="resume-room-btn"
-                  >
-                    ROOM {room.roomCode}
-                  </button>
-                )}
+          {view === 'landing' ? (
+            <>
+              {room && (
                 <button
                   type="button"
-                  className="btn-chamfer btn-chamfer-orange"
-                  onClick={() => setView('games')}
-                  data-testid="header-play-btn"
-                >
-                  PLAY NOW
-                </button>
-              </>
-            ) : view === 'games' ? (
-              room ? (
-                <button
-                  type="button"
-                  className="btn-pill-cream"
+                  className="pa-btn pa-btn-glass"
                   onClick={() => setView('room')}
                   data-testid="resume-room-btn"
                 >
                   ROOM {room.roomCode}
                 </button>
-              ) : (
-                <span className="pb-year-tag">/ 2026</span>
-              )
-            ) : (
-              <>
-                {room && (
-                  <div className="pill pill-mono" data-testid="room-code-pill">
-                    {room.roomCode}
-                  </div>
-                )}
-                {room && (
-                  <div className="pill" data-testid="player-count-pill">
-                    {connectedCount}/{maxPlayers}P
-                  </div>
-                )}
+              )}
+              <button
+                type="button"
+                className="pa-btn pa-btn-ceramic"
+                onClick={() => setView('games')}
+                data-testid="header-play-btn"
+              >
+                PLAY NOW
+              </button>
+            </>
+          ) : view === 'games' ? (
+            room && (
+              <button
+                type="button"
+                className="pa-btn pa-btn-aqua"
+                onClick={() => setView('room')}
+                data-testid="resume-room-btn"
+              >
+                RETURN {room.roomCode}
+              </button>
+            )
+          ) : (
+            <>
+              {room && (
+                <div className="pa-status-chip pa-chip-aqua" data-testid="room-code-pill">
+                  {room.roomCode}
+                </div>
+              )}
+              {room && (
+                <div className="pa-status-chip" data-testid="player-count-pill">
+                  {connectedCount}/{maxPlayers}
+                </div>
+              )}
+              <button
+                type="button"
+                className="pa-btn pa-btn-glass"
+                onClick={() => createNewRoom(room?.selectedHostIp ?? undefined, room?.gameId)}
+                data-testid="create-room-btn"
+              >
+                NEW
+              </button>
+
+              {phase === 'lobby' ? (
                 <button
                   type="button"
-                  className="btn-pill-cream"
-                  onClick={() => createNewRoom(room?.selectedHostIp ?? undefined, room?.gameId)}
-                  data-testid="create-room-btn"
+                  className="pa-btn pa-btn-tangerine"
+                  disabled={!room || totalJoined === 0}
+                  onClick={() => sendHostCommand('host:start_game')}
+                  data-testid="start-game-btn"
                 >
-                  NEW ROOM
+                  START
                 </button>
-
-                {phase === 'lobby' ? (
+              ) : (
+                <>
                   <button
                     type="button"
-                    className="btn-chamfer btn-chamfer-orange"
-                    disabled={!room || totalJoined === 0}
-                    onClick={() => sendHostCommand('host:start_game')}
-                    data-testid="start-game-btn"
+                    className="pa-btn pa-btn-glass"
+                    onClick={() => setShowQrModal((prev) => !prev)}
+                    data-testid="toggle-qr-btn"
                   >
-                    START GAME
+                    QR
                   </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="btn-pill-cream"
-                      onClick={() => setShowQrModal((prev) => !prev)}
-                      data-testid="toggle-qr-btn"
-                    >
-                      JOIN QR
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-pill-cream"
-                      onClick={() => sendHostCommand('host:restart_game')}
-                      data-testid="restart-game-btn"
-                    >
-                      RESTART
-                    </button>
-                    {phase === 'playing' && (
-                      <button
-                        type="button"
-                        className="btn-chamfer btn-chamfer-orange"
-                        onClick={() => sendHostCommand('host:end_game')}
-                        data-testid="end-game-btn"
-                      >
-                        END GAME
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-chamfer btn-chamfer-white"
-                      onClick={() => sendHostCommand('host:back_to_lobby')}
-                      data-testid="back-to-lobby-btn"
-                    >
-                      LOBBY
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        </header>
-
-        {errorMsg && (
-          <div style={{ padding: '4px 28px 0', zIndex: 10 }}>
-            <div className="warning-banner" role="alert">
-              {errorMsg}
-            </div>
-          </div>
-        )}
-
-        {view === 'landing' ? (
-          <LandingHero
-            onLaunchGames={(preselectGameId) => {
-              if (preselectGameId) {
-                setSelectedGameId(preselectGameId);
-              }
-              setView('games');
-            }}
-          />
-        ) : view === 'games' ? (
-          <main className="game-select-stage" data-testid="game-selection-screen">
-            <div className="game-select-hero">
-              <div className="game-hero-left">
-                <div className="hero-tag-row">
-                  <span className="pb-year-tag">/ 2026 • WI-FI PARTY EDITION</span>
-                  <span className="campus-sticker campus-sticker-mint">NO APP NEEDED</span>
-                </div>
-                <h2 className="game-hero-title">
-                  A POCKET-SIZED
-                  <span className="indent-1">PARTY CONSOLE</span>
-                  <span className="indent-2">FOR YOUR SQUAD</span>
-                </h2>
-                <SketchSquiggle width={190} color="#FF6400" />
-              </div>
-              <div className="game-hero-right">
-                <SketchSparkles />
-                <p className="game-hero-sub">
-                  Pick a cartridge below before opening the waiting room. Lobby slots, QR capacity, and arena spawn pads adapt automatically.
-                </p>
-                <div className="game-hero-display-word">PLAY</div>
-              </div>
-            </div>
-
-            <div className="game-catalog-grid">
-              {GAME_CATALOG.map((game) => {
-                const isSelected = selectedGameId === game.id;
-                const isActiveRoomGame = room?.gameId === game.id;
-                return (
-                  <article
-                    key={game.id}
-                    className={`game-card ${isSelected ? 'selected' : ''}`}
-                    data-testid={`game-card-${game.id}`}
+                  <button
+                    type="button"
+                    className="pa-btn pa-btn-glass"
+                    onClick={() => sendHostCommand('host:restart_game')}
+                    data-testid="restart-game-btn"
                   >
-                    <div className="game-card-top-row">
-                      <span className="pb-year-tag">{game.badge}</span>
-                      {isActiveRoomGame && <span className="game-active-tag">LOADED</span>}
-                    </div>
-
-                    <PixelGameThumbnail maxPlayers={game.maxPlayers} accentColor={game.accentColor} />
-
-                    <div className="game-card-head">
-                      <h3 className="game-card-title">{game.name}</h3>
-                      <p className="game-card-tagline">{game.tagline}</p>
-                    </div>
-
-                    <div className="game-card-hardware-footer">
-                      <HardwareVents />
-                      <SpeakerMatrix rows={3} cols={5} />
-                    </div>
-
+                    REMATCH
+                  </button>
+                  {phase === 'playing' && (
                     <button
                       type="button"
-                      className={`btn-chamfer ${
-                        isSelected ? 'btn-chamfer-orange' : 'btn-chamfer-white'
-                      } game-card-cta`}
-                      disabled={!socketConnected}
-                      onClick={() => handleChooseGame(game)}
-                      data-testid={`select-game-${game.id}`}
+                      className="pa-btn pa-btn-tangerine"
+                      onClick={() => sendHostCommand('host:end_game')}
+                      data-testid="end-game-btn"
                     >
-                      {!socketConnected
-                        ? 'SYNCING...'
-                        : isActiveRoomGame && room?.phase === 'lobby'
-                          ? `OPEN ${game.maxPlayers}P LOBBY`
-                          : `PLAY ${game.maxPlayers}P`}
+                      END
                     </button>
-                  </article>
+                  )}
+                  <button
+                    type="button"
+                    className="pa-btn pa-btn-ceramic"
+                    onClick={() => sendHostCommand('host:back_to_lobby')}
+                    data-testid="back-to-lobby-btn"
+                  >
+                    LOBBY
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </header>
+
+      {errorMsg && (
+        <div className="pa-error-wrap">
+          <div className="warning-banner" role="alert">
+            {errorMsg}
+          </div>
+        </div>
+      )}
+
+      {view === 'landing' ? (
+        <LandingHero
+          onLaunchGames={(preselectGameId) => {
+            if (preselectGameId) {
+              setSelectedGameId(preselectGameId);
+            }
+            setView('games');
+          }}
+        />
+      ) : view === 'games' ? (
+        <main className="game-select-stage" data-testid="game-selection-screen">
+          <div className="pa-modes-header">
+            <div>
+              <div className="pa-kicker">GAME LIBRARY // 8 INTERACTIVE MODES</div>
+              <h2 className="pa-modes-title">SELECT YOUR GAME</h2>
+            </div>
+
+            <div className="pa-filter-dock" role="tablist" aria-label="Filter game modes">
+              {(
+                [
+                  { id: 'all', label: 'ALL 8 MODES' },
+                  { id: 'big-tier', label: '60HZ PRO MODES' },
+                  { id: 'classic-arena', label: 'CLASSIC ARENAS' },
+                ] as const
+              ).map((tab) => {
+                const active = catalogFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={`pa-filter-btn ${active ? 'active' : ''}`}
+                    onClick={() => setCatalogFilter(tab.id)}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="paModeFilterPill"
+                        className="pa-filter-pill"
+                        transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                      />
+                    )}
+                    <span className="pa-filter-label">{tab.label}</span>
+                  </button>
                 );
               })}
             </div>
-          </main>
-        ) : phase === 'lobby' ? (
-          <main className="lobby-stage">
-            <section className="panel console-panel" aria-label="Room QR Code and Network Setup">
-              <div className="console-panel-head">
-                <div>
-                  <span className="pb-year-tag">/ {room?.gameName?.toUpperCase() ?? 'ARENA'} • {maxPlayers}P</span>
-                  <div className="room-code-display" data-testid="room-code-display">
-                    {room?.roomCode ?? '------'}
+          </div>
+
+          <div className="game-catalog-grid">
+            {filteredGames.map((game) => {
+              const isSelected = selectedGameId === game.id;
+              const isActiveRoomGame = room?.gameId === game.id;
+              const rules = getModeRules(game.id);
+              const meta = MODE_SPEC_META[game.id];
+              return (
+                <TiltedCard
+                  key={game.id}
+                  maxTilt={5}
+                  glareColor={`${game.accentColor}26`}
+                  className={`pa-mode-card ${isSelected ? 'selected' : ''}`}
+                  style={{ '--card-accent': game.accentColor } as React.CSSProperties}
+                  data-testid={`game-card-${game.id}`}
+                >
+                  {isSelected && (
+                    <BorderBeam
+                      colorFrom={game.accentColor}
+                      colorTo="#22D3EE"
+                      durationSec={5.5}
+                    />
+                  )}
+                  <div className="pa-mode-top">
+                    <span className="pa-genre-tag">{meta.genreTag}</span>
+                    <span className="pa-hz-pill">{game.tickRate}HZ</span>
                   </div>
+
+                  <div className="pa-mode-badges">
+                    <span className="pa-mode-badge">{game.badge}</span>
+                  </div>
+
+                  <div className="pa-map-frame">
+                    <ModeTacticalMap
+                      gameId={game.id}
+                      maxPlayers={game.maxPlayers}
+                      accentColor={game.accentColor}
+                    />
+                    {isActiveRoomGame && <span className="pa-active-stamp">ACTIVE</span>}
+                  </div>
+
+                  <div className="pa-mode-body">
+                    <h3 className="pa-mode-name">{game.name}</h3>
+                    <p className="pa-mode-desc">{game.tagline}</p>
+                  </div>
+
+                  <div className="pa-mode-specs">
+                    <div>
+                      <span className="spec-lbl">PLAYERS</span>
+                      <strong>{game.maxPlayers}P</strong>
+                    </div>
+                    <div>
+                      <span className="spec-lbl">RATE</span>
+                      <strong>{game.tickRate}HZ</strong>
+                    </div>
+                    <div>
+                      <span className="spec-lbl">{meta.specLabel}</span>
+                      <strong>{meta.specValue}</strong>
+                    </div>
+                    <div>
+                      <span className="spec-lbl">
+                        {game.modeKind === 'arena' ? 'TARGET' : 'TYPE'}
+                      </span>
+                      <strong>
+                        {game.modeKind === 'arena'
+                          ? `${rules.scoreLimit} PTS`
+                          : game.modeKind.toUpperCase()}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`pa-btn ${
+                      isSelected ? 'pa-btn-ceramic' : 'pa-btn-glass'
+                    } pa-btn-block`}
+                    disabled={!socketConnected}
+                    onClick={() => handleChooseGame(game)}
+                    data-testid={`select-game-${game.id}`}
+                  >
+                    {!socketConnected
+                      ? 'CONNECTING...'
+                      : isActiveRoomGame && room?.phase === 'lobby'
+                        ? `OPEN ${game.maxPlayers}P LOBBY →`
+                        : `LAUNCH ${game.maxPlayers}P ROOM →`}
+                  </button>
+                </TiltedCard>
+              );
+            })}
+          </div>
+        </main>
+      ) : phase === 'lobby' ? (
+        <main className="lobby-stage">
+          {/* LEFT: CERAMIC QR PASS & NETWORK BRIDGE */}
+          <section className="pa-glass-panel qr-panel" aria-label="Room QR Code and Network Setup">
+            <div className="pa-room-head">
+              <div>
+                <div className="pa-room-sub">
+                  {room?.gameName?.toUpperCase() ?? 'ARENA'} // {maxPlayers} PLAYER CAPACITY
                 </div>
+                <div className="pa-room-code" data-testid="room-code-display">
+                  {room?.roomCode ?? '------'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="pa-btn pa-btn-glass"
+                disabled={!room?.joinUrl}
+                onClick={() => void handleCopyUrl()}
+              >
+                {copiedUrl ? 'COPIED ✓' : 'COPY URL'}
+              </button>
+            </div>
+
+            {room?.qrDataUrl && room.joinUrl ? (
+              <div className="pa-qr-ticket">
+                <BorderBeam colorFrom="#22D3EE" colorTo="#FF5C35" durationSec={6} />
+                <div className="pa-ticket-top">
+                  <span className="pa-ticket-title">PHONE CONTROLLER PASS</span>
+                  <span className="pa-ticket-tag">SCAN CAMERA</span>
+                </div>
+                <div className="pa-qr-img-box">
+                  <img
+                    src={room.qrDataUrl}
+                    alt={`QR code to join room ${room.roomCode}`}
+                    data-testid="qr-code-image"
+                  />
+                </div>
+                <div className="pa-join-url" data-testid="join-url-text">
+                  {room.joinUrl}
+                </div>
+              </div>
+            ) : (
+              <div className="warning-banner" data-testid="no-lan-warning">
+                <strong>No reachable Wi-Fi/LAN IPv4 address detected.</strong>
+                <br />
+                Connect to Wi-Fi or hotspot and pick your adapter below.
+              </div>
+            )}
+
+            <div className="pa-network-box">
+              <div className="pa-net-head">
+                <label htmlFor="iface-select">HOST WI-FI ADAPTER</label>
                 <button
                   type="button"
-                  className="btn-chamfer btn-chamfer-white"
-                  disabled={!room?.joinUrl}
-                  onClick={() => void handleCopyUrl()}
+                  className="pa-btn pa-btn-glass pa-btn-xs"
+                  onClick={() => void fetchNetworkInterfaces(true)}
                 >
-                  {copiedUrl ? 'COPIED' : 'COPY LINK'}
+                  REFRESH
                 </button>
               </div>
 
-              {room?.qrDataUrl && room.joinUrl ? (
-                <div className="qr-lcd-bezel">
-                  <span className="campus-sticker qr-float-sticker">SCAN ME!</span>
-                  <SketchCurvedArrow className="qr-float-arrow" />
-                  <div className="qr-lcd-bar">
-                    <span>SCAN TO CONNECT</span>
-                    <span className="qr-lcd-dot" />
-                  </div>
-                  <div className="qr-img-well">
-                    <img
-                      src={room.qrDataUrl}
-                      alt={`QR code to join room ${room.roomCode}`}
-                      data-testid="qr-code-image"
-                    />
-                  </div>
-                  <div className="join-url-pill" data-testid="join-url-text">
-                    {room.joinUrl}
-                  </div>
-                </div>
-              ) : (
-                <div className="warning-banner" data-testid="no-lan-warning">
-                  <strong>No reachable Wi-Fi/LAN IPv4 address detected.</strong>
-                  <br />
-                  Connect this laptop to a local Wi-Fi router or hotspot, then select the interface
-                  below or enter your LAN IP manually.
-                </div>
-              )}
+              <select
+                id="iface-select"
+                className="pa-select"
+                value={room?.selectedHostIp ?? ''}
+                onChange={(e) => {
+                  if (e.target.value) handleSelectIp(e.target.value);
+                }}
+              >
+                {interfaces.length === 0 && <option value="">No LAN interface found</option>}
+                {interfaces.map((iface) => (
+                  <option key={`${iface.name}-${iface.address}`} value={iface.address}>
+                    {iface.name} — {iface.address}
+                    {iface.recommended ? ' (Recommended)' : iface.reason ? ` (${iface.reason})` : ''}
+                  </option>
+                ))}
+              </select>
 
-              <div className="console-detail-strip">
-                <HardwareVents />
-                <span className="console-detail-label">NO APP REQUIRED</span>
-                <SpeakerMatrix rows={4} cols={5} />
-              </div>
-
-              <div className="network-box">
-                <div className="network-box-head">
-                  <label htmlFor="iface-select">LAN ADAPTER</label>
-                  <button
-                    type="button"
-                    className="btn-pill-cream btn-mini"
-                    onClick={() => void fetchNetworkInterfaces(true)}
-                  >
-                    REFRESH
-                  </button>
-                </div>
-
-                <select
-                  id="iface-select"
-                  className="network-select"
-                  value={room?.selectedHostIp ?? ''}
-                  onChange={(e) => {
-                    if (e.target.value) handleSelectIp(e.target.value);
+              <div className="pa-net-manual-row">
+                <input
+                  id="manual-lan-ip"
+                  name="manualLanIp"
+                  type="text"
+                  className="pa-input"
+                  placeholder="Manual IP (e.g. 192.168.1.10)"
+                  value={customIp}
+                  onChange={(e) => setCustomIp(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pa-btn pa-btn-glass pa-btn-xs"
+                  onClick={() => {
+                    if (customIp.trim()) handleSelectIp(customIp.trim());
                   }}
                 >
-                  {interfaces.length === 0 && <option value="">No LAN interface found</option>}
-                  {interfaces.map((iface) => (
-                    <option key={`${iface.name}-${iface.address}`} value={iface.address}>
-                      {iface.name} — {iface.address}
-                      {iface.recommended ? ' (Recommended)' : iface.reason ? ` (${iface.reason})` : ''}
-                    </option>
-                  ))}
-                </select>
-
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    id="manual-lan-ip"
-                    name="manualLanIp"
-                    type="text"
-                    className="network-input"
-                    placeholder="Manual LAN IP (e.g. 192.168.1.10)"
-                    value={customIp}
-                    onChange={(e) => setCustomIp(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn-pill-cream btn-mini"
-                    onClick={() => {
-                      if (customIp.trim()) handleSelectIp(customIp.trim());
-                    }}
-                  >
-                    USE IP
-                  </button>
-                </div>
-              </div>
-
-              <details className="troubleshoot-card">
-                <summary>Phone cannot connect? LAN guide</summary>
-                <ul>
-                  <li>Confirm phone &amp; laptop share the same Wi-Fi (disable mobile data / VPN).</li>
-                  <li>Switch the LAN Adapter above if a virtual/Bluetooth IP was selected.</li>
-                  <li>Allow Node.js / TCP port {window.location.port || '3000'} in Windows Firewall.</li>
-                  <li>Disable AP / Client Isolation on guest routers.</li>
-                </ul>
-              </details>
-            </section>
-
-            <section className="panel roster-panel" aria-label="Connected Players Roster">
-              <div className="roster-header">
-                <div>
-                  <span className="pb-year-tag">/ WAITING LOBBY</span>
-                  <h2 className="roster-title">
-                    {room?.gameName?.toUpperCase() ?? 'ARENA'} ({totalJoined} / {maxPlayers})
-                  </h2>
-                  <SketchSquiggle width={170} color="#FF6400" />
-                </div>
-                <div className="roster-meta-pills">
-                  <SketchSparkles />
-                  <span className="pill">
-                    {connectedCount} READY • {Math.max(0, maxPlayers - totalJoined)} OPEN
-                  </span>
-                </div>
-              </div>
-
-              <div
-                className="slot-grid"
-                data-max-players={maxPlayers}
-                data-testid="player-roster-grid"
-              >
-                {slots.map((player, index) =>
-                  player ? (
-                    <div
-                      key={player.id}
-                      className={`player-slot filled ${player.connected ? '' : 'disconnected'}`}
-                      data-testid={`roster-player-${player.slotIndex}`}
-                    >
-                      <div className="slot-top">
-                        <span className="slot-num">P{String(index + 1).padStart(2, '0')}</span>
-                        <span
-                          className="color-orb"
-                          style={{ backgroundColor: player.colorHex }}
-                        />
-                      </div>
-                      <div className="slot-name" title={player.name}>
-                        {player.name}
-                      </div>
-                      <div className="slot-meta">
-                        <span>{player.colorName}</span>
-                        <span className={`conn-badge ${player.connected ? 'online' : 'offline'}`}>
-                          {player.connected ? 'ONLINE' : 'OFFLINE'}
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div key={`empty-${index}`} className="player-slot">
-                      <div className="slot-top">
-                        <span className="slot-num">P{String(index + 1).padStart(2, '0')}</span>
-                        <span className="slot-open-tag">OPEN BAY</span>
-                      </div>
-                      <div className="slot-open-hint">Scan QR to sync controller</div>
-                    </div>
-                  )
-                )}
-              </div>
-
-              <div className="lobby-footer">
-                <div className="lobby-hint">
-                  {totalJoined === 0
-                    ? `Scan the QR screen on a phone to join (${maxPlayers} slots max).`
-                    : `${connectedCount} player${connectedCount === 1 ? '' : 's'} synced. Ready to launch ${room?.gameName ?? 'Arena'}.`}
-                </div>
-                <button
-                  type="button"
-                  className="btn-chamfer btn-chamfer-orange"
-                  disabled={!room || totalJoined === 0}
-                  onClick={() => sendHostCommand('host:start_game')}
-                >
-                  LAUNCH ARENA ({connectedCount})
+                  USE IP
                 </button>
-              </div>
-            </section>
-          </main>
-        ) : (
-          <main className="arena-stage">
-            <div className="arena-strip">
-              <div className="arena-player-chips" data-testid="arena-player-strip">
-                {(snapshot?.players ?? room?.players ?? []).map((player) => (
-                  <div
-                    key={player.id}
-                    className={`mini-chip ${player.connected ? '' : 'offline'} ${
-                      !player.alive ? 'eliminated' : ''
-                    }`}
-                  >
-                    <span
-                      className="mini-dot"
-                      style={{ backgroundColor: player.colorHex }}
-                    />
-                    <span>{player.name}</span>
-                    <span className="mini-score-pill">{player.score}</span>
-                    {!player.connected && (
-                      <span className="mini-offline-tag">OFFLINE</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-              <div className="pill pill-mono">
-                {snapshot ? `FIRST TO ${snapshot.scoreLimit} • ` : ''}TICK{' '}
-                {snapshot?.tick ?? room?.tick ?? 0} • 35HZ
               </div>
             </div>
 
-            <div className="arena-console-housing">
-              <div className="arena-canvas-frame">
-                <ArenaCanvas snapshot={snapshot} />
+            <details className="pa-troubleshoot">
+              <summary>Phone connection guide</summary>
+              <ul>
+                <li>Ensure phone &amp; laptop share the same Wi-Fi (disable VPN / mobile data).</li>
+                <li>Pick your Wi-Fi IPv4 adapter above if a virtual adapter appears.</li>
+                <li>Allow TCP port {window.location.port || '3000'} in Windows Firewall.</li>
+              </ul>
+            </details>
+          </section>
 
-                {phase === 'ended' && (
-                  <div className="ended-overlay">
-                    <div className="ended-card">
-                      <span className="pb-year-tag">/ SESSION COMPLETE</span>
-                      <h2>
-                        {snapshot?.winnerName
-                          ? `${snapshot.winnerName.toUpperCase()} WINS!`
-                          : 'ARENA ENDED'}
-                      </h2>
-                      <p>
-                        {snapshot?.winnerName
-                          ? `Reached ${snapshot.scoreLimit} eliminations in ${room?.gameName ?? 'Arena'}!`
-                          : `All ${totalJoined} player identities remain paired in room ${room?.roomCode}.`}
-                      </p>
-                      <div className="ended-scoreboard">
-                        {[...(snapshot?.players ?? room?.players ?? [])]
-                          .sort((a, b) => b.score - a.score)
-                          .slice(0, 6)
-                          .map((p, idx) => (
-                            <div key={p.id} className="ended-score-row">
-                              <span>
-                                #{idx + 1} {p.name}
-                              </span>
-                              <span>{p.score} PTS</span>
-                            </div>
-                          ))}
-                      </div>
-                      <div className="ended-actions">
-                        <button
-                          type="button"
-                          className="btn-chamfer btn-chamfer-orange"
-                          onClick={() => sendHostCommand('host:restart_game')}
-                        >
-                          PLAY AGAIN
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-chamfer btn-chamfer-white"
-                          onClick={() => sendHostCommand('host:back_to_lobby')}
-                        >
-                          BACK TO LOBBY
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
+          {/* RIGHT: CONNECTED SQUAD BAYS */}
+          <section className="pa-glass-panel roster-panel" aria-label="Connected Players Roster">
+            <div className="pa-roster-header">
+              <div>
+                <div className="pa-kicker">SQUAD WAITING BAY</div>
+                <h2 className="pa-roster-title">
+                  {room?.gameName?.toUpperCase() ?? 'ARENA'} // {totalJoined} OF {maxPlayers} JOINED
+                </h2>
               </div>
-              <div className="arena-console-chin">
-                <HardwareVents />
-                <span className="arena-chin-wordmark">
-                  PULSEBIT • {room?.gameName?.toUpperCase() ?? 'ARENA'} ({maxPlayers}P)
+              <div className="pa-roster-meta">
+                <button
+                  type="button"
+                  className="pa-btn pa-btn-glass pa-btn-xs"
+                  disabled={!room || totalJoined >= maxPlayers}
+                  onClick={() => handleBotCommand('host:add_bot')}
+                  data-testid="add-bot-btn"
+                >
+                  + ADD AI BOT
+                </button>
+                <button
+                  type="button"
+                  className="pa-btn pa-btn-glass pa-btn-xs"
+                  disabled={!room || !room.players.some((p) => p.isBot)}
+                  onClick={() => handleBotCommand('host:remove_bot')}
+                  data-testid="remove-bot-btn"
+                >
+                  - BOT
+                </button>
+                <span className="pa-status-chip pa-chip-aqua">
+                  {connectedCount} READY • {Math.max(0, maxPlayers - totalJoined)} OPEN
                 </span>
-                <SpeakerMatrix rows={2} cols={6} />
               </div>
             </div>
-          </main>
-        )}
 
-        {showQrModal && room?.qrDataUrl && (
-          <div className="qr-modal-backdrop" onClick={() => setShowQrModal(false)}>
-            <div className="qr-modal-card" onClick={(e) => e.stopPropagation()}>
-              <div className="qr-modal-head">
-                <span>ROOM {room.roomCode} • {room.gameName.toUpperCase()}</span>
-                <button
-                  type="button"
-                  className="btn-pill-cream btn-mini"
-                  onClick={() => setShowQrModal(false)}
+            <div
+              className="slot-grid"
+              data-max-players={maxPlayers}
+              data-testid="player-roster-grid"
+            >
+              {slots.map((player, index) =>
+                player ? (
+                  <motion.div
+                    key={player.id}
+                    initial={{ scale: 0.9, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+                    className={`player-slot filled ${player.connected ? '' : 'disconnected'}`}
+                    style={{ '--slot-color': player.colorHex } as React.CSSProperties}
+                    data-testid={`roster-player-${player.slotIndex}`}
+                  >
+                    <div className="slot-top">
+                      <span className="slot-num">
+                        {player.isBot ? `BOT ${String(index + 1).padStart(2, '0')}` : `P${String(index + 1).padStart(2, '0')}`}
+                      </span>
+                      <span
+                        className={`conn-badge ${player.connected ? 'online' : 'offline'}`}
+                      >
+                        {player.connected ? 'READY' : 'OFFLINE'}
+                      </span>
+                    </div>
+                    <div className="slot-name" title={player.name}>
+                      {player.name}
+                    </div>
+                    <div className="slot-meta">
+                      <span
+                        className="color-orb"
+                        style={{ backgroundColor: player.colorHex }}
+                      />
+                      <span>{player.colorName}</span>
+                    </div>
+                  </motion.div>
+                ) : (
+                  <div key={`empty-${index}`} className="player-slot">
+                    <div className="slot-top">
+                      <span className="slot-num">SLOT {String(index + 1).padStart(2, '0')}</span>
+                      <span className="slot-open-tag">OPEN</span>
+                    </div>
+                    <div className="slot-open-hint">Scan QR on phone to join</div>
+                  </div>
+                )
+              )}
+            </div>
+
+            <div className="pa-lobby-footer">
+              <div className="pa-lobby-hint">
+                {totalJoined === 0
+                  ? `Waiting for at least 1 phone or AI bot to launch (${maxPlayers} players max).`
+                  : `${connectedCount} player${connectedCount === 1 ? '' : 's'} connected to ${room?.gameName ?? 'Arena'}.`}
+              </div>
+              <button
+                type="button"
+                className="pa-btn pa-btn-ceramic pa-btn-lg"
+                disabled={!room || totalJoined === 0}
+                onClick={() => sendHostCommand('host:start_game')}
+              >
+                START MATCH ({connectedCount}) →
+              </button>
+            </div>
+          </section>
+        </main>
+      ) : (
+        <main className="arena-stage">
+          <div className="arena-strip">
+            <div className="arena-player-chips" data-testid="arena-player-strip">
+              {(snapshot?.players ?? room?.players ?? []).map((player) => (
+                <div
+                  key={player.id}
+                  className={`mini-chip ${player.connected ? '' : 'offline'} ${
+                    !player.alive ? 'eliminated' : ''
+                  }`}
                 >
-                  CLOSE
-                </button>
-              </div>
-              <div className="qr-lcd-bezel">
-                <div className="qr-img-well">
-                  <img src={room.qrDataUrl} alt={`QR code for room ${room.roomCode}`} />
+                  <span
+                    className="mini-dot"
+                    style={{ backgroundColor: player.colorHex }}
+                  />
+                  <span>{player.name}</span>
+                  <span className="mini-score-pill">{player.score} PTS</span>
+                  {!player.connected && (
+                    <span className="mini-offline-tag">OFFLINE</span>
+                  )}
                 </div>
-                <div className="join-url-pill">{room.joinUrl}</div>
-              </div>
+              ))}
+            </div>
+            <div className="pa-status-chip pa-chip-aqua">
+              {snapshot ? `FIRST TO ${snapshot.scoreLimit} • ` : ''}TICK{' '}
+              {snapshot?.tick ?? room?.tick ?? 0} • {getGameDefinition(snapshot?.gameId ?? room?.gameId).tickRate}HZ
             </div>
           </div>
-        )}
-      </div>
+
+          <div className="arena-canvas-frame">
+            <ArenaCanvas
+              snapshot={snapshot}
+              modeKind={room?.modeKind ?? getGameDefinition(selectedGameId).modeKind}
+            />
+
+            {phase === 'ended' && (
+              <div className="ended-overlay">
+                <motion.div
+                  initial={{ scale: 0.9, opacity: 0, y: 18 }}
+                  animate={{ scale: 1, opacity: 1, y: 0 }}
+                  transition={{ type: 'spring', stiffness: 320, damping: 24 }}
+                  className="ended-card"
+                >
+                  <BorderBeam colorFrom="#22D3EE" colorTo="#FF5C35" durationSec={5} />
+                  <div className="pa-victory-kicker">MATCH COMPLETE</div>
+                  <h2 className="pa-victory-title">
+                    <SparklesPrism>
+                      {snapshot?.winnerName
+                        ? `${snapshot.winnerName.toUpperCase()} WINS!`
+                        : 'GG WELL PLAYED!'}
+                    </SparklesPrism>
+                  </h2>
+                  <div className="pa-victory-sub">
+                    {snapshot?.winnerName
+                      ? `Victory in ${room?.gameName ?? 'Pulse Arena'}`
+                      : `All ${totalJoined} players remain connected in room ${room?.roomCode}.`}
+                  </div>
+                  <div className="ended-scoreboard">
+                    {[...(snapshot?.players ?? room?.players ?? [])]
+                      .sort((a, b) => b.score - a.score)
+                      .slice(0, 6)
+                      .map((p, idx) => (
+                        <div key={p.id} className="ended-score-row">
+                          <span>
+                            #{idx + 1} {p.name}
+                          </span>
+                          <span className="score-pts">{p.score} PTS</span>
+                        </div>
+                      ))}
+                  </div>
+                  <div className="ended-actions">
+                    <button
+                      type="button"
+                      className="pa-btn pa-btn-tangerine"
+                      onClick={() => sendHostCommand('host:restart_game')}
+                    >
+                      PLAY AGAIN
+                    </button>
+                    <button
+                      type="button"
+                      className="pa-btn pa-btn-ceramic"
+                      onClick={() => sendHostCommand('host:back_to_lobby')}
+                    >
+                      BACK TO LOBBY
+                    </button>
+                  </div>
+                </motion.div>
+              </div>
+            )}
+          </div>
+        </main>
+      )}
+
+      {showQrModal && room?.qrDataUrl && (
+        <div className="qr-modal-backdrop" onClick={() => setShowQrModal(false)}>
+          <div className="qr-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="qr-modal-head">
+              <span>JOIN ROOM // {room.roomCode}</span>
+              <button
+                type="button"
+                className="pa-btn pa-btn-glass pa-btn-xs"
+                onClick={() => setShowQrModal(false)}
+              >
+                CLOSE
+              </button>
+            </div>
+            <div className="pa-qr-img-box">
+              <img src={room.qrDataUrl} alt={`QR code for room ${room.roomCode}`} />
+            </div>
+            <div className="pa-join-url">{room.joinUrl}</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

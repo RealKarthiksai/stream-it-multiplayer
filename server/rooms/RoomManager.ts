@@ -14,6 +14,11 @@ import {
 } from '../../shared/types/index.js';
 import { getModeRules } from '../../shared/game/layouts.js';
 import { ArenaSimulation } from '../game/ArenaSimulation.js';
+import { GamepadBridgeSimulation } from '../game/GamepadBridgeSimulation.js';
+import { KombatSimulation } from '../game/KombatSimulation.js';
+import { RaidSimulation } from '../game/RaidSimulation.js';
+import { SmashSimulation } from '../game/SmashSimulation.js';
+import type { GameSimulation } from '../game/types.js';
 import {
   buildJoinUrl,
   discoverLanInterfaces,
@@ -36,7 +41,25 @@ export interface ManagedRoom {
   joinUrl: string | null;
   qrDataUrl: string | null;
   players: PlayerRegistry;
-  simulation: ArenaSimulation;
+  simulation: GameSimulation;
+  lastStepAtPerf: number;
+}
+
+function createSimulationForGame(players: PlayerRegistry, gameId: GameId): GameSimulation {
+  const def = getGameDefinition(gameId);
+  switch (def.modeKind) {
+    case 'kombat':
+      return new KombatSimulation(players, gameId);
+    case 'smash':
+      return new SmashSimulation(players, gameId);
+    case 'raid':
+      return new RaidSimulation(players, gameId);
+    case 'gamepad':
+      return new GamepadBridgeSimulation(players, gameId);
+    case 'arena':
+    default:
+      return new ArenaSimulation(players, gameId);
+  }
 }
 
 export class RoomManager {
@@ -96,6 +119,9 @@ export class RoomManager {
       roomCode: room.roomCode,
       gameId: game.id,
       gameName: game.name,
+      modeKind: game.modeKind,
+      controllerProfile: game.controllerProfile,
+      tickRate: game.tickRate,
       phase: room.phase,
       hostConnected: room.hostConnected,
       selectedHostIp: room.selectedHostIp,
@@ -112,10 +138,11 @@ export class RoomManager {
     const game = getGameDefinition(room.gameId);
     const rules = getModeRules(game.id);
     const winner = room.simulation.getWinner();
-    return {
+    const snapshot: GameSnapshot = {
       roomCode: room.roomCode,
       gameId: game.id,
       gameName: game.name,
+      modeKind: game.modeKind,
       arenaLabel: game.arenaLabel,
       phase: room.phase,
       tick: room.simulation.getTick(),
@@ -135,6 +162,8 @@ export class RoomManager {
       projectiles: room.simulation.getProjectiles(),
       players: room.players.listPlayers(),
     };
+    room.simulation.populateSnapshot?.(snapshot);
+    return snapshot;
   }
 
   async createRoom(params: {
@@ -142,7 +171,6 @@ export class RoomManager {
     preferredIp?: string;
     gameId?: GameId;
   }): Promise<{ room: RoomPublicState; hostToken: string; managed: ManagedRoom }> {
-    // If host already owns an old room on this socket, clean it up cleanly
     const previousCode = this.roomCodeBySocket.get(params.hostSocketId);
     if (previousCode) {
       const prevRoom = this.rooms.get(previousCode);
@@ -155,7 +183,7 @@ export class RoomManager {
     const roomCode = this.generateUniqueRoomCode();
     const hostToken = crypto.randomBytes(24).toString('hex');
     const players = new PlayerRegistry(game.maxPlayers, game.id);
-    const simulation = new ArenaSimulation(players, game.id);
+    const simulation = createSimulationForGame(players, game.id);
 
     const managed: ManagedRoom = {
       roomCode,
@@ -170,6 +198,7 @@ export class RoomManager {
       qrDataUrl: null,
       players,
       simulation,
+      lastStepAtPerf: performance.now(),
     };
 
     await this.refreshRoomQr(managed);
@@ -270,10 +299,60 @@ export class RoomManager {
       };
     }
 
+    const prevModeKind = getGameDefinition(room.gameId).modeKind;
     room.gameId = game.id;
     room.maxPlayers = game.maxPlayers;
     room.players.setMaxPlayers(game.maxPlayers, game.id);
+
+    if (prevModeKind !== game.modeKind) {
+      room.simulation.close?.();
+      room.simulation = createSimulationForGame(room.players, game.id);
+    }
     room.simulation.setGameId(game.id);
+    return { ok: true, room: this.toPublicState(room) };
+  }
+
+  addBot(params: {
+    roomCode: string;
+    hostSocketId: string;
+    hostToken: string;
+    count?: number;
+  }): { ok: true; room: RoomPublicState } | { ok: false; error: string } {
+    const room = this.getRoom(params.roomCode);
+    if (!room) return { ok: false, error: 'Room not found' };
+    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+      return { ok: false, error: 'Only the room host can add AI bots' };
+    }
+    if (room.phase !== 'lobby') {
+      return { ok: false, error: 'Return to lobby before adding AI bots' };
+    }
+    const targetCount = params.count ?? 1;
+    for (let i = 0; i < targetCount; i++) {
+      const added = room.players.addBot();
+      if (!added.ok) {
+        if (i === 0) return { ok: false, error: added.error };
+        break;
+      }
+    }
+    return { ok: true, room: this.toPublicState(room) };
+  }
+
+  removeBot(params: {
+    roomCode: string;
+    hostSocketId: string;
+    hostToken: string;
+    playerId?: string;
+  }): { ok: true; room: RoomPublicState } | { ok: false; error: string } {
+    const room = this.getRoom(params.roomCode);
+    if (!room) return { ok: false, error: 'Room not found' };
+    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+      return { ok: false, error: 'Only the room host can remove AI bots' };
+    }
+    if (room.phase !== 'lobby') {
+      return { ok: false, error: 'Return to lobby before removing AI bots' };
+    }
+    const removed = room.players.removeBot(params.playerId);
+    if (!removed) return { ok: false, error: 'No AI bot to remove' };
     return { ok: true, room: this.toPublicState(room) };
   }
 
@@ -291,6 +370,7 @@ export class RoomManager {
     }
 
     room.phase = params.phase;
+    room.lastStepAtPerf = performance.now();
     if (params.resetPositions) {
       room.simulation.resetPlayerPositions();
       room.simulation.resetTick();
@@ -310,6 +390,7 @@ export class RoomManager {
     const normalized = roomCode.trim().toUpperCase();
     const room = this.rooms.get(normalized);
     if (!room) return;
+    room.simulation.close?.();
     this.roomCodeBySocket.delete(room.hostSocketId);
     for (const player of room.players.getAllInternal()) {
       this.roomCodeBySocket.delete(player.socketId);

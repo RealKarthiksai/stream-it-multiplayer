@@ -6,6 +6,10 @@ function sanitizeControlChars(value: string): string {
 }
 
 export const GameIdSchema = z.enum([
+  'vice-kombat',
+  'rooftop-smash',
+  'syndicate-raid',
+  'pc-gamepad',
   'duel-1v1',
   'quad-clash',
   'octo-scramble',
@@ -33,6 +37,13 @@ export const HostCreateRoomSchema = z.object({
 export const HostRoomActionSchema = z.object({
   roomCode: RoomCodeSchema,
   hostToken: z.string().trim().min(1),
+});
+
+export const HostBotActionSchema = z.object({
+  roomCode: RoomCodeSchema,
+  hostToken: z.string().trim().min(1),
+  count: z.number().int().min(1).max(8).optional(),
+  playerId: z.string().trim().min(1).optional(),
 });
 
 export const HostSelectIpSchema = z.object({
@@ -63,8 +74,45 @@ export const PlayerInputSchema = z.object({
 
 export const PlayerActionSchema = z.object({
   roomCode: RoomCodeSchema,
-  action: z.enum(['fire', 'dash']),
+  action: z.enum([
+    'fire',
+    'dash',
+    'attack',
+    'heavy',
+    'special',
+    'block',
+    'block_release',
+    'jump',
+    'throw',
+    'super',
+    'fatality_left',
+    'fatality_right',
+    'fatality_up',
+    'fatality_down',
+    'fatality_exec',
+  ]),
   seq: z.number().int().min(0),
+});
+
+export const PlayerPadStateSchema = z.object({
+  roomCode: RoomCodeSchema,
+  lx: z.number().finite(),
+  ly: z.number().finite(),
+  rx: z.number().finite().optional(),
+  ry: z.number().finite().optional(),
+  buttons: z.record(z.string(), z.boolean()),
+  seq: z.number().int().min(0),
+  sentAt: z.number().finite().optional(),
+});
+
+export const PlayerSelectLoadoutSchema = z.object({
+  roomCode: RoomCodeSchema,
+  loadoutId: z.string().trim().min(1).max(32),
+});
+
+export const PlayerCrowdVoteSchema = z.object({
+  roomCode: RoomCodeSchema,
+  modifierId: z.enum(['double-meter', 'low-gravity', 'meteor-drop', 'hyper-heal']),
 });
 
 export const PlayerLeaveSchema = z.object({

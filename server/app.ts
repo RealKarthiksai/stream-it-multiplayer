@@ -7,14 +7,18 @@ import { Server as SocketIOServer } from 'socket.io';
 import type { ViteDevServer } from 'vite';
 import type { ClientToServerEvents, ServerToClientEvents } from '../shared/events/index.js';
 import {
+  HostBotActionSchema,
   HostCreateRoomSchema,
   HostRoomActionSchema,
   HostSelectGameSchema,
   HostSelectIpSchema,
   PlayerActionSchema,
+  PlayerCrowdVoteSchema,
   PlayerInputSchema,
   PlayerJoinSchema,
   PlayerLeaveSchema,
+  PlayerPadStateSchema,
+  PlayerSelectLoadoutSchema,
   RoomCodeSchema,
 } from '../shared/schemas/index.js';
 import { TICK_INTERVAL_MS, getGameDefinition } from '../shared/types/index.js';
@@ -23,7 +27,10 @@ import { discoverLanInterfaces, pickPrimaryLanIp } from './networking/networkDis
 import { ServerLogger } from './networking/logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = path.resolve(__dirname, __dirname.includes(`${path.sep}dist${path.sep}`) ? '../../..' : '..');
+const PROJECT_ROOT = path.resolve(
+  __dirname,
+  __dirname.includes(`${path.sep}dist${path.sep}`) ? '../../..' : '..'
+);
 
 export interface CreateGameServerOptions {
   port?: number;
@@ -125,11 +132,9 @@ export async function createGameServer(
     primaryIp: options.primaryIp,
   });
 
-  // Track input transitions per player so logs capture input start/stop without flooding
   const activeMovementState = new Map<string, boolean>();
   const lastLogTimeByRoom = new Map<string, number>();
 
-  // API endpoints
   app.get('/api/health', (_req, res) => {
     const interfaces = discoverLanInterfaces();
     res.json({
@@ -173,6 +178,8 @@ export async function createGameServer(
       roomCode: room.roomCode,
       gameId: game.id,
       gameName: game.name,
+      modeKind: game.modeKind,
+      controllerProfile: game.controllerProfile,
       phase: room.phase,
       connectedCount: room.players.connectedCount(),
       totalPlayers: room.players.listPlayers().length,
@@ -180,7 +187,6 @@ export async function createGameServer(
     });
   });
 
-  // Frontend mounting (Vite dev middleware or built static dist/client)
   let viteDevServer: ViteDevServer | null = null;
   if (options.useViteDev) {
     const { createServer: createViteServer } = await import('vite');
@@ -236,7 +242,6 @@ export async function createGameServer(
     }
   }
 
-  // Socket.IO connection & real-time multiplayer protocol
   io.on('connection', (socket) => {
     const emitRoomUpdated = (roomCode: string) => {
       const room = roomManager.getRoom(roomCode);
@@ -348,46 +353,84 @@ export async function createGameServer(
       emitRoomUpdated(parsed.data.roomCode);
     });
 
+    socket.on('host:add_bot', (rawPayload, callback) => {
+      const parsed = HostBotActionSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        callback({ ok: false, error: 'Invalid add bot payload' });
+        return;
+      }
+      const res = roomManager.addBot({
+        roomCode: parsed.data.roomCode,
+        hostSocketId: socket.id,
+        hostToken: parsed.data.hostToken,
+        count: parsed.data.count,
+      });
+      if (!res.ok) {
+        callback(res);
+        return;
+      }
+      callback(res);
+      emitRoomUpdated(parsed.data.roomCode);
+    });
+
+    socket.on('host:remove_bot', (rawPayload, callback) => {
+      const parsed = HostBotActionSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        callback({ ok: false, error: 'Invalid remove bot payload' });
+        return;
+      }
+      const res = roomManager.removeBot({
+        roomCode: parsed.data.roomCode,
+        hostSocketId: socket.id,
+        hostToken: parsed.data.hostToken,
+        playerId: parsed.data.playerId,
+      });
+      if (!res.ok) {
+        callback(res);
+        return;
+      }
+      callback(res);
+      emitRoomUpdated(parsed.data.roomCode);
+    });
+
     const handlePhaseCommand = (
       eventName: string,
       phase: 'lobby' | 'playing' | 'ended',
       resetPositions: boolean
     ) => {
-      socket.on(
-        eventName as 'host:start_game',
-        (rawPayload, callback) => {
-          const parsed = HostRoomActionSchema.safeParse(rawPayload);
-          if (!parsed.success) {
-            callback({ ok: false, error: 'Invalid room control payload' });
-            return;
-          }
-          const res = roomManager.transitionPhase({
-            roomCode: parsed.data.roomCode,
-            hostSocketId: socket.id,
-            hostToken: parsed.data.hostToken,
-            phase,
-            resetPositions,
-          });
-          if (!res.ok) {
-            callback(res);
-            return;
-          }
-          logger.log('GAME_PHASE', `Room ${res.room.roomCode} -> ${phase}`, {
-            event: eventName,
-            players: res.room.connectedCount,
-          });
-          callback({ ok: true, room: res.room });
-          emitRoomUpdated(res.room.roomCode);
-          io.to(`room:${res.room.roomCode}:players`).emit('player:phase', {
-            roomCode: res.room.roomCode,
-            phase: res.room.phase,
-          });
-          io.to(`room:${res.room.roomCode}:host`).emit(
-            'game:state',
-            roomManager.toGameSnapshot(res.managed)
-          );
+      socket.on(eventName as 'host:start_game', (rawPayload, callback) => {
+        const parsed = HostRoomActionSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          callback({ ok: false, error: 'Invalid room control payload' });
+          return;
         }
-      );
+        const res = roomManager.transitionPhase({
+          roomCode: parsed.data.roomCode,
+          hostSocketId: socket.id,
+          hostToken: parsed.data.hostToken,
+          phase,
+          resetPositions,
+        });
+        if (!res.ok) {
+          callback(res);
+          return;
+        }
+        logger.log('GAME_PHASE', `Room ${res.room.roomCode} -> ${phase}`, {
+          event: eventName,
+          players: res.room.connectedCount,
+        });
+        callback({ ok: true, room: res.room });
+        emitRoomUpdated(res.room.roomCode);
+        io.to(`room:${res.room.roomCode}:players`).emit('player:phase', {
+          roomCode: res.room.roomCode,
+          phase: res.room.phase,
+        });
+        io.to(`room:${res.room.roomCode}:host`).emit(
+          'game:state',
+          roomManager.toGameSnapshot(res.managed)
+        );
+        emitControllerHud(res.managed);
+      });
     };
 
     handlePhaseCommand('host:start_game', 'playing', true);
@@ -465,6 +508,8 @@ export async function createGameServer(
         roomCode,
         gameId: game.id,
         gameName: game.name,
+        modeKind: game.modeKind,
+        controllerProfile: game.controllerProfile,
         maxPlayers: room.maxPlayers,
         roomPhase: room.phase,
         player: joinRes.player,
@@ -485,7 +530,6 @@ export async function createGameServer(
       const room = roomManager.getRoom(roomCode);
       if (!room) return;
 
-      // Authoritative identity check: derive player strictly from socket.id
       const player = room.players.getPlayerBySocket(socket.id);
       if (!player) return;
 
@@ -514,6 +558,22 @@ export async function createGameServer(
       }
     });
 
+    socket.on('player:pad_state', (rawPayload) => {
+      const parsed = PlayerPadStateSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+      const { roomCode, ...pad } = parsed.data;
+      const room = roomManager.getRoom(roomCode);
+      if (!room) return;
+      const player = room.players.getPlayerBySocket(socket.id);
+      if (!player) return;
+
+      if (room.simulation.applyPadState) {
+        room.simulation.applyPadState(player.id, pad);
+      } else {
+        room.simulation.applyInput(player.id, pad.lx, pad.ly, pad.seq, pad.sentAt);
+      }
+    });
+
     socket.on('player:action', (rawPayload) => {
       const parsed = PlayerActionSchema.safeParse(rawPayload);
       if (!parsed.success) return;
@@ -529,6 +589,51 @@ export async function createGameServer(
       if (triggered) {
         emitRoomUpdated(room.roomCode);
       }
+    });
+
+    socket.on('player:select_loadout', (rawPayload, callback) => {
+      const parsed = PlayerSelectLoadoutSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        callback?.({ ok: false, error: 'Invalid loadout selection' });
+        return;
+      }
+      const room = roomManager.getRoom(parsed.data.roomCode);
+      if (!room) {
+        callback?.({ ok: false, error: 'Room not found' });
+        return;
+      }
+      const player = room.players.getPlayerBySocket(socket.id);
+      if (!player) {
+        callback?.({ ok: false, error: 'Player not found' });
+        return;
+      }
+      if (room.simulation.setLoadout) {
+        room.simulation.setLoadout(player.id, parsed.data.loadoutId);
+      } else {
+        room.players.setLoadout(player.id, parsed.data.loadoutId);
+      }
+      emitRoomUpdated(room.roomCode);
+      callback?.({ ok: true });
+    });
+
+    socket.on('player:crowd_vote', (rawPayload, callback) => {
+      const parsed = PlayerCrowdVoteSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        callback?.({ ok: false, error: 'Invalid crowd vote' });
+        return;
+      }
+      const room = roomManager.getRoom(parsed.data.roomCode);
+      if (!room || room.phase !== 'playing') {
+        callback?.({ ok: false, error: 'Match is not live' });
+        return;
+      }
+      const player = room.players.getPlayerBySocket(socket.id);
+      if (!player) {
+        callback?.({ ok: false, error: 'Player not found' });
+        return;
+      }
+      const ok = room.simulation.castCrowdVote?.(player.id, parsed.data.modifierId) ?? false;
+      callback?.(ok ? { ok: true } : { ok: false, error: 'Already voted or active fighter' });
     });
 
     socket.on('player:leave', (rawPayload, callback) => {
@@ -592,16 +697,24 @@ export async function createGameServer(
     });
   });
 
-  // Authoritative drift-capped simulation loop (~32-35Hz)
+  // Dynamic adaptive simulation loop: 60Hz when any room needs 60Hz, otherwise 35Hz
   let closed = false;
   let lastTickTime = performance.now();
   let nextTickAt = lastTickTime + TICK_INTERVAL_MS;
   let tickHandle: ReturnType<typeof setTimeout> | null = null;
 
+  const getDesiredIntervalMs = (): number => {
+    for (const room of roomManager.listRooms()) {
+      if (room.phase === 'playing' && getGameDefinition(room.gameId).tickRate >= 60) {
+        return 1000 / 60;
+      }
+    }
+    return TICK_INTERVAL_MS;
+  };
+
   const scheduleNextTick = () => {
     if (closed) return;
     const now = performance.now();
-    // Subtract 1ms slack only above 16ms so Windows 15.6ms timer quantization does not slip to 46.8ms
     const rawWait = nextTickAt - now;
     const delayMs = rawWait > 16 ? Math.floor(rawWait) - 1 : Math.max(1, Math.round(rawWait));
     tickHandle = setTimeout(runSimulationTick, delayMs);
@@ -611,14 +724,20 @@ export async function createGameServer(
     if (closed) return;
     const nowPerf = performance.now();
     const nowWall = Date.now();
-    const dtSeconds = Math.min(0.1, Math.max(0.001, (nowPerf - lastTickTime) / 1000));
-    lastTickTime = nowPerf;
-    // Cap drift to 1 tick interval to prevent rapid-fire catch-up bursts after any OS sleep/GC
-    const nextTarget = nextTickAt + TICK_INTERVAL_MS;
-    nextTickAt = nextTarget <= nowPerf ? nowPerf + TICK_INTERVAL_MS : nextTarget;
+    const loopInterval = getDesiredIntervalMs();
+    const nextTarget = nextTickAt + loopInterval;
+    nextTickAt = nextTarget <= nowPerf ? nowPerf + loopInterval : nextTarget;
 
     for (const room of roomManager.listRooms()) {
       if (room.phase !== 'playing') continue;
+      const roomDef = getGameDefinition(room.gameId);
+      const roomInterval = 1000 / roomDef.tickRate;
+      const elapsedSinceRoom = nowPerf - room.lastStepAtPerf;
+      // Step 35Hz rooms on ~28ms boundaries even if another room runs at 60Hz
+      if (elapsedSinceRoom + 2 < roomInterval) continue;
+      room.lastStepAtPerf = nowPerf;
+
+      const dtSeconds = Math.min(0.1, Math.max(0.001, elapsedSinceRoom / 1000));
       const stepRes = room.simulation.step(room.phase, dtSeconds, nowWall);
 
       if (stepRes.matchEnded) {
@@ -639,10 +758,73 @@ export async function createGameServer(
       }
 
       io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
+      if (room.simulation.getTick() % 8 === 0 || stepRes.combatChanged || stepRes.matchEnded) {
+        emitControllerHud(room);
+      }
     }
 
+    lastTickTime = nowPerf;
     scheduleNextTick();
   };
+
+  function emitControllerHud(room: ReturnType<typeof roomManager.getRoom>): void {
+    if (!room) return;
+    const snap = roomManager.toGameSnapshot(room);
+    if (!snap.kombat && !snap.smash && !snap.raid) return;
+    io.to(`room:${room.roomCode}:players`).emit('controller:hud', {
+      roomCode: room.roomCode,
+      gameId: room.gameId,
+      ...(snap.kombat
+        ? {
+            kombat: {
+              activePlayerIds: snap.kombat.fighters.map((f) => f.playerId),
+              queuePlayerIds: snap.kombat.queuePlayerIds,
+              fighters: snap.kombat.fighters.map((f) => ({
+                playerId: f.playerId,
+                hp: f.hp,
+                maxHp: f.maxHp,
+                meter: f.meter,
+                roundsWon: f.roundsWon,
+              })),
+              finishHim: {
+                active: snap.kombat.finishHim.active,
+                winnerId: snap.kombat.finishHim.winnerId,
+                sequence: snap.kombat.finishHim.sequence,
+                progress: snap.kombat.finishHim.progress,
+                remainingMs: snap.kombat.finishHim.remainingMs,
+              },
+            },
+          }
+        : {}),
+      ...(snap.smash
+        ? {
+            smash: {
+              fighters: snap.smash.fighters.map((f) => ({
+                playerId: f.playerId,
+                damagePct: f.damagePct,
+                stocks: f.stocks,
+              })),
+            },
+          }
+        : {}),
+      ...(snap.raid
+        ? {
+            raid: {
+              bossPlayerId: snap.raid.boss.controlledByPlayerId,
+              heroes: snap.raid.heroes.map((h) => ({
+                playerId: h.playerId,
+                hp: h.hp,
+                maxHp: h.maxHp,
+                downed: h.downed,
+                reviveProgress: h.reviveProgress,
+                skillCooldownMs: h.skillCooldownMs,
+                ultimateCharge: h.ultimateCharge,
+              })),
+            },
+          }
+        : {}),
+    });
+  }
 
   scheduleNextTick();
 
@@ -665,6 +847,9 @@ export async function createGameServer(
       if (tickHandle) {
         clearTimeout(tickHandle);
         tickHandle = null;
+      }
+      for (const room of roomManager.listRooms()) {
+        room.simulation.close?.();
       }
       if (viteDevServer) {
         await viteDevServer.close();
