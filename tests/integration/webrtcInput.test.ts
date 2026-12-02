@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { io as createClient, type Socket } from 'socket.io-client';
 import { RTCIceCandidate, RTCPeerConnection, RTCSessionDescription } from 'werift';
 import type { ClientToServerEvents, ServerToClientEvents } from '../../shared/events/index.js';
-import type { GameSnapshot } from '../../shared/types/index.js';
+import { buttonMask, encodeFrame } from '../../shared/library/inputFrame.js';
+import type { GameId, GameSnapshot } from '../../shared/types/index.js';
 import { createGameServer, type RunningGameServer } from '../../server/app.js';
 
 type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -41,6 +42,8 @@ function waitForSnapshot(
   });
 }
 
+const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+
 describe('WebRTC unordered no-retransmit DataChannel input', () => {
   const servers: RunningGameServer[] = [];
   const sockets: TypedClientSocket[] = [];
@@ -58,7 +61,7 @@ describe('WebRTC unordered no-retransmit DataChannel input', () => {
     }
   });
 
-  it('negotiates DataChannel (ordered: false, maxRetransmits: 0) and moves player via UDP packets', async () => {
+  async function openPhone(gameId: GameId) {
     const server = await createGameServer({
       port: 0,
       host: '127.0.0.1',
@@ -74,7 +77,7 @@ describe('WebRTC unordered no-retransmit DataChannel input', () => {
 
     const { roomCode, hostToken } = await new Promise<{ roomCode: string; hostToken: string }>(
       (resolve, reject) => {
-        hostSocket.emit('host:create_room', { gameId: 'duel-1v1' }, (res) => {
+        hostSocket.emit('host:create_room', { gameId }, (res) => {
           if (!res.ok) return reject(new Error(res.error));
           resolve({ roomCode: res.room.roomCode, hostToken: res.hostToken });
         });
@@ -147,6 +150,12 @@ describe('WebRTC unordered no-retransmit DataChannel input', () => {
 
     await dcOpened;
 
+    return { server, hostSocket, playerSocket, roomCode, playerId, startX, dc };
+  }
+
+  it('negotiates DataChannel (ordered: false, maxRetransmits: 0) and moves player via UDP packets', async () => {
+    const { hostSocket, roomCode, playerId, startX, dc } = await openPhone('duel-1v1');
+
     // Verify Wi-Fi PSM keepalive echo ({ t: 'k', ts }) returns RTT payload
     const keepalivePromise = new Promise<number>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Keepalive echo timeout')), 3000);
@@ -180,5 +189,102 @@ describe('WebRTC unordered no-retransmit DataChannel input', () => {
     });
     const movedPlayer = movedSnap.players.find((p) => p.id === playerId)!;
     expect(movedPlayer.x).toBeGreaterThan(startX + 8);
+  });
+
+  it("applies binary frames to the socket's own player and drops stale ones", async () => {
+    const { server, hostSocket, playerSocket, roomCode, playerId, dc } =
+      await openPhone('pc-gamepad');
+    // Slot 9 is nobody here: the server must ignore it.
+    const frame = (seq: number, lx: number, buttons = 0) =>
+      Buffer.from(encodeFrame({ slot: 9, seq, t: 0, lx, ly: 0, rx: 0, ry: 0, buttons }));
+    const pad = (snap: GameSnapshot) => snap.gamepad?.slots.find((s) => s.playerId === playerId);
+
+    const room = server.roomManager.getRoom(roomCode)!;
+    room.lastActivityAt = 0;
+    dc.send(frame(65534, 1, buttonMask(['A'])));
+    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 1 && pad(s)?.buttons.A === true);
+    expect(room.lastActivityAt).toBeGreaterThan(0);
+
+    // u16 wrap, then an older frame, a truncated frame and JSON sent as binary
+    dc.send(frame(1, -1));
+    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === -1);
+    dc.send(frame(65535, 1));
+    dc.send(Buffer.from([0xa0, 1, 2]));
+    dc.send(Buffer.from(JSON.stringify({ t: 'p', roomCode, lx: 1, ly: 0, buttons: {}, seq: 1e6 })));
+    await settle();
+    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === -1);
+
+    // Socket.IO fallback runs ahead, then the channel resumes with the shared counter
+    playerSocket.emit('player:pad_state', { roomCode, lx: 0.5, ly: 0, buttons: {}, seq: 65538 });
+    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 0.5);
+    for (const seq of [3, 4, 5]) dc.send(frame(seq, 0));
+    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 0);
+
+    // A seat that is gone leaves nothing for frames to act on
+    await new Promise<void>((resolve) => {
+      playerSocket.emit('player:leave', { roomCode }, () => resolve());
+    });
+    if (dc.readyState === 'open') dc.send(frame(6, 1));
+    await settle();
+    await waitForSnapshot(hostSocket, (s) => pad(s) === undefined);
+  });
+
+  it('releases the pad even when the release arrives while the game is paused', async () => {
+    const { hostSocket, playerSocket, roomCode, playerId, dc } = await openPhone('pc-gamepad');
+    const pad = (snap: GameSnapshot) => snap.gamepad?.slots.find((s) => s.playerId === playerId);
+    const frame = (seq: number, lx: number) =>
+      Buffer.from(encodeFrame({ slot: 0, seq, t: 0, lx, ly: 0, rx: 0, ry: 0, buttons: 0 }));
+    const quickMenu = (open: boolean) =>
+      new Promise<boolean>((resolve) => {
+        playerSocket.emit('console:quick_menu', { roomCode, open }, (res) => resolve(res.ok));
+      });
+
+    dc.send(frame(1, 1));
+    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 1);
+    expect(await quickMenu(true)).toBe(true);
+    dc.send(frame(2, 0));
+    await settle();
+    expect(await quickMenu(false)).toBe(true);
+    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 0);
+  });
+
+  it('relays lobby ping to the host only, once a second, within range', async () => {
+    const server = await createGameServer({
+      port: 0,
+      host: '127.0.0.1',
+      serveStatic: false,
+      silentLogs: true,
+    });
+    servers.push(server);
+    const url = `http://127.0.0.1:${server.port}`;
+    const host = await connectSocket(url);
+    const phone = await connectSocket(url);
+    sockets.push(host, phone);
+    const roomCode = await new Promise<string>((resolve, reject) => {
+      host.emit('host:create_room', { gameId: 'duel-1v1' }, (res) =>
+        res.ok ? resolve(res.room.roomCode) : reject(new Error(res.error))
+      );
+    });
+    const playerId = await new Promise<string>((resolve, reject) => {
+      phone.emit('player:join', { roomCode, name: 'PINGER' }, (res) =>
+        res.ok ? resolve(res.player.id) : reject(new Error(res.error))
+      );
+    });
+
+    const seen: { playerId: string; rttMs: number }[] = [];
+    const leaked: unknown[] = [];
+    host.on('player:ping_report', (report) => seen.push(report));
+    phone.on('player:ping_report', (report) => leaked.push(report));
+    const room = server.roomManager.getRoom(roomCode)!;
+    room.lastActivityAt = 0;
+    for (const rttMs of [-1, 5001, 12, 13]) phone.emit('player:ping_report', { roomCode, rttMs });
+    await settle();
+    expect(seen).toEqual([{ playerId, rttMs: 12 }]);
+    expect(leaked).toEqual([]);
+    expect(room.lastActivityAt).toBe(0);
+
+    phone.emit('player:pad_state', { roomCode, lx: 0, ly: 0, buttons: {}, seq: 1 });
+    await settle();
+    expect(room.lastActivityAt).toBeGreaterThan(0);
   });
 });
