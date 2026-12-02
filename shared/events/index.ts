@@ -19,6 +19,8 @@ import type {
 } from '../types/index.js';
 import type { CrowdModifierId } from '../game/rosters.js';
 import type { PartyClientToServerEvents, PartyServerToClientEvents } from '../party/contract.js';
+import type { LibraryState } from '../library/state.js';
+import type { HapticCue } from '../haptics.js';
 
 export type HostRoomResponse =
   | { ok: true; room: RoomPublicState; hostToken: string }
@@ -50,6 +52,16 @@ export type PlayerJoinResponse =
     };
 
 export type BasicAckResponse = { ok: true } | { ok: false; error: string };
+
+export interface ControllerAbilityStatePayload {
+  slot: 'main' | 's1' | 's2' | 's3' | 's4';
+  state: 'ready' | 'cooldown' | 'charging' | 'locked' | 'disabled' | 'held';
+  cooldownMs?: number;
+  remainingMs?: number;
+  pct?: number;
+  glyph?: string;
+  label?: string;
+}
 
 export interface ControllerHudPayload {
   roomCode: string;
@@ -144,14 +156,20 @@ export interface RtcIceCandidateInit {
 
 export interface ServerToClientEvents extends PartyServerToClientEvents {
   'room:updated': (room: RoomPublicState) => void;
+  /** To the host of the room the library game runs in; idle with lastExit set = back to the shell. */
+  'library:state': (state: LibraryState) => void;
   'game:state': (snapshot: GameSnapshot) => void;
   'controller:hud': (hud: ControllerHudPayload) => void;
+  'controller:ability-state': (payload: ControllerAbilityStatePayload) => void;
+  /** To one player's socket only; never broadcast. */
+  'controller:haptic': (payload: { cues: HapticCue[] }) => void;
   'player:phase': (payload: {
     roomCode: string;
     phase: RoomPhase;
     player?: PlayerPublicState;
   }) => void;
   'room:closed': (payload: { roomCode: string; reason: string }) => void;
+  'player:ping_report': (payload: { playerId: string; rttMs: number }) => void;
   'rtc:answer': (payload: { sdp: string; type: 'answer' }) => void;
   'rtc:ice': (payload: { candidate: RtcIceCandidateInit | null }) => void;
 }
@@ -222,6 +240,15 @@ export interface ClientToServerEvents extends PartyClientToServerEvents {
   'host:select_game': (
     payload: { roomCode: string; hostToken: string; gameId: GameId; allowBench?: boolean },
     callback: (res: HostActionResponse) => void
+  ) => void;
+  /** Host computer only. Paths and arguments come from the host's games/local.json, never from here. */
+  'host:library_launch': (
+    payload: { roomCode: string; hostToken: string; libraryId: string },
+    callback: (res: BasicAckResponse) => void
+  ) => void;
+  'host:library_stop': (
+    payload: { roomCode: string; hostToken: string },
+    callback: (res: BasicAckResponse) => void
   ) => void;
   'console:navigate': (
     payload: { roomCode: string; dir: ConsoleNavDirection },
@@ -349,6 +376,7 @@ export interface ClientToServerEvents extends PartyClientToServerEvents {
     payload: { roomCode: string },
     callback?: (res: BasicAckResponse) => void
   ) => void;
+  'player:ping_report': (payload: { roomCode: string; rttMs: number }) => void;
   'rtc:offer': (payload: { roomCode: string; sdp: string; type: 'offer' }) => void;
   'rtc:ice': (payload: { roomCode: string; candidate: RtcIceCandidateInit | null }) => void;
 }
