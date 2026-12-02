@@ -32,6 +32,7 @@ import {
   pickPrimaryLanIp,
 } from '../networking/networkDiscovery.js';
 import { PlayerRegistry } from '../players/PlayerRegistry.js';
+import type { RoomStore } from './RoomStore.js';
 
 const HOST_GONE_LIMIT_MS = 30 * 60_000;
 const IDLE_LIMIT_MS = 6 * 60 * 60_000;
@@ -78,18 +79,21 @@ export class RoomManager {
   private readonly httpsPort: number | null;
   private readonly defaultProtocol: TransportProtocol;
   private readonly explicitPrimaryIp?: string;
+  private readonly roomStore?: RoomStore;
 
   constructor(options: {
     port: number;
     httpsPort?: number | null;
     defaultProtocol?: TransportProtocol;
     primaryIp?: string;
+    roomStore?: RoomStore;
   }) {
     this.port = options.port;
     this.httpsPort = options.httpsPort ?? null;
     this.defaultProtocol =
       options.defaultProtocol === 'https' && this.httpsPort !== null ? 'https' : 'http';
     this.explicitPrimaryIp = options.primaryIp;
+    this.roomStore = options.roomStore;
   }
 
   private generateUniqueRoomCode(): string {
@@ -270,6 +274,12 @@ export class RoomManager {
     await this.refreshRoomQr(managed);
     this.rooms.set(roomCode, managed);
     this.roomCodeBySocket.set(params.hostSocketId, roomCode);
+    this.roomStore?.create({
+      roomCode,
+      lastActivityAt: Date.now(),
+      phase: managed.phase,
+      gameId: managed.gameId,
+    });
 
     return {
       room: this.toPublicState(managed),
@@ -909,5 +919,6 @@ export class RoomManager {
       this.roomCodeBySocket.delete(player.socketId);
     }
     this.rooms.delete(normalized);
+    this.roomStore?.delete(normalized);
   }
 }

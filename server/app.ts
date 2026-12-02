@@ -3,7 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express, { type Express, type RequestHandler } from 'express';
+import express, { type Express } from 'express';
 import { Server as SocketIOServer } from 'socket.io';
 import type { ViteDevServer } from 'vite';
 import type { ClientToServerEvents, ServerToClientEvents } from '../shared/events/index.js';
@@ -49,7 +49,6 @@ import {
 } from './networking/networkDiscovery.js';
 import { describeError } from './networking/describeError.js';
 import { ServerLogger } from './networking/logger.js';
-import { createSafeOn } from './networking/safeHandlers.js';
 import {
   LocalTlsCertManager,
   getDefaultCertDir,
@@ -63,6 +62,10 @@ import { createPartyRegistry } from './party/registry.js';
 import type { AnyGameModule } from './party/types.js';
 import { createTelemetryRouter } from './telemetry/createTelemetryRouter.js';
 import { TelemetryStore } from './telemetry/TelemetryStore.js';
+import { attachSignaling } from './signaling/attachSignaling.js';
+import { listenWithFallback as listenHttpWithFallback, loopbackOnly } from './http/createHttpServer.js';
+import { SqliteRoomStore } from './rooms/SqliteRoomStore.js';
+import { SessionManager } from './sessions/SessionManager.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(
@@ -76,15 +79,6 @@ const SEAT_GRACE_IN_PLAY_MS = 180_000;
 const ROOM_SWEEP_MS = 60_000;
 const MAX_PACKET_BYTES = 131_072;
 const PARTY_RUNNING = { ok: false as const, error: 'End the party first.' };
-
-function isLoopback(address: string | undefined): boolean {
-  return /^(::1|(::ffff:)?127(\.\d{1,3}){3})$/.test(address ?? '');
-}
-
-const loopbackOnly: RequestHandler = (req, res, next) => {
-  if (isLoopback(req.socket.remoteAddress)) next();
-  else res.status(403).json({ error: 'Only available on the host computer' });
-};
 
 export interface CreateGameServerOptions {
   port?: number;
@@ -106,42 +100,6 @@ export interface CreateGameServerOptions {
   partyTimeScale?: number;
 }
 
-async function listenWithFallback(
-  server: http.Server | https.Server,
-  requestedPort: number,
-  host: string,
-  allowFallback: boolean
-): Promise<number> {
-  const maxAttempts = allowFallback && requestedPort > 0 ? 20 : 1;
-  let candidate = requestedPort;
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const onError = (err: NodeJS.ErrnoException) => {
-          server.off('error', onError);
-          reject(err);
-        };
-        server.once('error', onError);
-        server.listen(candidate, host, () => {
-          server.off('error', onError);
-          resolve();
-        });
-      });
-      const boundAddress = server.address();
-      return typeof boundAddress === 'object' && boundAddress ? boundAddress.port : candidate;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'EADDRINUSE' && attempt + 1 < maxAttempts) {
-        candidate += 1;
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw new Error(`Unable to bind port starting from ${requestedPort}`);
-}
-
 export interface RunningGameServer {
   app: Express;
   httpServer: http.Server;
@@ -152,6 +110,7 @@ export interface RunningGameServer {
   certBundle: TlsCertBundle | null;
   host: string;
   roomManager: RoomManager;
+  sessionManager: SessionManager;
   logger: ServerLogger;
   close: () => Promise<void>;
 }
@@ -199,7 +158,7 @@ export async function createGameServer(
     maxHttpBufferSize: MAX_PACKET_BYTES,
   });
 
-  await listenWithFallback(
+  await listenHttpWithFallback(
     httpServer,
     requestedPort,
     host,
@@ -289,11 +248,14 @@ export async function createGameServer(
     }
   }
 
+  const roomStore = new SqliteRoomStore(path.join(dataDir, 'rooms'));
+  const sessionManager = new SessionManager();
   const roomManager = new RoomManager({
     port: actualPort,
     httpsPort: actualHttpsPort,
     defaultProtocol: options.defaultProtocol ?? (actualHttpsPort !== null ? 'https' : 'http'),
     primaryIp: options.primaryIp,
+    roomStore,
   });
 
   const partyGames = createPartyRegistry(options.extraPartyGames);
@@ -314,6 +276,16 @@ export async function createGameServer(
       activeRooms: roomManager.listRooms().length,
       packaged: process.env.PULSE_PACKAGED === '1',
     });
+  });
+
+  app.post('/api/guest/forget', loopbackOnly, (req, res) => {
+    const guestId = typeof req.body?.guestId === 'string' ? req.body.guestId : '';
+    if (!guestId || guestId.length > 128) {
+      res.status(400).json({ ok: false, error: 'Invalid guestId' });
+      return;
+    }
+    sessionManager.forgetGuest(guestId);
+    res.json({ ok: true });
   });
 
   app.get('/api/network-interfaces', (req, res) => {
@@ -559,11 +531,16 @@ export async function createGameServer(
   };
 
   io.on('connection', (socket) => {
-    const on = createSafeOn(socket, logger, (event) => {
-      // Phones send these unattended; they must not keep an abandoned room open.
-      if (event === 'player:ping_report') return;
-      const room = roomManager.getRoomBySocket(socket.id);
-      if (room) room.lastActivityAt = performance.now();
+    const on = attachSignaling({
+      socket,
+      logger,
+      maxPayloadBytes: MAX_PACKET_BYTES,
+      onActivity: (event) => {
+        // Phones send these unattended; they must not keep an abandoned room open.
+        if (event === 'player:ping_report') return;
+        const room = roomManager.getRoomBySocket(socket.id);
+        if (room) room.lastActivityAt = performance.now();
+      },
     });
 
     /** A socket holds one role in one room; taking a new one gives up the old one. */
@@ -585,6 +562,7 @@ export async function createGameServer(
       socket,
       on,
       roomManager,
+      sessionManager,
       logger,
       games: partyGames,
       timeScale: options.partyTimeScale ?? 1,
@@ -833,6 +811,11 @@ export async function createGameServer(
         });
         return ack(joinRes);
       }
+      sessionManager.issueReconnectToken({
+        roomCode,
+        reconnectToken: joinRes.reconnectToken,
+        playerId: joinRes.player.id,
+      });
 
       leaveCurrentRoom({ roomCode: room.roomCode, as: 'player' });
       if (joinRes.replacedSocketId) detachFromRoom(joinRes.replacedSocketId, room.roomCode);
@@ -1373,6 +1356,8 @@ export async function createGameServer(
       for (const room of roomManager.listRooms()) {
         room.simulation.close?.();
       }
+      sessionManager.expire();
+      roomStore.close();
       if (viteDevServer) {
         await viteDevServer.close();
       }

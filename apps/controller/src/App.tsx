@@ -52,10 +52,12 @@ import type { AbilityStatePayload } from './controls/ActionCluster.js';
 import { recordTelemetry } from './utils/telemetry.js';
 import { ConnectionStatus } from './components/ConnectionStatus.js';
 import { connectionStateFromProbes } from '../../relay/src/signaling.js';
+import { getGuestIdentity, saveGuestProfile } from './utils/guestIdentity.js';
 
 type ControllerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 interface SavedControllerSession {
+  guestId: string;
   roomCode: string;
   name: string;
   reconnectToken: string;
@@ -154,6 +156,10 @@ export function App() {
   const saveSession = useCallback((session: SavedControllerSession) => {
     sessionRef.current = session;
     sessionStorage.setItem(getSessionKey(session.roomCode), JSON.stringify(session));
+    saveGuestProfile({
+      nickname: session.name,
+      color: session.player.colorHex,
+    });
   }, []);
 
   const clearSession = useCallback((code: string | null) => {
@@ -190,6 +196,7 @@ export function App() {
         recordControllerTelemetry({ type: 'join_succeeded' });
         recordControllerTelemetry({ type: 'controller_ready' });
         const nextSession: SavedControllerSession = {
+          guestId: getGuestIdentity().guestId,
           roomCode: res.roomCode,
           name: res.player.name,
           reconnectToken: res.reconnectToken,
