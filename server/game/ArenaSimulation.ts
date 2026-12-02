@@ -24,6 +24,12 @@ import {
   type GameSimulation,
   type SimulationStepResult,
 } from './types.js';
+import {
+  computeComebackBonus,
+  createInitialPracticeRound,
+  createRecapHook,
+  getRoundArcState,
+} from '../../shared/game/rematchLoop.js';
 
 export { getSpawnPoint };
 export type { SimulationStepResult };
@@ -54,6 +60,8 @@ export class ArenaSimulation implements GameSimulation {
   private roundActive = true;
   /** Per-player weapon loadout (WeaponId). Defaults to 'standard'. */
   private playerWeapons = new Map<string, WeaponId>();
+  private mixedSkillCatchUp = true;
+  private practiceRoundActive = false;
 
   constructor(registry: PlayerRegistry, gameId: GameId = 'mega-arena') {
     this.registry = registry;
@@ -147,6 +155,57 @@ export class ArenaSimulation implements GameSimulation {
 
   getRoundsToWin(): number {
     return this.roundsToWin;
+  }
+
+  getRoundArc(): ReturnType<typeof getRoundArcState> {
+    return getRoundArcState(this.elapsedMatchMs);
+  }
+
+  setMixedSkillCatchUp(enabled: boolean): void {
+    this.mixedSkillCatchUp = enabled;
+  }
+
+  getComebackBonus(playerId: string): number {
+    if (!this.mixedSkillCatchUp) return 0;
+    const player = this.registry.getInternalById(playerId);
+    if (!player) return 0;
+    const leaderScore = Math.max(
+      0,
+      ...this.registry.getActiveInternal().map((candidate) => candidate.score)
+    );
+    return computeComebackBonus(player.score, leaderScore);
+  }
+
+  startInitialPracticeRound(): { practice: true; botGuided: true; durationTargetSeconds: number } {
+    this.practiceRoundActive = true;
+    if (!this.registry.getActiveInternal().some((player) => player.isBot)) {
+      this.registry.addBot();
+    }
+    this.resetPlayerPositions();
+    return createInitialPracticeRound();
+  }
+
+  isPracticeRoundActive(): boolean {
+    return this.practiceRoundActive;
+  }
+
+  getRecapHook(): {
+    decisiveMoment: string;
+    mvpId: string | null;
+    highlights: readonly string[];
+  } | null {
+    if (!this.winnerId) return null;
+    const winner = this.registry.getInternalById(this.winnerId);
+    const mvp = [...this.registry.getActiveInternal()].sort(
+      (left, right) => right.score - left.score
+    )[0];
+    return createRecapHook({
+      decisiveMoment: `${winner?.name ?? 'Player'} won the decisive round`,
+      mvpId: mvp?.id ?? null,
+      highlights: mvp
+        ? [`${mvp.name} led with ${mvp.score} points`]
+        : [],
+    });
   }
 
   isRoundActive(): boolean {

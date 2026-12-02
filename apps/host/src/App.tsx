@@ -150,6 +150,7 @@ export function App() {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
+  const [rematchCountdown, setRematchCountdown] = useState<number | null>(null);
   const [tlsStatus, setTlsStatus] = useState<{
     httpsEnabled: boolean;
     httpPort: number;
@@ -452,6 +453,19 @@ export function App() {
     },
     [room]
   );
+
+  useEffect(() => {
+    if (rematchCountdown === null) return;
+    if (rematchCountdown <= 1) {
+      setRematchCountdown(null);
+      sendHostCommand('host:restart_game');
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setRematchCountdown((current) => current === null ? null : current - 1);
+    }, 1000);
+    return () => window.clearTimeout(timeout);
+  }, [rematchCountdown, sendHostCommand]);
 
   const handleSelectIp = useCallback(
     (ip: string) => {
@@ -885,10 +899,10 @@ export function App() {
                   <button
                     type="button"
                     className="pa-btn pa-btn-glass"
-                    onClick={() => sendHostCommand('host:restart_game')}
+                    onClick={() => setRematchCountdown(5)}
                     data-testid="restart-game-btn"
                   >
-                    REMATCH
+                    {rematchCountdown === null ? 'REMATCH' : `REMATCH IN ${rematchCountdown}`}
                   </button>
                   {phase === 'playing' && (
                     <button
@@ -1382,9 +1396,9 @@ export function App() {
                     <button
                       type="button"
                       className="pa-btn pa-btn-tangerine"
-                      onClick={() => sendHostCommand('host:restart_game')}
+                      onClick={() => setRematchCountdown(5)}
                     >
-                      PLAY AGAIN
+                      {rematchCountdown === null ? 'PLAY AGAIN' : `REMATCH IN ${rematchCountdown}`}
                     </button>
                     <button
                       type="button"

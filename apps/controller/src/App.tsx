@@ -109,6 +109,7 @@ export function App() {
   const [padStyle, setPadStyle] = useState<'dualsense' | 'classic'>('dualsense');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [touchStickActive, setTouchStickActive] = useState(false);
+  const [rematchVoted, setRematchVoted] = useState(false);
   const [tlsInfo, setTlsInfo] = useState<TlsStatusInfo | null>(null);
   const mobileSettings = useMobileSettings();
   const connectionState = connectionStateFromProbes({
@@ -137,6 +138,9 @@ export function App() {
         // Ignore offline TLS status lookup errors
       });
   }, []);
+  useEffect(() => {
+    if (roomPhase === 'playing') setRematchVoted(false);
+  }, [roomPhase]);
   useEffect(() => {
     const handlePageHide = () => recordControllerTelemetry({ type: 'session_ended' });
     window.addEventListener('pagehide', handlePageHide);
@@ -937,6 +941,22 @@ export function App() {
                 ? 'MATCH COMPLETE — WAITING FOR HOST REMATCH OR LOBBY...'
                 : 'PAIRED — WAITING FOR HOST TO START MATCH...'}
             </p>
+
+            {roomPhase === 'ended' && (
+              <button
+                type="button"
+                className="pa-btn pa-btn-tangerine"
+                data-testid="controller-rematch-vote"
+                disabled={rematchVoted}
+                onClick={() => {
+                  if (rematchVoted) return;
+                  setRematchVoted(true);
+                  recordControllerTelemetry({ type: 'rematch_clicked' });
+                }}
+              >
+                {rematchVoted ? 'REMATCH VOTE CAST' : 'VOTE REMATCH'}
+              </button>
+            )}
 
             {roomGameInfo?.gameId && (
               <LobbyLoadoutPicker
