@@ -5,6 +5,7 @@ import {
   type RTCDataChannel,
 } from 'werift';
 import type { RtcIceCandidateInit } from '../../shared/events/index.js';
+import { decodeFrame, type InputFrame } from '../../shared/library/inputFrame.js';
 import { RtcDataPacketSchema, type RtcDataPacket } from '../../shared/schemas/index.js';
 
 interface ManagedPeer {
@@ -23,6 +24,7 @@ export class WebRtcPeerManager {
     onAnswer: (answer: { sdp: string; type: 'answer' }) => void;
     onIceCandidate: (candidate: RtcIceCandidateInit | null) => void;
     onPacket: (packet: RtcDataPacket) => void;
+    onFrame: (frame: InputFrame) => void;
     onChannelState?: (open: boolean) => void;
   }): Promise<void> {
     this.closePeer(params.socketId);
@@ -59,19 +61,12 @@ export class WebRtcPeerManager {
       };
       channel.onmessage = ({ data }) => {
         try {
-          const text =
-            typeof data === 'string'
-              ? data
-              : Buffer.isBuffer(data)
-                ? data.toString('utf8')
-                : data instanceof ArrayBuffer
-                  ? Buffer.from(data).toString('utf8')
-                  : Buffer.from(
-                      (data as unknown as ArrayBufferView).buffer,
-                      (data as unknown as ArrayBufferView).byteOffset,
-                      (data as unknown as ArrayBufferView).byteLength
-                    ).toString('utf8');
-          const parsedJson: unknown = JSON.parse(text);
+          if (typeof data !== 'string') {
+            const frame = data instanceof Blob ? null : decodeFrame(data);
+            if (frame) params.onFrame(frame);
+            return;
+          }
+          const parsedJson: unknown = JSON.parse(data);
           const validated = RtcDataPacketSchema.safeParse(parsedJson);
           if (validated.success) {
             if (validated.data.t === 'k') {
