@@ -111,6 +111,8 @@ const MODE_SPEC_META: Record<
   },
 };
 
+const PING_STALE_MS = 5_000;
+
 export function App() {
   const socketRef = useRef<HostSocket | null>(null);
   const hostTokenRef = useRef<string | null>(null);
@@ -126,6 +128,7 @@ export function App() {
   const [selectedGameId, setSelectedGameId] = useState<GameId>('hyper-blitz');
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
+  const [pingByPlayer, setPingByPlayer] = useState<Record<string, number>>({});
   const [interfaces, setInterfaces] = useState<NetworkInterfaceInfo[]>([]);
   const [customIp, setCustomIp] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -330,7 +333,21 @@ export function App() {
       setSnapshot(nextSnapshot);
     });
 
+    const pingTimers = new Map<string, number>();
+    socket.on('player:ping_report', ({ playerId, rttMs }) => {
+      setPingByPlayer((prev) => ({ ...prev, [playerId]: rttMs }));
+      window.clearTimeout(pingTimers.get(playerId));
+      pingTimers.set(
+        playerId,
+        window.setTimeout(() => {
+          pingTimers.delete(playerId);
+          setPingByPlayer(({ [playerId]: _stale, ...rest }) => rest);
+        }, PING_STALE_MS)
+      );
+    });
+
     return () => {
+      for (const timer of pingTimers.values()) window.clearTimeout(timer);
       socket.disconnect();
       socketRef.current = null;
     };
@@ -1251,6 +1268,11 @@ export function App() {
                         style={{ backgroundColor: player.colorHex }}
                       />
                       <span>{player.colorName}</span>
+                      {player.connected && pingByPlayer[player.id] !== undefined && (
+                        <span data-testid={`roster-ping-${player.slotIndex}`}>
+                          {pingByPlayer[player.id]} ms
+                        </span>
+                      )}
                     </div>
                   </motion.div>
                 ) : (
