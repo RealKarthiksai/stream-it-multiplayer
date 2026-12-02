@@ -10,10 +10,25 @@ describe('relay signaling integration', () => {
   it('connects a host and player through validated room messages', () => {
     const registry = new InMemoryRoomRegistry({ now: () => 100, maxPlayers: 8 });
     const room = registry.createRoom();
-    const host = hostConnect(room.roomCode, 'host-token');
-    const player = playerConnect(room.roomCode, 'reconnect-token');
+    const joined = registry.playerJoin(room.roomCode, 'relay-player');
+    if (!joined.ok) throw new Error('expected join');
+    const host = hostConnect(registry, room.roomCode, room.hostToken ?? '');
+    const player = playerConnect(registry, room.roomCode, joined.reconnectToken);
     expect(host).toEqual({ ok: true, roomCode: room.roomCode });
     expect(player).toEqual({ ok: true, roomCode: room.roomCode });
+  });
+
+  it('rejects forged host and player credentials', () => {
+    const registry = new InMemoryRoomRegistry({ now: () => 100, maxPlayers: 8 });
+    const room = registry.createRoom();
+    expect(hostConnect(registry, room.roomCode, 'definitely-wrong')).toEqual({
+      ok: false,
+      reason: 'invalid_token',
+    });
+    expect(playerConnect(registry, room.roomCode, 'definitely-wrong')).toEqual({
+      ok: false,
+      reason: 'reconnect_expired',
+    });
   });
 
   it('uses the registry through the relay message handler', () => {
@@ -35,7 +50,8 @@ describe('relay signaling integration', () => {
   });
 
   it('rejects malformed room codes in direct host and player helpers', () => {
-    expect(hostConnect('BAD!', 'host-token').ok).toBe(false);
-    expect(playerConnect('BAD!', 'reconnect-token').ok).toBe(false);
+    const registry = new InMemoryRoomRegistry();
+    expect(hostConnect(registry, 'BAD!', 'host-token').ok).toBe(false);
+    expect(playerConnect(registry, 'BAD!', 'reconnect-token').ok).toBe(false);
   });
 });

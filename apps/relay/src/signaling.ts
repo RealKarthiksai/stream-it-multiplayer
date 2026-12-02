@@ -46,17 +46,34 @@ export function connectionStateFromProbes(input: {
   return 'network-blocked';
 }
 
-export function hostConnect(roomCode: string, token: string):
-  { ok: true; roomCode: string } | { ok: false; reason: 'invalid_payload' } {
+export function hostConnect(
+  registry: RelayRoomStore,
+  roomCode: string,
+  token: string
+):
+  { ok: true; roomCode: string } |
+  { ok: false; reason: 'invalid_payload' | 'room_not_found' | 'invalid_token' } {
   const code = RelayRoomCodeSchema.safeParse(roomCode);
   if (!code.success || !token) return { ok: false, reason: 'invalid_payload' };
+  const room = registry.getRoom(code.data);
+  if (!room) return { ok: false, reason: 'room_not_found' };
+  if (room.hostToken !== token) return { ok: false, reason: 'invalid_token' };
   return { ok: true, roomCode: code.data };
 }
 
-export function playerConnect(roomCode: string, reconnectToken: string):
-  { ok: true; roomCode: string } | { ok: false; reason: 'invalid_payload' } {
+export function playerConnect(
+  registry: RelayRoomStore,
+  roomCode: string,
+  reconnectToken: string
+):
+  { ok: true; roomCode: string } |
+  { ok: false; reason: 'invalid_payload' | 'room_not_found' | 'reconnect_expired' } {
   const code = RelayRoomCodeSchema.safeParse(roomCode);
   if (!code.success || !reconnectToken) return { ok: false, reason: 'invalid_payload' };
+  const room = registry.getRoom(code.data);
+  if (!room) return { ok: false, reason: 'room_not_found' };
+  const reconnect = registry.reconnectPlayer(code.data, reconnectToken);
+  if (!reconnect.ok) return reconnect;
   return { ok: true, roomCode: code.data };
 }
 
@@ -76,9 +93,9 @@ export function relaySignalingHandler(registry: RelayRoomStore) {
       const playerId = `relay-${cryptoRandomId()}`;
       return registry.playerJoin(message.roomCode, playerId);
     }
-    if (message.type === 'host') return hostConnect(message.roomCode, message.token);
+    if (message.type === 'host') return hostConnect(registry, message.roomCode, message.token);
     if (message.type === 'player') {
-      return playerConnect(message.roomCode, message.reconnectToken ?? '');
+      return playerConnect(registry, message.roomCode, message.reconnectToken ?? '');
     }
     return registry.reconnectPlayer(message.roomCode, message.reconnectToken);
   };

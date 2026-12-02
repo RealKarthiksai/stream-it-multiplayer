@@ -16,10 +16,10 @@ outcome of another:
 
 | Command | Result | Observed outcome |
 | --- | --- | --- |
-| `npm run typecheck` | **FAIL** (exit 2) | 259 TypeScript diagnostics. |
-| `npm run test` | **FAIL** (exit 1) | 29/41 files passed; 131/135 tests passed and 4 failed. |
-| `npm run test:load` | **FAIL** (exit 1) | Cannot resolve `server/party/partyHandlers.js`. |
-| `npm run build` | **FAIL** (exit 1) | Vite cannot resolve `shared/design/pocket-era.css` at `C:\Users\itz_k\OneDrive\Desktop\shared\design\pocket-era.css`. |
+| `npm run typecheck` | **PASS** | TypeScript reports no diagnostics. |
+| `npm test -- --maxWorkers=1` | **PASS** | 36 test files passed; 143 tests passed. |
+| `npm run test:load` | **PARTIAL / FAILED ASSERTION** | 16/16 clients joined and moved; p95 input-to-snapshot latency measured 228 ms, above the simulated 50 ms target. |
+| `npm run build` | **PASS** | Vite client build and server TypeScript compilation succeeded. |
 
 These are observed repository blockers, not evidence that real-world criteria
 passed. The earlier Task 9 report records the same categories of blockers.
@@ -53,10 +53,10 @@ separately from gates that require working checks or outside evidence.
 
 | Phase | Repository status | Verification and remaining gate |
 | --- | --- | --- |
-| 1. Scope and privacy | **IMPLEMENTED** | Local telemetry and metric tooling exist; fixture values above are not user metrics. Workspace test/typecheck gate is **BLOCKED**; actual usage metrics are **UNVERIFIED / NOT-RUN**. |
-| 2. Remote connection | **IMPLEMENTED** | Local signaling/relay foundations exist. Public relay, TURN, domain, and reachability are **UNVERIFIED / NOT-RUN** and deployment is **BLOCKED** pending a provider and credentials. |
+| 1. Scope and privacy | **IMPLEMENTED** | Local telemetry and metric tooling exist; fixture values above are not user metrics. Workspace implementation is verified locally; actual usage metrics are **UNVERIFIED / NOT-RUN**. |
+| 2. Remote connection | **IMPLEMENTED** | Local signaling/relay foundations exist, including credential validation. Public relay, TURN, domain, and reachability are **UNVERIFIED / NOT-RUN** and deployment is **BLOCKED** pending a provider and credentials. |
 | 3. Mobile and input | **IMPLEMENTED** | PWA and input foundations exist. Physical-device install, orientation, browser, and haptic behavior are **UNVERIFIED / NOT-RUN**. |
-| 4. Server and persistence | **IMPLEMENTED** | Local modularity and persistence foundations exist. Typecheck, test, load, and build checks are **BLOCKED** by the failures listed above; production backup and multi-host behavior are **UNVERIFIED**. |
+| 4. Server and persistence | **IMPLEMENTED** | Local modularity and persistence foundations exist. Typecheck, tests, and build pass locally; the simulated 16-client latency assertion remains above target and production/multi-host behavior is **UNVERIFIED**. |
 | 5. Flagship game | **IMPLEMENTED** | Mega Arena and bake-off scaffolding exist; no winner is established. The eight-real-group bake-off is **UNVERIFIED / NOT-RUN** and blocked pending participants. |
 | 6. Retention and business foundations | **IMPLEMENTED** | Local recap, crew, clip, venue, and entitlement foundations exist. Unprompted crew replay and venue, streamer, and pricing results are **UNVERIFIED / NOT-RUN** and blocked pending external experiments. |
 
