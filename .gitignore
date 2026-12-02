@@ -6,4 +6,5 @@ logs/
 *.log
 games/local.json
 labs/external-games/games/local.json
+data/telemetry/
 `n.worktrees/

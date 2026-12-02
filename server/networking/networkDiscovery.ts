@@ -128,13 +128,17 @@ export function buildJoinUrl(
   ip: string,
   port: number,
   roomCode: string,
-  protocol: 'http' | 'https' = 'http'
+  protocol: 'http' | 'https' = 'http',
+  telemetrySessionId?: string
 ): string {
   const trimmedIp = ip.trim();
   if (isForbiddenHostIp(trimmedIp) || !isValidIpv4(trimmedIp)) {
     throw new Error(`Refusing to build join URL with invalid or local-only address "${ip}"`);
   }
-  return `${protocol}://${trimmedIp}:${port}/join/${roomCode.trim().toUpperCase()}`;
+  const telemetryQuery = telemetrySessionId
+    ? `?telemetrySessionId=${encodeURIComponent(telemetrySessionId)}`
+    : '';
+  return `${protocol}://${trimmedIp}:${port}/join/${roomCode.trim().toUpperCase()}${telemetryQuery}`;
 }
 
 export function buildTrustUrl(ip: string, httpPort: number, roomCode?: string): string {

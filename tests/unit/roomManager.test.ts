@@ -7,7 +7,13 @@ describe('RoomManager', () => {
     const created = await manager.createRoom({ hostSocketId: 'host_1' });
 
     expect(created.room.roomCode).toMatch(/^[A-Z0-9]{6}$/);
-    expect(created.room.joinUrl).toBe(`http://192.168.1.44:3000/join/${created.room.roomCode}`);
+    const joinUrl = new URL(created.room.joinUrl!);
+    expect(`${joinUrl.origin}${joinUrl.pathname}`).toBe(
+      `http://192.168.1.44:3000/join/${created.room.roomCode}`
+    );
+    expect(joinUrl.searchParams.get('telemetrySessionId')).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+    );
     expect(created.room.qrDataUrl?.startsWith('data:image/png;base64,')).toBe(true);
     expect(created.room.phase).toBe('lobby');
   });

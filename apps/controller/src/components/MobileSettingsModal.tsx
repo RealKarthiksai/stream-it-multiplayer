@@ -1,5 +1,10 @@
+import { useState } from 'react';
 import type { MobileControlSettings } from '../hooks/useMobileSettings.js';
 import { triggerTactile, type VibrationIntensity } from '../utils/tactile.js';
+import {
+  isTelemetryEnabled,
+  setTelemetryEnabled,
+} from '../utils/telemetry.js';
 
 interface MobileSettingsModalProps {
   open: boolean;
@@ -16,6 +21,7 @@ export function MobileSettingsModal({
   onReset,
   onClose,
 }: MobileSettingsModalProps) {
+  const [telemetryEnabled, setTelemetryEnabledState] = useState(isTelemetryEnabled);
   if (!open) return null;
 
   const vibrationLevels: Array<{ id: VibrationIntensity; label: string }> = [
@@ -176,6 +182,27 @@ export function MobileSettingsModal({
                 onClick={() => onUpdate({ clickSound: !settings.clickSound })}
               >
                 {settings.clickSound ? 'CLICK ON' : 'CLICK OFF'}
+              </button>
+            </div>
+          </div>
+
+          <div className="ms-row">
+            <div className="ms-label">
+              <strong>ANONYMOUS USAGE METRICS</strong>
+              <span>Stored locally and sent only to this game host</span>
+            </div>
+            <div className="ms-seg">
+              <button
+                type="button"
+                className={telemetryEnabled ? 'active' : ''}
+                aria-pressed={telemetryEnabled}
+                onClick={() => {
+                  const next = !telemetryEnabled;
+                  setTelemetryEnabled(next);
+                  setTelemetryEnabledState(next);
+                }}
+              >
+                {telemetryEnabled ? 'ON' : 'OFF'}
               </button>
             </div>
           </div>

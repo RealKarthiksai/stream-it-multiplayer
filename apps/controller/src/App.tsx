@@ -9,6 +9,7 @@ import type {
   RtcIceCandidateInit,
   ServerToClientEvents,
 } from '../../../shared/events/index.js';
+import type { TelemetryEventInput } from '../../../shared/telemetry/events.js';
 import { BUTTON_NAMES, encodeFrame, isPressed } from '../../../shared/library/inputFrame.js';
 import { patternFor } from '../../../shared/haptics.js';
 import type { CrowdModifierId } from '../../../shared/game/rosters.js';
@@ -47,6 +48,7 @@ import { RtcInputLink } from './utils/RtcInputLink.js';
 import { ControlsSurface } from './controls/ControlsSurface.js';
 import { loadControllerProfile, isNewControlsEnabled } from './controls/profileLoader.js';
 import type { AbilityStatePayload } from './controls/ActionCluster.js';
+import { recordTelemetry } from './utils/telemetry.js';
 
 type ControllerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -64,6 +66,12 @@ function getRoomCodeFromPath(): string {
 
 function getSessionKey(roomCode: string): string {
   return `pulse-arena:player:${roomCode.toUpperCase()}`;
+}
+
+function recordControllerTelemetry(event: TelemetryEventInput): void {
+  const sharedSessionId =
+    new URLSearchParams(window.location.search).get('telemetrySessionId') ?? undefined;
+  recordTelemetry(event, sharedSessionId);
 }
 
 export function App() {
@@ -117,6 +125,11 @@ export function App() {
       });
   }, []);
   useEffect(() => {
+    const handlePageHide = () => recordControllerTelemetry({ type: 'session_ended' });
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, []);
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     let stored: string | null = null;
     try {
@@ -157,8 +170,10 @@ export function App() {
 
   const performJoin = useCallback(
     (payload: { roomCode: string; name: string; reconnectToken?: string }) => {
+      recordControllerTelemetry({ type: 'join_started' });
       const socket = socketRef.current;
       if (!socket || !socket.connected) {
+        recordControllerTelemetry({ type: 'join_failed', reason: 'disconnected' });
         setErrorMsg('Connecting to game server...');
         return;
       }
@@ -169,6 +184,7 @@ export function App() {
       socket.emit('player:join', payload, (res) => {
         setJoining(false);
         if (!res.ok) {
+          recordControllerTelemetry({ type: 'join_failed', reason: 'unknown' });
           if (payload.reconnectToken && res.code === 'ROOM_NOT_FOUND') {
             clearSession(payload.roomCode);
           }
@@ -176,6 +192,8 @@ export function App() {
           return;
         }
 
+        recordControllerTelemetry({ type: 'join_succeeded' });
+        recordControllerTelemetry({ type: 'controller_ready' });
         const nextSession: SavedControllerSession = {
           roomCode: res.roomCode,
           name: res.player.name,

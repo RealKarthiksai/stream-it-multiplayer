@@ -61,6 +61,8 @@ import { WebRtcPeerManager } from './net/WebRtcPeerManager.js';
 import { registerPartyHandlers } from './party/partyHandlers.js';
 import { createPartyRegistry } from './party/registry.js';
 import type { AnyGameModule } from './party/types.js';
+import { createTelemetryRouter } from './telemetry/createTelemetryRouter.js';
+import { TelemetryStore } from './telemetry/TelemetryStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(
@@ -177,6 +179,11 @@ export async function createGameServer(
 
   const app = express();
   app.use(express.json());
+  app.use(
+    createTelemetryRouter(
+      new TelemetryStore(path.join(dataDir, 'telemetry', 'events.jsonl'))
+    )
+  );
 
   const httpServer = http.createServer(app);
   httpServer.on('connection', (tcpSocket) => {

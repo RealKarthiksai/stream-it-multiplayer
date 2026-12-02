@@ -45,6 +45,7 @@ function getCatalogForCategory(category: ConsoleCategory) {
 
 export interface ManagedRoom {
   roomCode: string;
+  telemetrySessionId: string;
   gameId: GameId;
   maxPlayers: number;
   consoleMode: boolean;
@@ -131,7 +132,13 @@ export class RoomManager {
     const protocol: TransportProtocol = useHttps ? 'https' : 'http';
     const activePort = useHttps ? this.httpsPort! : this.port;
     room.protocol = protocol;
-    room.joinUrl = buildJoinUrl(room.selectedHostIp, activePort, room.roomCode, protocol);
+    room.joinUrl = buildJoinUrl(
+      room.selectedHostIp,
+      activePort,
+      room.roomCode,
+      protocol,
+      room.telemetrySessionId
+    );
     room.qrDataUrl = await generateJoinQrDataUrl(room.joinUrl);
     room.trustUrl =
       this.httpsPort !== null ? buildTrustUrl(room.selectedHostIp, this.port, room.roomCode) : null;
@@ -228,6 +235,7 @@ export class RoomManager {
 
     const managed: ManagedRoom = {
       roomCode,
+      telemetrySessionId: crypto.randomUUID(),
       gameId: game.id,
       maxPlayers: game.maxPlayers,
       consoleMode,

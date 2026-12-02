@@ -37,6 +37,7 @@ import { ConsoleOverlay } from './components/ConsoleOverlay.js';
 import { LandingHero } from './components/LandingHero.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import { ModeTacticalMap, PocketEraLogo } from './components/Doodles.js';
+import { recordTelemetry } from './utils/telemetry.js';
 
 type HostSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 type HostView = 'console' | 'landing' | 'games' | 'room';
@@ -112,10 +113,23 @@ const MODE_SPEC_META: Record<
 
 const PING_STALE_MS = 5_000;
 
+function getTelemetrySessionId(joinUrl: string | null): string | undefined {
+  if (!joinUrl) return undefined;
+  try {
+    return new URL(joinUrl).searchParams.get('telemetrySessionId') ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function App() {
   const socketRef = useRef<HostSocket | null>(null);
   const hostTokenRef = useRef<string | null>(null);
   const confettiFiredRef = useRef<string | null>(null);
+  const lastQrShownRoomRef = useRef<string | null>(null);
+  const lastTelemetryPhaseRef = useRef<string | null>(null);
+  const matchStartedAtRef = useRef<number | null>(null);
+  const telemetrySessionIdRef = useRef<string | undefined>(undefined);
 
   const [socketConnected, setSocketConnected] = useState(false);
   const [view, setView] = useState<HostView>(() => {
@@ -215,6 +229,8 @@ export function App() {
             return;
           }
           hostTokenRef.current = res.hostToken;
+          telemetrySessionIdRef.current = getTelemetrySessionId(res.room.joinUrl);
+          recordTelemetry({ type: 'room_created' }, telemetrySessionIdRef.current);
           sessionStorage.setItem(
             HOST_SESSION_KEY,
             JSON.stringify({ roomCode: res.room.roomCode, hostToken: res.hostToken })
@@ -355,6 +371,40 @@ export function App() {
   const phase = room?.phase ?? 'lobby';
 
   useEffect(() => {
+    if (!room?.qrDataUrl || lastQrShownRoomRef.current === room.roomCode) return;
+    lastQrShownRoomRef.current = room.roomCode;
+    telemetrySessionIdRef.current =
+      getTelemetrySessionId(room.joinUrl) ?? telemetrySessionIdRef.current;
+    recordTelemetry({ type: 'qr_shown' }, telemetrySessionIdRef.current);
+  }, [room?.qrDataUrl, room?.roomCode]);
+
+  useEffect(() => {
+    const previousPhase = lastTelemetryPhaseRef.current;
+    if (phase === 'playing' && previousPhase !== 'playing') {
+      matchStartedAtRef.current = Date.now();
+      recordTelemetry({ type: 'match_started' }, telemetrySessionIdRef.current);
+    } else if (phase === 'ended' && previousPhase === 'playing') {
+      const durationMs = Math.max(0, Date.now() - (matchStartedAtRef.current ?? Date.now()));
+      recordTelemetry({
+        type: 'match_ended',
+        durationMs,
+        playerCount: room?.connectedCount ?? room?.players.length ?? 0,
+      }, telemetrySessionIdRef.current);
+      matchStartedAtRef.current = null;
+    } else if (phase === 'lobby') {
+      matchStartedAtRef.current = null;
+    }
+    lastTelemetryPhaseRef.current = phase;
+  }, [phase, room]);
+
+  useEffect(() => {
+    const handlePageHide = () =>
+      recordTelemetry({ type: 'session_ended' }, telemetrySessionIdRef.current);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, []);
+
+  useEffect(() => {
     const key = room ? `${room.roomCode}:${phase}:${snapshot?.tick ?? 0}` : null;
     if (phase === 'ended' && key && confettiFiredRef.current !== `${room?.roomCode}:ended`) {
       confettiFiredRef.current = `${room?.roomCode}:ended`;
@@ -390,6 +440,12 @@ export function App() {
           setErrorMsg(res.error);
         } else {
           setRoom(res.room);
+          if (event === 'host:restart_game') {
+            recordTelemetry({ type: 'rematch_clicked' }, telemetrySessionIdRef.current);
+            matchStartedAtRef.current = Date.now();
+            lastTelemetryPhaseRef.current = 'playing';
+            recordTelemetry({ type: 'match_started' }, telemetrySessionIdRef.current);
+          }
           if (res.room.phase === 'lobby') {
             setShowQrModal(false);
           }
