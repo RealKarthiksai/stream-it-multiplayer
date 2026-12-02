@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { io as createClient, type Socket } from 'socket.io-client';
 import type { ClientToServerEvents, ServerToClientEvents } from '../../shared/events/index.js';
 import { MAX_PLAYERS, type GameSnapshot, type RoomPublicState } from '../../shared/types/index.js';
@@ -150,6 +151,17 @@ async function main() {
       (latestSnapshot as GameSnapshot).players.map((p) => [p.id, { x: p.x, y: p.y }])
     );
 
+    // Breakdown probes for the input phase: event-loop stalls in this process (server and
+    // clients share it) and how many full room:updated broadcasts one phone receives.
+    const loopDelay = monitorEventLoopDelay({ resolution: 10 });
+    let roomUpdatesDuringInput = 0;
+    const countRoomUpdate = () => {
+      roomUpdatesDuringInput += 1;
+    };
+    const probeSocket = joinedClients[0]!.socket;
+    probeSocket.on('room:updated', countRoomUpdate);
+    loopDelay.enable();
+
     // Stream independent directional inputs across all 16 clients for 1.5s (~30 rounds)
     for (let step = 0; step < 30; step++) {
       for (const client of joinedClients) {
@@ -167,6 +179,8 @@ async function main() {
       }
       await sleep(50);
     }
+    loopDelay.disable();
+    probeSocket.off('room:updated', countRoomUpdate);
 
     await sleep(100);
     const afterMoveSnap = latestSnapshot as GameSnapshot;
@@ -248,6 +262,10 @@ async function main() {
     console.log(`  total: min=${min}ms | p50=${p50}ms | p95=${p95}ms | p99=${p99}ms | max=${max}ms`);
     console.log(
       `  breakdown: srvWait p50=${percentile(serverWaitMs, 50)}ms p95=${percentile(serverWaitMs, 95)}ms | netWait p95=${percentile(networkMs, 95)}ms | tickInterval p50=${percentile(tickIntervalsMs, 50)}ms p95=${percentile(tickIntervalsMs, 95)}ms max=${tickIntervalsMs[tickIntervalsMs.length - 1] ?? 0}ms`
+    );
+    const nsToMs = (ns: number) => (ns / 1e6).toFixed(1);
+    console.log(
+      `  eventLoop (input phase): p99=${nsToMs(loopDelay.percentile(99))}ms max=${nsToMs(loopDelay.max)}ms | room:updated to one player during input: ${roomUpdatesDuringInput}`
     );
     console.log('  top 10 total latencies (ms):', latenciesMs.slice(-10));
     console.log('  top 10 tick intervals (ms):', tickIntervalsMs.slice(-10));

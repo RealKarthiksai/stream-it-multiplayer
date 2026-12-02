@@ -443,7 +443,18 @@ export async function createGameServer(
   const rtcManager = new WebRtcPeerManager();
 
   const emitRoomUpdated = (room: ManagedRoom) => {
+    room.publicStateDirty = false;
     io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
+  };
+
+  // Combat changes (shots, hits, ammo regen) can fire many times per tick across 16
+  // players; they go out at most once per tick per room and without the QR payload.
+  const emitCombatUpdate = (room: ManagedRoom) => {
+    room.publicStateDirty = false;
+    io.to(`room:${room.roomCode}`).emit(
+      'room:updated',
+      roomManager.toPublicState(room, { includeQr: false })
+    );
   };
 
   const emitRoomUpdatedByCode = (roomCode: string) => {
@@ -913,7 +924,7 @@ export async function createGameServer(
       const player = room.players.getPlayerBySocket(socket.id);
       if (!player || !player.seated) return;
       if (room.simulation.triggerAction(player.id, payload.action, payload.seq)) {
-        emitRoomUpdated(room);
+        room.publicStateDirty = true;
       }
     };
 
@@ -1148,13 +1159,13 @@ export async function createGameServer(
           winnerId: winner.winnerId,
           winnerName: winner.winnerName,
         });
-        io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
+        emitRoomUpdated(room);
         io.to(`room:${room.roomCode}:players`).emit('player:phase', {
           roomCode: room.roomCode,
           phase: 'ended',
         });
-      } else if (stepRes.combatChanged) {
-        io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
+      } else if (stepRes.combatChanged || room.publicStateDirty) {
+        emitCombatUpdate(room);
       }
 
       io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));

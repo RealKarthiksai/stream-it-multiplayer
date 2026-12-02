@@ -66,6 +66,8 @@ export interface ManagedRoom {
   players: PlayerRegistry;
   simulation: GameSimulation;
   lastStepAtPerf: number;
+  /** Combat state changed between ticks; the tick loop flushes it as one room:updated. */
+  publicStateDirty: boolean;
 }
 
 function createSimulationForGame(players: PlayerRegistry, gameId: GameId): GameSimulation {
@@ -148,7 +150,11 @@ export class RoomManager {
       this.httpsPort !== null ? buildTrustUrl(room.selectedHostIp, this.port, room.roomCode) : null;
   }
 
-  toPublicState(room: ManagedRoom): RoomPublicState {
+  /**
+   * includeQr=false omits the QR data URL (several KB) from high-frequency combat
+   * updates; clients keep the last QR they received.
+   */
+  toPublicState(room: ManagedRoom, { includeQr = true }: { includeQr?: boolean } = {}): RoomPublicState {
     const players = room.players.listPlayers();
     const game = getGameDefinition(room.gameId);
     return {
@@ -166,7 +172,7 @@ export class RoomManager {
       httpsPort: this.httpsPort,
       trustUrl: room.trustUrl,
       joinUrl: room.joinUrl,
-      qrDataUrl: room.qrDataUrl,
+      ...(includeQr ? { qrDataUrl: room.qrDataUrl } : {}),
       maxPlayers: room.maxPlayers,
       consoleMode: room.consoleMode,
       roomCapacity: room.players.getRoomCapacity(),
@@ -269,6 +275,7 @@ export class RoomManager {
       players,
       simulation,
       lastStepAtPerf: performance.now(),
+      publicStateDirty: false,
     };
 
     await this.refreshRoomQr(managed);

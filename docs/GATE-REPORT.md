@@ -70,3 +70,49 @@ separately from gates that require working checks or outside evidence.
 4. Conduct the required eight-group bake-off before selecting a flagship winner.
 5. Collect consented session and later-week crew-replay observations; run venue,
    streamer, and pricing experiments before reporting those metrics.
+
+## Merge-harden pass (brief `merge-harden-oss-games`, 2026-12-02)
+
+### P1 merge
+
+`party-redesign` now holds both lines of work: the redesign commit, a `--no-ff`
+merge of `phase-workspace-complete-2026-12-02`, and a post-merge fix. `main` was
+fast-forwarded to it. Local gate after the merge: typecheck PASS, `npm test`
+36 files / 144 tests PASS, build PASS, `scripts/check-file-size.ts` exit 0.
+Server check: `/join` 200 and `/api/health` 200 JSON over HTTPS.
+
+### P2 load latency: cause read from the code (no load run in this pass)
+
+The user asked for no live load run, so the 228 ms p95 above was not re-measured.
+
+What the code shows:
+
+- Every successful `player:action` (each shot or dash) called `emitRoomUpdated`,
+  which broadcasts the full `RoomPublicState` to the host and every phone at once.
+  The tick loop did the same whenever `combatChanged` was true. A player below full
+  ammo regains one every 600 ms, so with 16 players firing, `combatChanged` is true
+  on most ticks, and every shot added another broadcast on top.
+- That payload always carried `qrDataUrl`, a base64 PNG of several KB that only
+  changes when the join URL changes, so 17 sockets received the same QR image many
+  times per second during play.
+
+What changed:
+
+- `server/app.ts`: actions now set `room.publicStateDirty`. The tick loop sends one
+  `room:updated` per room per tick when `combatChanged` or the dirty flag is set
+  (`emitCombatUpdate`). Lobby and phase changes still use the full `emitRoomUpdated`.
+- `server/rooms/RoomManager.ts`: `toPublicState(room, { includeQr: false })` leaves
+  out `qrDataUrl` for those combat updates; `ManagedRoom.publicStateDirty` added.
+- `shared/types/index.ts`: `RoomPublicState.qrDataUrl` is optional; absent means
+  "unchanged".
+- `apps/host/src/App.tsx`: the host keeps the previous QR when an update omits it.
+- `tests/load/load-16-clients.ts`: prints an extra breakdown line with event-loop
+  delay p99/max (`perf_hooks.monitorEventLoopDelay`) and the count of `room:updated`
+  that one phone receives during the input phase.
+
+Limit: the load harness sends only `player:input` (no shots), and its players start
+at full ammo, so this fix does not explain the 228 ms measured by that harness. The
+new breakdown line decides the next step when the user runs `npm run test:load`:
+event-loop max over 100 ms means profile it (`node --prof`); srvWait p95 under 35 ms
+with high netWait means harness contention (move the clients to a child process);
+tickInterval p95 over 40 ms means the tick loop drifts. The threshold stays at 50 ms.

@@ -291,7 +291,12 @@ export function App() {
     });
 
     socket.on('room:updated', (nextRoom) => {
-      setRoom(nextRoom);
+      // Combat updates omit qrDataUrl to stay small; keep the last QR for this room.
+      setRoom((prev) =>
+        nextRoom.qrDataUrl === undefined && prev?.roomCode === nextRoom.roomCode
+          ? { ...nextRoom, qrDataUrl: prev.qrDataUrl }
+          : nextRoom
+      );
     });
 
     socket.on('game:state', (nextSnapshot) => {

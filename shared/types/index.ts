@@ -178,7 +178,8 @@ export interface RoomPublicState {
   httpsPort: number | null;
   trustUrl: string | null;
   joinUrl: string | null;
-  qrDataUrl: string | null;
+  /** Absent on per-tick combat updates, meaning "unchanged". */
+  qrDataUrl?: string | null;
   maxPlayers: number;
   consoleMode: boolean;
   roomCapacity: number;
