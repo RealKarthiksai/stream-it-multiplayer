@@ -49,6 +49,8 @@ import { ControlsSurface } from './controls/ControlsSurface.js';
 import { loadControllerProfile, isNewControlsEnabled } from './controls/profileLoader.js';
 import type { AbilityStatePayload } from './controls/ActionCluster.js';
 import { recordTelemetry } from './utils/telemetry.js';
+import { ConnectionStatus } from './components/ConnectionStatus.js';
+import { connectionStateFromProbes } from '../../relay/src/signaling.js';
 
 type ControllerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -107,6 +109,11 @@ export function App() {
   const [touchStickActive, setTouchStickActive] = useState(false);
   const [tlsInfo, setTlsInfo] = useState<TlsStatusInfo | null>(null);
   const mobileSettings = useMobileSettings();
+  const connectionState = connectionStateFromProbes({
+    checking: !socketConnected,
+    directAvailable: rtcReady,
+    relayAvailable: false,
+  });
 
   const phoneGuards = usePhoneGuards({
     active: Boolean(player && activeRoomCode),
@@ -764,6 +771,7 @@ export function App() {
             <PocketEraLogo size={26} />
             <div className="ctrl-brand">PULSE ARENA</div>
           </div>
+          <ConnectionStatus state={connectionState} />
           <div className="status-pill" data-testid="controller-conn-status">
             <span className={`dot ${socketConnected ? '' : 'offline'}`} />
             <span>{socketConnected ? 'ONLINE' : 'SYNCING'}</span>

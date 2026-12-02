@@ -17,6 +17,11 @@ interface ManagedPeer {
 
 export class WebRtcPeerManager {
   private readonly peers = new Map<string, ManagedPeer>();
+  private readonly iceServers: RTCIceServer[];
+
+  constructor(options: { iceServers?: RTCIceServer[] } = {}) {
+    this.iceServers = options.iceServers ?? [];
+  }
 
   async handleOffer(params: {
     socketId: string;
@@ -29,7 +34,7 @@ export class WebRtcPeerManager {
   }): Promise<void> {
     this.closePeer(params.socketId);
 
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
     const entry: ManagedPeer = {
       pc,
       channel: null,

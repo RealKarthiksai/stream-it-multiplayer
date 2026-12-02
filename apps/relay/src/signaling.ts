@@ -1,0 +1,88 @@
+import type { RelayMessage, RelayTransport } from '../../../shared/relay/protocol.js';
+import { parseRelayMessage } from '../../../shared/relay/protocol.js';
+import type { RelayRoomStore } from './rooms.js';
+
+export interface SignalingProbeInput {
+  directAvailable: boolean;
+  turnAvailable: boolean;
+  websocketAvailable: boolean;
+}
+
+export function createTransportLadder(probes: SignalingProbeInput): RelayTransport[] {
+  const ladder: RelayTransport[] = [];
+  if (probes.directAvailable) ladder.push('direct');
+  if (probes.turnAvailable) ladder.push('turn');
+  if (probes.websocketAvailable) ladder.push('websocket');
+  return ladder;
+}
+
+export function buildWebRtcIceServers(options: {
+  turnUrl?: string;
+  turnUsername?: string;
+  turnCredential?: string;
+}): RTCIceServer[] {
+  if (!options.turnUrl || !options.turnUsername || !options.turnCredential) return [];
+  return [{
+    urls: options.turnUrl,
+    username: options.turnUsername,
+    credential: options.turnCredential,
+  }];
+}
+
+export type ConnectionState =
+  | 'checking'
+  | 'direct-available'
+  | 'relay-available'
+  | 'network-blocked';
+
+export function connectionStateFromProbes(input: {
+  checking: boolean;
+  directAvailable: boolean;
+  relayAvailable: boolean;
+}): ConnectionState {
+  if (input.checking) return 'checking';
+  if (input.directAvailable) return 'direct-available';
+  if (input.relayAvailable) return 'relay-available';
+  return 'network-blocked';
+}
+
+export function hostConnect(roomCode: string, token: string):
+  { ok: true; roomCode: string } | { ok: false; reason: 'invalid_payload' } {
+  if (!roomCode || !token) return { ok: false, reason: 'invalid_payload' };
+  return { ok: true, roomCode: roomCode.toUpperCase() };
+}
+
+export function playerConnect(roomCode: string, reconnectToken: string):
+  { ok: true; roomCode: string } | { ok: false; reason: 'invalid_payload' } {
+  if (!roomCode || !reconnectToken) return { ok: false, reason: 'invalid_payload' };
+  return { ok: true, roomCode: roomCode.toUpperCase() };
+}
+
+export function relaySignalingHandler(registry: RelayRoomStore) {
+  return (value: unknown): {
+    ok: boolean;
+    room?: ReturnType<RelayRoomStore['createRoom']>;
+    reason?: string;
+  } => {
+    const parsed = parseRelayMessage(value);
+    if (!parsed.success) return { ok: false, reason: 'invalid_payload' };
+    const message: RelayMessage = parsed.data;
+    if (message.type === 'create') {
+      return { ok: true, room: registry.createRoom(message.maxPlayers) };
+    }
+    if (message.type === 'join') {
+      const playerId = `relay-${cryptoRandomId()}`;
+      return registry.playerJoin(message.roomCode, playerId);
+    }
+    if (message.type === 'host') return hostConnect(message.roomCode, message.token);
+    if (message.type === 'player') {
+      return playerConnect(message.roomCode, message.reconnectToken ?? '');
+    }
+    return registry.reconnectPlayer(message.roomCode, message.reconnectToken);
+  };
+}
+
+function cryptoRandomId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}

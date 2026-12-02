@@ -38,6 +38,8 @@ import { LandingHero } from './components/LandingHero.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import { ModeTacticalMap, PocketEraLogo } from './components/Doodles.js';
 import { recordTelemetry } from './utils/telemetry.js';
+import { ConnectionDoctor } from './components/ConnectionDoctor.js';
+import { connectionStateFromProbes } from '../../relay/src/signaling.js';
 
 type HostSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 type HostView = 'console' | 'landing' | 'games' | 'room';
@@ -154,10 +156,6 @@ export function App() {
     httpsPort: number | null;
     caFingerprint256: string | null;
   } | null>(null);
-  const [showTrustQr, setShowTrustQr] = useState(false);
-  const [trustQrData, setTrustQrData] = useState<{ trustUrl: string; qrDataUrl: string } | null>(
-    null
-  );
 
   const toggleSound = useCallback(() => {
     setSoundMuted((prev) => {
@@ -455,21 +453,6 @@ export function App() {
     [room]
   );
 
-  useEffect(() => {
-    if (!showTrustQr || !room?.selectedHostIp || !tlsStatus?.httpsEnabled) return;
-    const url = `/api/tls/trust-qr?ip=${encodeURIComponent(room.selectedHostIp)}&room=${encodeURIComponent(room.roomCode)}`;
-    fetch(url)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ok?: boolean; trustUrl?: string; qrDataUrl?: string } | null) => {
-        if (data?.ok && data.trustUrl && data.qrDataUrl) {
-          setTrustQrData({ trustUrl: data.trustUrl, qrDataUrl: data.qrDataUrl });
-        }
-      })
-      .catch(() => {
-        // Ignore transient QR fetch error
-      });
-  }, [room?.roomCode, room?.selectedHostIp, showTrustQr, tlsStatus?.httpsEnabled]);
-
   const handleSelectIp = useCallback(
     (ip: string) => {
       const socket = socketRef.current;
@@ -704,6 +687,11 @@ export function App() {
   }, [consoleState.quickMenuOpen, handleConsoleNav, handleConsoleQuickMenu, phase, room, view]);
 
   const maxPlayers = room?.maxPlayers ?? MAX_PLAYERS;
+  const connectionDoctorState = connectionStateFromProbes({
+    checking: !socketConnected,
+    directAvailable: socketConnected && Boolean(room?.joinUrl),
+    relayAvailable: false,
+  });
 
   const slots = useMemo(() => {
     const bySlot = new Map(
@@ -1077,6 +1065,7 @@ export function App() {
         <main className="lobby-stage">
           {/* LEFT: CERAMIC QR PASS & NETWORK BRIDGE */}
           <section className="pa-glass-panel qr-panel" aria-label="Room QR Code and Network Setup">
+            <ConnectionDoctor state={connectionDoctorState} />
             <div className="pa-room-head">
               <div>
                 <div className="pa-room-sub">
@@ -1195,43 +1184,8 @@ export function App() {
                     >
                       {room?.protocol === 'https' ? 'USE HTTP' : 'USE HTTPS'}
                     </button>
-                    <button
-                      type="button"
-                      className="pa-btn pa-btn-glass pa-btn-xs"
-                      onClick={() => setShowTrustQr((prev) => !prev)}
-                      data-testid="toggle-trust-qr-btn"
-                    >
-                      {showTrustQr ? 'HIDE CERT' : 'CERT QR'}
-                    </button>
                   </div>
                 </div>
-
-                {showTrustQr && (
-                  <div className="pa-tls-qr-card" data-testid="host-trust-qr-card">
-                    {trustQrData ? (
-                      <>
-                        <img
-                          src={trustQrData.qrDataUrl}
-                          alt="Scan to install local Root CA certificate on your phone"
-                        />
-                        <div className="pa-tls-meta">
-                          Scan this first to trust Local CA for Safari/Chrome HTTPS + Gyro:
-                          <br />
-                          <strong>{trustQrData.trustUrl}</strong>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="pa-tls-meta">Generating Local CA trust QR...</div>
-                    )}
-                    <a
-                      href="/api/tls/ca.crt"
-                      download="pulse-arena-local-ca.crt"
-                      className="pa-btn pa-btn-glass pa-btn-xs"
-                    >
-                      DOWNLOAD CA.CRT
-                    </a>
-                  </div>
-                )}
               </div>
             )}
 
@@ -1240,11 +1194,7 @@ export function App() {
               <ul>
                 <li>Ensure phone &amp; laptop share the same Wi-Fi (disable VPN / mobile data).</li>
                 <li>Pick your Wi-Fi IPv4 adapter above if a virtual adapter appears.</li>
-                <li>
-                  For <strong>Gyro &amp; Motion</strong> on iOS/Android, keep{' '}
-                  <strong>HTTPS</strong> active and scan <strong>CERT QR</strong> once to trust the
-                  local CA (or tap Advanced → Proceed on Chrome).
-                </li>
+                <li>Offline LAN uses HTTP and does not require a public HTTPS certificate.</li>
                 <li>
                   Allow TCP ports {room?.httpPort ?? window.location.port ?? '3000'}
                   {tlsStatus?.httpsPort ? ` & ${tlsStatus.httpsPort}` : ''} in Windows Firewall.
