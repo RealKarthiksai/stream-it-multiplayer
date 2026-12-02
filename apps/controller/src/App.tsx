@@ -36,7 +36,7 @@ import { usePadSender } from './hooks/usePadSender.js';
 import { usePhoneGuards } from './hooks/usePhoneGuards.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import { BorderBeam } from '../../shared/ui/ViralPrimitives.js';
-import { PrismPulseLogo } from './components/Doodles.js';
+import { PocketEraLogo } from './components/Doodles.js';
 import {
   ensureIosHapticSwitch,
   setTactileAudioEnabled,
@@ -744,7 +744,7 @@ export function App() {
         <DoodleCursor />
         <header className="ctrl-header">
           <div className="ctrl-brand-row">
-            <PrismPulseLogo size={26} />
+            <PocketEraLogo size={26} />
             <div className="ctrl-brand">PULSE ARENA</div>
           </div>
           <div className="status-pill" data-testid="controller-conn-status">
@@ -849,7 +849,7 @@ export function App() {
         <DoodleCursor />
         <header className="ctrl-header">
           <div className="ctrl-brand-row">
-            <PrismPulseLogo size={26} />
+            <PocketEraLogo size={26} />
             <div className="ctrl-brand">ROOM {activeRoomCode}</div>
           </div>
           <div className="status-pill" data-testid="controller-conn-status">

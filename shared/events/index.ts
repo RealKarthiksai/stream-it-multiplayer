@@ -18,7 +18,6 @@ import type {
   TransportProtocol,
 } from '../types/index.js';
 import type { CrowdModifierId } from '../game/rosters.js';
-import type { PartyClientToServerEvents, PartyServerToClientEvents } from '../party/contract.js';
 import type { LibraryState } from '../library/state.js';
 import type { HapticCue } from '../haptics.js';
 

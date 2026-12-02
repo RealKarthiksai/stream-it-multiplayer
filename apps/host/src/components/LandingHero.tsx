@@ -7,8 +7,7 @@ import {
   AnimatedConnectBeam,
   BorderBeam,
   NumberTicker,
-  PrismShaderCanvas,
-  SparklesPrism,
+  InlineAccent,
   TiltedCard,
 } from '../../../shared/ui/ViralPrimitives.js';
 import { SpatialGridHorizon } from './Doodles.js';
@@ -56,7 +55,6 @@ export function LandingHero({ onLaunchGames }: LandingHeroProps) {
   const [bolts, setBolts] = useState<MiniBolt[]>([]);
   const [sparks, setSparks] = useState<MiniSpark[]>([]);
   const [scoreCount, setScoreCount] = useState(1240);
-  const [mouseRatio, setMouseRatio] = useState<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const [parallax, setParallax] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [focusGameId, setFocusGameId] = useState<GameId>('vice-kombat');
 
@@ -99,7 +97,7 @@ export function LandingHero({ onLaunchGames }: LandingHeroProps) {
     setScoreCount((c) => c + 125);
   }, []);
 
-  // Interactive physics simulation inside hero viewport (bounces off outer walls + inner prism pillars)
+  // Interactive demo simulation inside the hero viewport.
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
@@ -198,7 +196,6 @@ export function LandingHero({ onLaunchGames }: LandingHeroProps) {
     const rect = el.getBoundingClientRect();
     const rx = (e.clientX - rect.left) / Math.max(1, rect.width);
     const ry = (e.clientY - rect.top) / Math.max(1, rect.height);
-    setMouseRatio({ x: rx, y: ry });
     setParallax({ x: (rx - 0.5) * 14, y: (ry - 0.5) * 10 });
   };
 
@@ -265,8 +262,7 @@ export function LandingHero({ onLaunchGames }: LandingHeroProps) {
       onMouseMove={handleStageMouseMove}
       data-testid="landing-hero-page"
     >
-      {/* LAYER 0: Real OGL Prism WebGL Fluid Backdrop + Spatial Grid */}
-      <PrismShaderCanvas mouseRatio={mouseRatio} />
+      {/* LAYER 0: quiet handheld-era stage texture */}
       <div
         className="pa-horizon-parallax"
         style={{
@@ -288,9 +284,9 @@ export function LandingHero({ onLaunchGames }: LandingHeroProps) {
 
           <h2 className="pa-hero-headline gsap-stage-in">
             <span className="pa-line-top">ONE DISPLAY.</span>
-            <SparklesPrism>
+            <InlineAccent>
               <span className="pa-line-accent">EVERY PHONE.</span>
-            </SparklesPrism>
+            </InlineAccent>
           </h2>
 
           {/* Visual 3-Step Flow Diagram */}

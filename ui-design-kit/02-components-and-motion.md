@@ -1,7 +1,30 @@
-# 02 — Original Component & Motion Architecture
+# 02 — Components and Motion
 
-1. **`PrismShaderCanvas` (`apps/shared/ui/ViralPrimitives.tsx`):** Custom `ogl` WebGL GLSL fragment shader blending Midnight Ink, Cobalt Indigo, Glacier Aqua prism ribbon, and mouse-tracked Electric Tangerine glow.
-2. **Spatial Interactive Stage (`LandingHero.tsx`):** GSAP staggered choreography, `AnimatedConnectBeam` visual flow (`1. HOST DISPLAY` → `2. QR CONNECT` → `3. PLAY 2–16P`), `TiltedCard` + `BorderBeam` around the interactive live arena simulation, floating Signal Telemetry widget with `NumberTicker`, and Porcelain White `PHONE HANDSET` drag-and-fire controller.
-3. **8-Mode Spatial Library (`App.tsx`):** Floating `layoutId` pill navigation (`STAGE`, `MODES`, `LOBBY`, `ARENA`), crisp white active filter pills (`ALL 8 MODES`, `60HZ PRO MODES`, `CLASSIC ARENAS`), and custom vector genre blueprints for Fighter, Smash, Raid, PC Gamepad Bridge, and Arena modes.
-4. **Phaser 3 Arena & Confetti Victory (`ArenaScene.ts`):** Smoked Navy `#101524` court, `#22D3EE` Aqua obstacles with `#FF5C35` Tangerine caps, and `canvas-confetti` celebration on win.
-5. **Porcelain & Graphite Companion Controller (`apps/controller/`):** Frosted card join/waiting flow with zero overflow scrollbars and adaptive pads across all 5 controller profiles.
+Keep the semantic visual language aligned across both products while implementing components inside each app when their runtime or interaction requirements differ.
+
+## Shared component vocabulary
+
+- **Shell and screen:** warm plastic frame, inset paper screen, and optional hinge line.
+- **Buttons and toggles:** clear labels, 44px minimum touch target where practical, tactile pressed state, visible keyboard focus.
+- **Status and players:** text plus status light; player marker uses player color and a readable name.
+- **Cards and shelves:** consistent corner shape, border, shadow, selected state, and spacing.
+- **Room and game metadata:** readable room code, concise monospace values, compact pixel labels used only for decoration.
+- **Overlays:** compact system panels with one obvious primary action and a clear return path.
+
+## Motion
+
+- Button feedback: about 120ms.
+- Menu and card changes: about 160–220ms.
+- Screen transitions: about 220–320ms.
+- Keep motion out of continuous joystick, gyro, and game-input loops.
+- Respect `prefers-reduced-motion`; animation must never delay an action.
+
+## Game and controller surfaces
+
+- Preserve the gameplay scene and control geometry. Apply the system to the frame, HUD, labels, settings, and interaction states around them.
+- Keep phone controls visually separated and easy to reach; do not add decorative content beneath active touch targets.
+- Preserve controller profiles, haptics, gyro controls, onboarding, pause behavior, and player color identity.
+
+## Sound
+
+Optional UI cues use original synthesized tones or properly licensed assets. Start muted, provide a visible sound toggle, and never play a tone on continuous input.

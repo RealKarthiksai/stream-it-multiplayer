@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { triggerTactile } from '../utils/tactile.js';
-import { PrismStickArrows } from './Doodles.js';
+import { PocketStickArrows } from './Doodles.js';
 
 interface VirtualJoystickProps {
   accentColor: string;
@@ -209,7 +209,7 @@ export function VirtualJoystick({
           transform: `translate3d(${baseShift.x}px, ${baseShift.y}px, 0)`,
         }}
       >
-        <PrismStickArrows active={isActive} />
+        <PocketStickArrows active={isActive} />
         {isActive && <div className="doodle-stick-pulse" />}
         <div ref={baseRef} className="joystick-base" data-testid="joystick-base">
           <div className="joystick-ring" />

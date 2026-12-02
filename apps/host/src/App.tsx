@@ -27,8 +27,7 @@ import {
 import { getModeRules } from '../../../shared/game/layouts.js';
 import {
   BorderBeam,
-  PrismShaderCanvas,
-  SparklesPrism,
+  InlineAccent,
   TiltedCard,
 } from '../../shared/ui/ViralPrimitives.js';
 import { hostSoundEngine } from './audio/SoundEngine.js';
@@ -37,7 +36,7 @@ import { ConsoleLauncher } from './components/ConsoleLauncher.js';
 import { ConsoleOverlay } from './components/ConsoleOverlay.js';
 import { LandingHero } from './components/LandingHero.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
-import { ModeTacticalMap, PrismPulseLogo } from './components/Doodles.js';
+import { ModeTacticalMap, PocketEraLogo } from './components/Doodles.js';
 
 type HostSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 type HostView = 'console' | 'landing' | 'games' | 'room';
@@ -682,7 +681,6 @@ export function App() {
       className="host-shell"
       data-phase={view === 'landing' ? 'landing' : view === 'games' ? 'games' : phase}
     >
-      {view !== 'landing' && <PrismShaderCanvas className="vp-subdued-shader" />}
       <div className="pa-mesh-dots" aria-hidden="true" />
       <DoodleCursor />
 
@@ -696,7 +694,7 @@ export function App() {
           role="button"
           tabIndex={0}
         >
-          <PrismPulseLogo size={36} />
+          <PocketEraLogo size={36} />
           <div>
             <h1 className="brand-title">PULSE ARENA</h1>
             <div className="brand-sub">CONSOLE OS // {room?.roomCode ?? 'BOOTING'}</div>
@@ -1350,11 +1348,11 @@ export function App() {
                   <BorderBeam colorFrom="#22D3EE" colorTo="#FF5C35" durationSec={5} />
                   <div className="pa-victory-kicker">MATCH COMPLETE</div>
                   <h2 className="pa-victory-title">
-                    <SparklesPrism>
+                    <InlineAccent>
                       {snapshot?.winnerName
                         ? `${snapshot.winnerName.toUpperCase()} WINS!`
                         : 'GG WELL PLAYED!'}
-                    </SparklesPrism>
+                    </InlineAccent>
                   </h2>
                   <div className="pa-victory-sub">
                     {snapshot?.winnerName

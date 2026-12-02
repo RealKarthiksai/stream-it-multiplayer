@@ -2,22 +2,17 @@ import { getArenaObstacles } from '../../../../shared/game/layouts.js';
 import { getSpawnPoint } from '../../../../shared/game/spawns.js';
 import { ARENA_HEIGHT, ARENA_WIDTH, type GameId } from '../../../../shared/types/index.js';
 
-export function PrismPulseLogo({ size = 36 }: { size?: number }) {
+export function PocketEraLogo({ size = 36 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 44 44" fill="none" aria-hidden="true">
-      <rect
-        x="2"
-        y="2"
-        width="40"
-        height="40"
-        rx="12"
-        fill="#111626"
-        stroke="#22D3EE"
-        strokeWidth="2.2"
-      />
-      <circle cx="22" cy="22" r="12" stroke="#818CF8" strokeWidth="2.4" strokeDasharray="18 6" />
-      <circle cx="22" cy="22" r="5.5" fill="#FF5C35" />
-      <circle cx="22" cy="22" r="2" fill="#FFFFFF" />
+      <rect x="5" y="3" width="34" height="38" rx="10" fill="#F6F2E8" stroke="#6D9E88" strokeWidth="2" />
+      <rect x="10" y="7" width="24" height="15" rx="4" fill="#222B31" />
+      <rect x="10" y="25" width="24" height="11" rx="3" fill="#FFFDF5" stroke="#D8D2C6" />
+      <circle cx="16" cy="30.5" r="1.6" fill="#6DBA9E" />
+      <circle cx="21" cy="30.5" r="1.6" fill="#73ACD1" />
+      <circle cx="26" cy="30.5" r="1.6" fill="#E87B78" />
+      <circle cx="31" cy="30.5" r="1.6" fill="#F1CB68" />
+      <path d="M17 13h10M22 10v6" stroke="#A9DDC6" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

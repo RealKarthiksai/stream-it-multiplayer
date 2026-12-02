@@ -21,13 +21,6 @@ import {
 import type { ConsoleNavDirection, PlayerSlotActionKind } from '../../shared/events/index.js';
 import { getModeRules } from '../../shared/game/layouts.js';
 import { ArenaSimulation } from '../game/ArenaSimulation.js';
-import { BlitzSimulation } from '../game/BlitzSimulation.js';
-import { GamepadBridgeSimulation } from '../game/GamepadBridgeSimulation.js';
-import { KombatSimulation } from '../game/KombatSimulation.js';
-import { MoleSimulation } from '../game/MoleSimulation.js';
-import { RaidSimulation } from '../game/RaidSimulation.js';
-import { SmashSimulation } from '../game/SmashSimulation.js';
-import { TableSimulation } from '../game/TableSimulation.js';
 import type { GameSimulation } from '../game/types.js';
 import {
   buildJoinUrl,
@@ -38,7 +31,6 @@ import {
   isValidIpv4,
   pickPrimaryLanIp,
 } from '../networking/networkDiscovery.js';
-import type { PartyRuntime } from '../party/PartyRuntime.js';
 import { PlayerRegistry } from '../players/PlayerRegistry.js';
 
 const HOST_GONE_LIMIT_MS = 30 * 60_000;
@@ -71,32 +63,11 @@ export interface ManagedRoom {
   qrDataUrl: string | null;
   players: PlayerRegistry;
   simulation: GameSimulation;
-  /** Created by the first party started in this room; keeps the evening's standings. */
-  party: PartyRuntime | null;
   lastStepAtPerf: number;
 }
 
 function createSimulationForGame(players: PlayerRegistry, gameId: GameId): GameSimulation {
-  const def = getGameDefinition(gameId);
-  switch (def.modeKind) {
-    case 'blitz':
-      return new BlitzSimulation(players, gameId);
-    case 'table':
-      return new TableSimulation(players, gameId);
-    case 'mole':
-      return new MoleSimulation(players, gameId);
-    case 'kombat':
-      return new KombatSimulation(players, gameId);
-    case 'smash':
-      return new SmashSimulation(players, gameId);
-    case 'raid':
-      return new RaidSimulation(players, gameId);
-    case 'gamepad':
-      return new GamepadBridgeSimulation(players, gameId);
-    case 'arena':
-    default:
-      return new ArenaSimulation(players, gameId);
-  }
+  return new ArenaSimulation(players, gameId);
 }
 
 export class RoomManager {
@@ -285,7 +256,6 @@ export class RoomManager {
       qrDataUrl: null,
       players,
       simulation,
-      party: null,
       lastStepAtPerf: performance.now(),
     };
 

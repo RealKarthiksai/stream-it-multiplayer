@@ -8,11 +8,14 @@ import {
   PLAYER_SPEED,
   type ArenaObstacle,
   type GameId,
+  type MapId,
   type ProjectilePublicState,
   type RoomPhase,
+  type WeaponDef,
+  type WeaponId,
 } from '../../shared/types/index.js';
 import type { PlayerActionKind } from '../../shared/events/index.js';
-import { getArenaObstacles, getModeRules } from '../../shared/game/layouts.js';
+import { getArenaObstaclesForMap, getModeRules, type GameModeRules, getWeaponDef } from '../../shared/game/layouts.js';
 import { getSpawnPoint } from '../../shared/game/spawns.js';
 import type { InternalPlayer, PlayerRegistry } from '../players/PlayerRegistry.js';
 import {
@@ -24,36 +27,65 @@ import {
 
 export { getSpawnPoint };
 export type { SimulationStepResult };
+export type { RoundResult };
 
 interface InternalProjectile extends ProjectilePublicState {
   ttlMs: number;
   ageMs: number;
   initialBounces: number;
+  ownerId: string;
 }
 
 export class ArenaSimulation implements GameSimulation {
   private readonly registry: PlayerRegistry;
   private gameId: GameId;
-  private obstacles: ArenaObstacle[];
+  private mapId: MapId = 'classic';
+  private obstacles: ArenaObstacle[] = [];
   private projectiles: InternalProjectile[] = [];
   private tickCount = 0;
   private elapsedMatchMs = 0;
   private ringInset = 0;
   private winnerId: string | null = null;
   private winnerName: string | null = null;
+  /** Round-based match state: first to `roundsToWin` round wins takes the match. */
+  private roundWins = new Map<string, number>();
+  private roundsToWin = 2;
+  private currentRound = 1;
+  private roundActive = true;
+  /** Per-player weapon loadout (WeaponId). Defaults to 'standard'. */
+  private playerWeapons = new Map<string, WeaponId>();
 
   constructor(registry: PlayerRegistry, gameId: GameId = 'mega-arena') {
     this.registry = registry;
     this.gameId = gameId;
-    this.obstacles = getArenaObstacles(gameId);
+    this.obstacles = getArenaObstaclesForMap(gameId, this.mapId);
+    for (const p of registry.getActiveInternal()) {
+      this.playerWeapons.set(p.id, 'standard');
+      this.roundWins.set(p.id, 0);
+    }
   }
 
   setGameId(gameId: GameId): void {
     this.gameId = gameId;
-    this.obstacles = getArenaObstacles(gameId);
+    this.obstacles = getArenaObstaclesForMap(gameId, this.mapId);
     this.registry.setGameId(gameId);
     this.resetPlayerPositions();
     this.resetTick();
+  }
+
+  setLoadout(playerId: string, loadoutId: string): boolean {
+    const player = this.registry.getInternalById(playerId);
+    if (!player) return false;
+    const weapon = getWeaponDef(loadoutId);
+    this.playerWeapons.set(playerId, weapon.id as WeaponId);
+    player.loadoutId = loadoutId;
+    this.registry.setLoadout(playerId, loadoutId);
+    return true;
+  }
+
+  setMap(mapId: MapId): void {
+    this.mapId = mapId;
+    this.obstacles = getArenaObstaclesForMap(this.gameId, mapId);
   }
 
   getGameId(): GameId {
@@ -71,6 +103,12 @@ export class ArenaSimulation implements GameSimulation {
     this.winnerId = null;
     this.winnerName = null;
     this.projectiles = [];
+    this.roundWins = new Map();
+    for (const p of this.registry.getActiveInternal()) {
+      this.roundWins.set(p.id, 0);
+    }
+    this.currentRound = 1;
+    this.roundActive = true;
   }
 
   getObstacles(): ArenaObstacle[] {
@@ -99,6 +137,27 @@ export class ArenaSimulation implements GameSimulation {
     return { winnerId: this.winnerId, winnerName: this.winnerName };
   }
 
+  getRoundWins(): ReadonlyMap<string, number> {
+    return this.roundWins;
+  }
+
+  getCurrentRound(): number {
+    return this.currentRound;
+  }
+
+  getRoundsToWin(): number {
+    return this.roundsToWin;
+  }
+
+  isRoundActive(): boolean {
+    return this.roundActive;
+  }
+
+  getWeaponDef(playerId: string): WeaponDef {
+    const weaponId = this.playerWeapons.get(playerId);
+    return getWeaponDef(weaponId ?? null);
+  }
+
   applyInput(
     playerId: string,
     dx: number,
@@ -108,6 +167,72 @@ export class ArenaSimulation implements GameSimulation {
     receivedAt?: number
   ): boolean {
     return this.registry.updateInput(playerId, dx, dy, seq, sentAt, receivedAt);
+  }
+
+  triggerAction(playerId: string, action: PlayerActionKind, seq: number): boolean {
+    const player = this.registry.getInternalById(playerId);
+    if (!player || !player.connected || !player.alive) return false;
+    if (seq <= player.lastActionSeq) return false;
+    player.lastActionSeq = seq;
+
+    const rules = getModeRules(this.gameId);
+    const weapon = this.getWeaponDef(playerId);
+    const fireCooldownMs = Math.round(rules.fireCooldownMs * weapon.fireCooldownMult);
+    const maxAmmo = Math.max(1, Math.round(rules.maxAmmo * weapon.ammoMult));
+
+    if (action === 'fire' || action === 'attack') {
+      if (player.fireCooldownMs > 0 || player.ammo <= 0) return false;
+      player.ammo -= 1;
+      player.fireCooldownMs = fireCooldownMs;
+      player.maxAmmo = maxAmmo;
+
+      const cos = Math.cos(player.angle);
+      const sin = Math.sin(player.angle);
+      const spawnDist = PLAYER_RADIUS + rules.projectileRadius * weapon.projectileRadiusMult + 4;
+
+      const proj: InternalProjectile = {
+        id: crypto.randomUUID(),
+        ownerId: player.id,
+        colorHex: player.colorHex,
+        x: player.x + cos * spawnDist,
+        y: player.y + sin * spawnDist,
+        vx: cos * rules.projectileSpeed * weapon.projectileSpeedMult,
+        vy: sin * rules.projectileSpeed * weapon.projectileSpeedMult,
+        radius: rules.projectileRadius * weapon.projectileRadiusMult,
+        bouncesLeft: weapon.bounces,
+        initialBounces: weapon.bounces,
+        ttlMs: rules.projectileTtlMs,
+        ageMs: 0,
+      };
+
+      for (const obs of this.obstacles) {
+        const axis = resolveCircleVsRect(proj, proj.radius, obs);
+        if (axis) {
+          if (proj.bouncesLeft <= 0) return true;
+          proj.bouncesLeft -= 1;
+          if (axis === 'x') proj.vx = -proj.vx;
+          else proj.vy = -proj.vy;
+        }
+      }
+
+      this.projectiles.push(proj);
+      return true;
+    }
+
+    if (action === 'dash') {
+      if (player.dashCooldownMs > 0) return false;
+      const moveMag = Math.hypot(player.inputDx, player.inputDy);
+      const dirX = moveMag > 0.15 ? player.inputDx / moveMag : Math.cos(player.angle);
+      const dirY = moveMag > 0.15 ? player.inputDy / moveMag : Math.sin(player.angle);
+      player.dashDirX = dirX;
+      player.dashDirY = dirY;
+      player.dashActiveMs = rules.dashDurationMs;
+      player.dashCooldownMs = rules.dashCooldownMs;
+      player.invulnMs = Math.max(player.invulnMs, 140);
+      return true;
+    }
+
+    return false;
   }
 
   triggerAction(playerId: string, action: PlayerActionKind, seq: number): boolean {
@@ -215,6 +340,48 @@ export class ArenaSimulation implements GameSimulation {
           return true;
         }
       }
+    }
+    return false;
+  }
+
+  private awardRoundWin(winnerId: string): boolean {
+    if (!winnerId) return false;
+    const current = this.roundWins.get(winnerId) ?? 0;
+    this.roundWins.set(winnerId, current + 1);
+
+    if (current + 1 >= this.roundsToWin) {
+      this.winnerId = winnerId;
+      const winner = this.registry.getInternalById(winnerId);
+      this.winnerName = winner?.name ?? null;
+      this.roundActive = false;
+      return true;
+    }
+
+    this.currentRound += 1;
+    this.roundActive = true;
+    return false;
+  }
+
+  private eliminatePlayer(target: InternalPlayer, attackerId: string | null): boolean {
+    const rules = getModeRules(this.gameId);
+    target.hp = 0;
+    target.alive = false;
+    target.respawnMs = rules.respawnDelayMs;
+    target.deaths += 1;
+    target.vx = 0;
+    target.vy = 0;
+    target.dashActiveMs = 0;
+
+    const attacker = attackerId ? this.registry.getInternalById(attackerId) : null;
+    if (attacker && attackerId !== target.id) {
+      attacker.score += 1;
+    }
+
+    // Check if round is over: only one or zero players alive.
+    const alive = this.registry.getActiveInternal().filter((p) => p.alive);
+    if (alive.length <= 1 && this.roundActive) {
+      const survivor = alive[0] ?? null;
+      return this.awardRoundWin(survivor?.id ?? null);
     }
     return false;
   }

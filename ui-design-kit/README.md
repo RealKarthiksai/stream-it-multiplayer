@@ -1,10 +1,18 @@
-# PULSE ARENA — Prism Obsidian & Ceramic Hardware UI Kit
+# POCKET ERA — Canonical Workspace UI Kit
 
-This folder documents the **original** visual design system crafted specifically for **Pulse Arena**—combining Midnight Ink surfaces, frosted smoked glass, Porcelain White hardware controls, a 60fps `ogl` Prism Aurora WebGL shader, and tri-signal **Glacier Aqua (`#22D3EE`)**, **Electric Tangerine (`#FF5C35`)**, and **Royal Indigo (`#818CF8`)** accents.
+POCKET ERA is the active design language for both **Stream-it** and **Pulse Arena**. It brings a warm Nintendo DS–era handheld feel to host displays, game libraries, phone controllers, settings, overlays, and game HUD frames while preserving each product's features and identity.
 
-## Files in This Folder
+## Source of truth
 
-1. **[01-design-language-and-tokens.md](./01-design-language-and-tokens.md)** — Midnight Ink + Porcelain Ceramic + Aqua/Tangerine/Indigo palette and `Plus Jakarta Sans` / `Bebas Neue` / `JetBrains Mono` typography.
-2. **[02-components-and-motion.md](./02-components-and-motion.md)** — `PrismShaderCanvas` (`ogl`), `TiltedCard`, `BorderBeam`, `AnimatedConnectBeam`, `SparklesPrism`, floating pill nav, 8-mode blueprint cards, and Porcelain phone rig.
-3. **[03-ai-prompts.md](./03-ai-prompts.md)** — Copy-paste prompt to reproduce this original design language.
-4. **[tokens.css](./tokens.css)** — Core `:root` tokens and glass/ceramic primitives.
+- [Workspace design spec](../../docs/superpowers/specs/2026-12-02-pocket-era-workspace-design.md)
+- [Canonical CSS tokens](../../shared/design/pocket-era.css)
+- [Implementation plan](../../docs/superpowers/plans/2026-12-02-pocket-era-entire-website.md)
+
+## In this kit
+
+1. [Design language and tokens](./01-design-language-and-tokens.md)
+2. [Components and motion](./02-components-and-motion.md)
+3. [Design prompt](./03-ai-prompts.md)
+4. [Token import](./tokens.css)
+
+The former Prism Obsidian palette is retired from active UI guidance. Existing game mechanics, control profiles, networking, and game-specific art remain intact.

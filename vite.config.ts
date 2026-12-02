@@ -8,8 +8,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   root: path.resolve(__dirname, 'apps'),
   plugins: [react()],
+  optimizeDeps: {
+    noDiscovery: true,
+  },
   server: {
     host: '0.0.0.0',
+    fs: {
+      allow: [path.resolve(__dirname, '..')],
+    },
   },
   build: {
     outDir: path.resolve(__dirname, 'dist/client'),

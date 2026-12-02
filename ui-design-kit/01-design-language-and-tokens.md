@@ -1,21 +1,38 @@
-# 01 — Original Design Language & Tokens
+# 01 — POCKET ERA Design Language and Tokens
 
-## Balanced Prism Obsidian & Ceramic Palette
+POCKET ERA uses a light handheld shell around dark gameplay screens. The Nintendo DS Lite era informs the warmth, paired-screen framing, rounded plastic, playful status lights, and compact pixel details. All brand marks and decorative assets remain original.
+
+## Canonical tokens
+
+The source file is [`shared/design/pocket-era.css`](../../shared/design/pocket-era.css). Import it into every app stylesheet; do not copy token values into app-specific CSS.
 
 | Token | Value | Role |
-| :--- | :--- | :--- |
-| `--bg-canvas` | `#090c14` | Midnight Ink Slate backdrop & Phaser border frame |
-| `--surface-glass` | `rgba(15, 19, 32, 0.72)` | Smoked frosted glass panels (`backdrop-filter: blur(22px)`) |
-| `--ceramic` | `#ffffff` | Pure Porcelain White primary actions, active nav pill, QR ticket, interactive phone body |
-| `--aqua` | `#22d3ee` | Glacier Aqua primary highlight: QR borders, player avatar orb, shield halos, `B` Dash trigger |
-| `--tangerine` | `#ff5c35` | Electric Tangerine action accent: `A` Fire trigger, tracer bolts, elimination alerts |
-| `--indigo` | `#818cf8` | Royal Indigo spatial accents, inner cover pillars, diagonal shader highlights |
-| `--emerald` | `#10b981` | Wi-Fi live status, online readiness badges, PC Bridge accent |
-| `--ivory` | `#f8fafc` | Crisp high-contrast text |
-| `--mist` | `#94a3b8` | Secondary metadata and specs |
+|---|---|---|
+| `--pocket-shell` | `#f6f2e8` | Main warm plastic shell |
+| `--pocket-shell-shade` | `#ded8ca` | Bevels and pressed-control shadows |
+| `--pocket-paper` | `#fffdf5` | Screen and raised panel surface |
+| `--pocket-screen` | `#222b31` | Gameplay display and high-focus screen areas |
+| `--pocket-ink` | `#263139` | Main text and controls |
+| `--pocket-muted` | `#66737b` | Secondary labels and metadata |
+| `--pocket-line` | `#c9c4b8` | Soft outlines and separators |
+| `--pocket-mint` | `#6dba9e` | Primary action and ready accent |
+| `--pocket-blue` | `#73acd1` | Secondary action and selection accent |
+| `--pocket-red` | `#e87b78` | Destructive or high-energy action |
+| `--pocket-yellow` | `#f1cb68` | Attention, star, and cartridge accent |
+| `--pocket-lavender` | `#b2a1cc` | Optional decorative accent |
 
 ## Typography
-Self-hosted via `@fontsource`:
-- `--font-display` (`'Plus Jakarta Sans', sans-serif`, `800 / 800 italic`): Ultra-clean display typography (`ONE DISPLAY. EVERY PHONE.`), mode names, victory titles.
-- `--font-hud` (`'Bebas Neue', sans-serif`): Compact scoreboards, player capacities (`2P`, `4P`, `8P`, `16P`), telemetry counters.
-- `--font-mono` (`'JetBrains Mono', monospace`, `500/700`): Floating pill tabs (`STAGE`, `MODES`, `LOBBY`, `ARENA`), room codes, controller prompts.
+
+- **Nunito Sans:** headings, body text, buttons, and player names.
+- **Silkscreen:** tiny decorative labels only; never use it for instructions or paragraphs.
+- **JetBrains Mono:** room codes, short technical values, and telemetry.
+
+Fonts are self-hosted. App styles may define semantic aliases, but they must reference the canonical `--pocket-*` variables.
+
+## Surface and motion
+
+- Use rounded screen bezels, layered shell surfaces, small inset highlights, and firm pressed states.
+- Keep the shell light and gameplay screens dark for clear separation.
+- Player colors identify people; connected, waiting, offline, and error states also need visible text or symbols.
+- Use short, functional motion. Respect `prefers-reduced-motion` and avoid idle decoration on active controller screens.
+- Do not use copied console logos, exact system screens, game rips, or proprietary sounds.
