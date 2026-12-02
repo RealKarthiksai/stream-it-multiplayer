@@ -65,7 +65,7 @@ describe('Console Shell Socket.IO Integration', () => {
 
     const created = await new Promise<{ ok: true; room: RoomPublicState; hostToken: string }>(
       (resolve, reject) => {
-        host.emit('host:create_room', { consoleMode: true, gameId: 'hyper-blitz' }, (res) => {
+        host.emit('host:create_room', { consoleMode: true, gameId: 'mega-arena' }, (res) => {
           if (res.ok) resolve(res);
           else reject(new Error(res.error));
         });
@@ -90,24 +90,24 @@ describe('Console Shell Socket.IO Integration', () => {
     const mapAck = await new Promise<any>((r) =>
       p2.emit(
         'player:update_mapping',
-        { roomCode: code, gameId: 'duel-1v1', presetName: 'Tactical Swap', summary: 'A:DASH B:FIRE' },
+        { roomCode: code, gameId: 'mega-arena', presetName: 'Tactical Swap', summary: 'A:DASH B:FIRE' },
         r
       )
     );
     expect(mapAck.ok).toBe(true);
 
-    // P1 stages 2P Duel 1v1 with 3 connected players -> P3 moves to Bench cleanly
-    const stageRes = await new Promise<any>((r) =>
-      p1.emit('console:stage_game', { roomCode: code, gameId: 'duel-1v1' }, r)
+    // P3 explicitly moves to Bench so only P1 and P2 launch into the arena
+    const benchAck = await new Promise<any>((r) =>
+      p3.emit('player:slot_action', { roomCode: code, action: 'bench' }, r)
     );
-    expect(stageRes.ok).toBe(true);
-    expect(stageRes.room.players.filter((p: any) => p.seated)).toHaveLength(2);
-    expect(stageRes.room.players.find((p: any) => p.name === 'P3')!.seated).toBe(false);
-    expect(stageRes.room.players.find((p: any) => p.name === 'P2')!.mappingPreset).toBe('Tactical Swap');
+    expect(benchAck.ok).toBe(true);
+    expect(benchAck.room.players.filter((p: any) => p.seated)).toHaveLength(2);
+    expect(benchAck.room.players.find((p: any) => p.name === 'P3')!.seated).toBe(false);
+    expect(benchAck.room.players.find((p: any) => p.name === 'P2')!.mappingPreset).toBe('Tactical Swap');
 
     // Launch game from P1 phone
     const launchRes = await new Promise<any>((r) =>
-      p1.emit('console:launch_game', { roomCode: code, gameId: 'duel-1v1', skipSplash: true }, r)
+      p1.emit('console:launch_game', { roomCode: code, gameId: 'mega-arena', skipSplash: true }, r)
     );
     expect(launchRes.ok).toBe(true);
     expect(launchRes.room.phase).toBe('playing');

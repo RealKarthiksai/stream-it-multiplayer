@@ -18,6 +18,25 @@ function resolveDefaultResourcesRoot(): string {
 
 export type BridgeStatus = 'ready' | 'monitor-only' | 'error';
 
+export interface GamepadSink {
+  start(): void;
+  sendSlotState(payload: {
+    slot: number;
+    lx: number;
+    ly: number;
+    rx: number;
+    ry: number;
+    buttons: Record<string, boolean>;
+  }): void;
+  getStatus(): {
+    driverStatus: BridgeStatus;
+    driverMessage: string;
+    platform: GamepadBridgePlatform;
+    backend: GamepadBridgeBackend;
+  };
+  close(): void;
+}
+
 export interface GamepadBridgeOptions {
   platform?: NodeJS.Platform;
   resourcesDir?: string;

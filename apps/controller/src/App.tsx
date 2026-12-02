@@ -4,30 +4,21 @@ import { io, type Socket } from 'socket.io-client';
 import type {
   ClientToServerEvents,
   ControllerHudPayload,
-  PartyActionKind,
   PlayerActionKind,
   RtcIceCandidateInit,
   ServerToClientEvents,
 } from '../../../shared/events/index.js';
 import { BUTTON_NAMES, encodeFrame, isPressed } from '../../../shared/library/inputFrame.js';
 import { patternFor } from '../../../shared/haptics.js';
-import type { CrowdModifierId } from '../../../shared/game/rosters.js';
 import type {
   ControllerProfile,
   GameId,
   PlayerPublicState,
   RoomPhase,
 } from '../../../shared/types/index.js';
-import { BlitzPad } from './components/BlitzPad.js';
 import { DualSensePad } from './components/DualSensePad.js';
-import { GamepadBridgePad } from './components/GamepadBridgePad.js';
-import { KombatPad } from './components/KombatPad.js';
 import { LobbyLoadoutPicker } from './components/LobbyLoadoutPicker.js';
 import { MobileSettingsModal } from './components/MobileSettingsModal.js';
-import { MolePad } from './components/MolePad.js';
-import { RaidPad } from './components/RaidPad.js';
-import { SmashPad } from './components/SmashPad.js';
-import { TablePad } from './components/TablePad.js';
 import { VirtualJoystick } from './components/VirtualJoystick.js';
 import { GyroControlBar } from './components/GyroControlBar.js';
 import { useGyroMotion, type TlsStatusInfo } from './hooks/useGyroMotion.js';
@@ -502,46 +493,15 @@ export function App() {
   );
 
   const handleShakeAction = useCallback(() => {
-    const activeProfile = roomGameInfo?.controllerProfile ?? 'arena-shooter';
-    if (
-      activeProfile === 'kombat-fighter' ||
-      activeProfile === 'smash-brawler' ||
-      activeProfile === 'boss-raid'
-    ) {
-      emitAction('special');
-    } else if (activeProfile === 'arena-shooter') {
-      emitAction('dash');
-    }
-  }, [emitAction, roomGameInfo?.controllerProfile]);
+    emitAction('dash');
+  }, [emitAction]);
 
   const gyro = useGyroMotion({
-    disabled:
-      !socketConnected ||
-      roomPhase !== 'playing' ||
-      !player?.alive ||
-      roomGameInfo?.controllerProfile === 'blitz-pad' ||
-      roomGameInfo?.controllerProfile === 'table-pad' ||
-      roomGameInfo?.controllerProfile === 'pro-gamepad',
+    disabled: !socketConnected || roomPhase !== 'playing' || !player?.alive,
     touchStickActive,
     onVectorChange: handleVectorChange,
     onShakeAction: handleShakeAction,
   });
-
-  const emitPartyAction = useCallback(
-    (kind: PartyActionKind, value?: string, targetId?: string) => {
-      const socket = socketRef.current;
-      if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
-      actionSeqRef.current += 1;
-      socket.emit('player:party_action', {
-        roomCode: activeRoomCode,
-        kind,
-        value,
-        targetId,
-        seq: actionSeqRef.current,
-      });
-    },
-    [activeRoomCode, roomPhase]
-  );
 
   const slotIndex = player?.slotIndex ?? 0;
   const sendPad = useCallback(
@@ -580,11 +540,7 @@ export function App() {
   );
 
   const emitPadState = usePadSender({
-    enabled:
-      socketConnected &&
-      Boolean(activeRoomCode) &&
-      roomPhase === 'playing' &&
-      roomGameInfo?.controllerProfile === 'pro-gamepad',
+    enabled: false,
     channelOpen: rtcReady,
     send: sendPad,
   });
@@ -594,15 +550,6 @@ export function App() {
       const socket = socketRef.current;
       if (!socket || !socket.connected || !activeRoomCode) return;
       socket.emit('player:select_loadout', { roomCode: activeRoomCode, loadoutId });
-    },
-    [activeRoomCode]
-  );
-
-  const handleCrowdVote = useCallback(
-    (modifierId: CrowdModifierId) => {
-      const socket = socketRef.current;
-      if (!socket || !socket.connected || !activeRoomCode) return;
-      socket.emit('player:crowd_vote', { roomCode: activeRoomCode, modifierId });
     },
     [activeRoomCode]
   );
@@ -658,34 +605,12 @@ export function App() {
       }
       if (e.repeat) return;
 
-      if (profile === 'kombat-fighter') {
-        if (e.code === 'KeyJ') { e.preventDefault(); emitAction('attack'); }
-        else if (e.code === 'KeyK') { e.preventDefault(); emitAction('heavy'); }
-        else if (e.code === 'KeyL') { e.preventDefault(); emitAction('special'); }
-        else if (e.code === 'KeyU' || e.code === 'ShiftLeft') { e.preventDefault(); emitAction('block'); }
-        else if (e.code === 'KeyI') { e.preventDefault(); emitAction('throw'); }
-        else if (e.code === 'KeyO') { e.preventDefault(); emitAction('super'); }
-        else if (e.code === 'Space') { e.preventDefault(); emitAction('jump'); }
-      } else if (profile === 'smash-brawler') {
-        if (e.code === 'Space') { e.preventDefault(); emitAction('jump'); }
-        else if (e.code === 'KeyJ') { e.preventDefault(); emitAction('attack'); }
-        else if (e.code === 'KeyK') { e.preventDefault(); emitAction('heavy'); }
-        else if (e.code === 'KeyL') { e.preventDefault(); emitAction('special'); }
-        else if (e.code === 'KeyU') { e.preventDefault(); emitAction('block'); }
-        else if (e.code === 'ShiftLeft') { e.preventDefault(); emitAction('dash'); }
-      } else if (profile === 'boss-raid') {
-        if (e.code === 'Space' || e.code === 'KeyJ') { e.preventDefault(); emitAction('attack'); }
-        else if (e.code === 'KeyL') { e.preventDefault(); emitAction('special'); }
-        else if (e.code === 'ShiftLeft' || e.code === 'KeyK') { e.preventDefault(); emitAction('dash'); }
-        else if (e.code === 'KeyO') { e.preventDefault(); emitAction('super'); }
-      } else {
-        if (e.code === 'Space' || e.code === 'KeyJ') {
-          e.preventDefault();
-          emitAction('fire');
-        } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') {
-          e.preventDefault();
-          emitAction('dash');
-        }
+      if (e.code === 'Space' || e.code === 'KeyJ') {
+        e.preventDefault();
+        emitAction('fire');
+      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') {
+        e.preventDefault();
+        emitAction('dash');
       }
     };
 
@@ -693,9 +618,6 @@ export function App() {
       if (pressedDirs.has(e.code)) {
         pressedDirs.delete(e.code);
         syncKeyboardVector();
-      }
-      if ((profile === 'kombat-fighter' || profile === 'smash-brawler') && (e.code === 'KeyU' || e.code === 'ShiftLeft')) {
-        emitAction('block_release');
       }
     };
 
@@ -962,41 +884,19 @@ export function App() {
         <ControlsSurface
           profile={loadControllerProfile(profile)}
           disabled={!socketConnected || !player.alive}
-          mirror={player.loadoutId?.toLowerCase().includes('left') ?? false}
-          sizeSetting={1}
+          mirror={mobileSettings.settings.leftHanded}
+          sizeSetting={mobileSettings.settings.buttonScale}
           abilityStates={abilityStates}
           hp={player.hp}
           meter={player.maxAmmo > 0 ? Math.round((player.ammo / player.maxAmmo) * 100) : undefined}
-          ammo={profile === 'arena-shooter' ? player.ammo : undefined}
+          ammo={player.ammo}
           onVectorChange={handleVectorChange}
           onSlotDown={(slot) => {
-            if (slot === 'main') emitAction(profile === 'arena-shooter' ? 'fire' : 'attack');
-            else if (slot === 's1') emitAction(profile === 'smash-brawler' ? 'jump' : 'dash');
-            else if (slot === 's2') emitAction(profile === 'kombat-fighter' || profile === 'smash-brawler' ? 'block' : 'special');
-            else if (slot === 's3') emitAction('special');
-            else if (slot === 's4') emitAction('super');
+            if (slot === 'main') emitAction('fire');
+            else if (slot === 's1') emitAction('dash');
           }}
-          onSlotUp={(slot) => {
-            if (slot === 's2' && (profile === 'kombat-fighter' || profile === 'smash-brawler')) {
-              emitAction('block_release');
-            }
-          }}
-          onGesture={(gesture) => {
-            if (gesture === 9) emitAction('heavy');
-            if (gesture >= 1 && gesture <= 8) {
-              const directionActions: readonly PlayerActionKind[] = [
-                'fatality_up',
-                'fatality_right',
-                'fatality_down',
-                'fatality_left',
-                'fatality_down',
-                'fatality_left',
-                'fatality_left',
-                'fatality_up',
-              ];
-              emitAction(directionActions[gesture - 1] ?? 'fatality_up');
-            }
-          }}
+          onSlotUp={() => {}}
+          onGesture={() => emitAction('dash')}
           onPause={() => setErrorMsg('Pause is controlled by the host')}
         />
       )}
@@ -1022,7 +922,7 @@ export function App() {
         </div>
 
         <div className="player-combat-pills">
-          {profile === 'arena-shooter' && padStyle === 'classic' && (
+          {padStyle === 'classic' && (
             <div className="hp-hearts-pill" aria-label={`HP ${player.hp} of ${player.maxHp}`}>
               {hpHearts.map((filled, idx) => (
                 <span key={idx} className={`hp-pip ${filled ? 'on' : ''}`}>
@@ -1031,45 +931,39 @@ export function App() {
               ))}
             </div>
           )}
-          {profile !== 'blitz-pad' && profile !== 'table-pad' && profile !== 'mole-pad' && (
-            <>
-              <button
-                type="button"
-                className="ctrl-btn ctrl-btn-compact km-mode-toggle"
-                onClick={() => setSettingsOpen(true)}
-                data-testid="mobile-settings-btn"
-                title="Stick, sensitivity, layout, and vibration settings"
-              >
-                SETTINGS
-              </button>
-              {gyro.isSecureContext && profile !== 'pro-gamepad' && padStyle === 'dualsense' && (
-                <button
-                  type="button"
-                  className={`ctrl-btn ctrl-btn-compact ${gyro.enabled ? 'gyro-btn-live' : 'km-mode-toggle'}`}
-                  disabled={!socketConnected || !player.alive}
-                  onClick={() => void gyro.toggleGyro()}
-                  data-testid="gyro-quick-toggle"
-                >
-                  {gyro.enabled ? 'GYRO ON' : 'GYRO'}
-                </button>
-              )}
-              <button
-                type="button"
-                className="ctrl-btn ctrl-btn-compact km-mode-toggle"
-                onClick={() => setPadStyle((prev) => (prev === 'dualsense' ? 'classic' : 'dualsense'))}
-                data-testid="pad-style-toggle"
-              >
-                {padStyle === 'dualsense' ? 'TOUCH' : 'CLASSIC'}
-              </button>
-            </>
+          <button
+            type="button"
+            className="ctrl-btn ctrl-btn-compact km-mode-toggle"
+            onClick={() => setSettingsOpen(true)}
+            data-testid="mobile-settings-btn"
+            title="Stick, sensitivity, layout, and vibration settings"
+          >
+            SETTINGS
+          </button>
+          {gyro.isSecureContext && padStyle === 'dualsense' && (
+            <button
+              type="button"
+              className={`ctrl-btn ctrl-btn-compact ${gyro.enabled ? 'gyro-btn-live' : 'km-mode-toggle'}`}
+              disabled={!socketConnected || !player.alive}
+              onClick={() => void gyro.toggleGyro()}
+              data-testid="gyro-quick-toggle"
+            >
+              {gyro.enabled ? 'GYRO ON' : 'GYRO'}
+            </button>
           )}
           <button
             type="button"
             className="ctrl-btn ctrl-btn-compact km-mode-toggle"
+            onClick={() => setPadStyle((prev) => (prev === 'dualsense' ? 'classic' : 'dualsense'))}
+            data-testid="pad-style-toggle"
+          >
+            {padStyle === 'dualsense' ? 'TOUCH' : 'CLASSIC'}
+          </button>
+          <button
+            type="button"
+            className="ctrl-btn ctrl-btn-compact km-mode-toggle"
             onClick={() => {
-              void phoneGuards.toggleLockdown(
-                profile === 'blitz-pad' || profile === 'table-pad' ? 'any' : 'landscape'
-              );
+              void phoneGuards.toggleLockdown('landscape');
             }}
             data-testid="phone-lock-toggle"
             title="Lock fullscreen & landscape orientation on mobile"
@@ -1113,43 +1007,18 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
       />
 
-      {!newControlsEnabled &&
-        padStyle === 'classic' &&
-        profile !== 'blitz-pad' &&
-        profile !== 'table-pad' &&
-        profile !== 'pro-gamepad' && (
-          <GyroControlBar
-            gyro={gyro}
-            tlsInfo={tlsInfo}
-            roomCode={activeRoomCode}
-            disabled={!socketConnected || !player.alive}
-          />
-        )}
+      {!newControlsEnabled && padStyle === 'classic' && (
+        <GyroControlBar
+          gyro={gyro}
+          tlsInfo={tlsInfo}
+          roomCode={activeRoomCode}
+          disabled={!socketConnected || !player.alive}
+        />
+      )}
 
-      {!newControlsEnabled && (profile === 'blitz-pad' ? (
-        <BlitzPad
-          disabled={!socketConnected}
-          hud={controllerHud?.blitz}
-          onPartyAction={emitPartyAction}
-        />
-      ) : profile === 'table-pad' ? (
-        <TablePad
-          playerId={player.id}
-          disabled={!socketConnected}
-          hud={controllerHud?.table}
-          onPartyAction={emitPartyAction}
-        />
-      ) : profile === 'mole-pad' ? (
-        <MolePad
-          accentColor={player.colorHex}
-          disabled={!socketConnected}
-          hud={controllerHud?.mole}
-          onVectorChange={handleVectorChange}
-          onPartyAction={emitPartyAction}
-        />
-      ) : padStyle === 'dualsense' ? (
+      {!newControlsEnabled && (padStyle === 'dualsense' ? (
         <div className="ds-stage-wrap">
-          {!player.alive && profile === 'arena-shooter' && (
+          {!player.alive && (
             <div className="respawn-banner ds-respawn-float" data-testid="controller-respawn-banner">
               ELIMINATED • RESPAWN IN {(player.respawnMs / 1000).toFixed(1)}S
             </div>
@@ -1159,58 +1028,20 @@ export function App() {
             playerId={player.id}
             accentColor={player.colorHex}
             loadoutId={player.loadoutId}
-            disabled={!socketConnected || (profile === 'arena-shooter' && !player.alive)}
-            hp={profile === 'arena-shooter' ? player.hp : undefined}
-            maxHp={profile === 'arena-shooter' ? player.maxHp : undefined}
-            ammo={profile === 'arena-shooter' ? player.ammo : undefined}
-            maxAmmo={profile === 'arena-shooter' ? player.maxAmmo : undefined}
+            disabled={!socketConnected || !player.alive}
+            hp={player.hp}
+            maxHp={player.maxHp}
+            ammo={player.ammo}
+            maxAmmo={player.maxAmmo}
             hud={controllerHud}
             settings={mobileSettings.settings}
             transportLabel={roomGameInfo?.gameName?.toUpperCase() ?? (rtcReady ? 'UDP' : 'TCP')}
             onVectorChange={handleVectorChange}
             onAction={emitAction}
-            onCrowdVote={handleCrowdVote}
             onStartFireHold={beginFireHold}
             onStopFireHold={stopFireHold}
-            onPadStateChange={emitPadState}
           />
         </div>
-      ) : profile === 'kombat-fighter' ? (
-        <KombatPad
-          playerId={player.id}
-          accentColor={player.colorHex}
-          loadoutId={player.loadoutId}
-          disabled={!socketConnected}
-          hud={controllerHud?.kombat}
-          onVectorChange={handleVectorChange}
-          onAction={emitAction}
-          onCrowdVote={handleCrowdVote}
-        />
-      ) : profile === 'smash-brawler' ? (
-        <SmashPad
-          playerId={player.id}
-          accentColor={player.colorHex}
-          disabled={!socketConnected}
-          hud={controllerHud?.smash}
-          onVectorChange={handleVectorChange}
-          onAction={emitAction}
-        />
-      ) : profile === 'boss-raid' ? (
-        <RaidPad
-          playerId={player.id}
-          accentColor={player.colorHex}
-          loadoutId={player.loadoutId}
-          disabled={!socketConnected}
-          hud={controllerHud?.raid}
-          onVectorChange={handleVectorChange}
-          onAction={emitAction}
-        />
-      ) : profile === 'pro-gamepad' ? (
-        <GamepadBridgePad
-          accentColor={player.colorHex}
-          disabled={!socketConnected}
-          onPadStateChange={emitPadState}
-        />
       ) : (
         <>
           {!player.alive && (

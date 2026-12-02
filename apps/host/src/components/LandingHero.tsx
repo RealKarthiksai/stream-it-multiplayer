@@ -31,12 +31,7 @@ interface MiniSpark {
   y: number;
 }
 
-const FEATURED_HERO_IDS: readonly GameId[] = [
-  'vice-kombat',
-  'rooftop-smash',
-  'syndicate-raid',
-  'mega-arena',
-];
+const FEATURED_HERO_IDS: readonly GameId[] = ['mega-arena'];
 
 export function LandingHero({ onLaunchGames }: LandingHeroProps) {
   const stageRef = useRef<HTMLElement | null>(null);
@@ -56,7 +51,7 @@ export function LandingHero({ onLaunchGames }: LandingHeroProps) {
   const [sparks, setSparks] = useState<MiniSpark[]>([]);
   const [scoreCount, setScoreCount] = useState(1240);
   const [parallax, setParallax] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [focusGameId, setFocusGameId] = useState<GameId>('vice-kombat');
+  const [focusGameId, setFocusGameId] = useState<GameId>('mega-arena');
 
   const stickVecRef = useRef(stickVec);
   stickVecRef.current = stickVec;

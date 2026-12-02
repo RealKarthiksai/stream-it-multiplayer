@@ -1,0 +1,29 @@
+/* POCKET ERA — Canonical Design Tokens */
+
+:root {
+  --pocket-shell: #f6f2e8;
+  --pocket-shell-shade: #ded8ca;
+  --pocket-paper: #fffdf5;
+  --pocket-screen: #222b31;
+  --pocket-ink: #263139;
+  --pocket-muted: #66737b;
+  --pocket-line: #c9c4b8;
+
+  --pocket-mint: #6dba9e;
+  --pocket-blue: #73acd1;
+  --pocket-red: #e87b78;
+  --pocket-yellow: #f1cb68;
+  --pocket-lavender: #b2a1cc;
+
+  --pocket-online: #378768;
+  --pocket-warning: #a67d24;
+  --pocket-focus: #4d9275;
+
+  --pocket-font-ui: 'Nunito Sans', sans-serif;
+  --pocket-font-mono: 'JetBrains Mono', monospace;
+  --pocket-font-pixel: 'Silkscreen', monospace;
+
+  --pocket-motion-fast: 120ms;
+  --pocket-motion-normal: 200ms;
+  --pocket-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}

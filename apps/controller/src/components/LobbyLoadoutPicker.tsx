@@ -1,10 +1,5 @@
-import {
-  KOMBAT_FIGHTERS,
-  RAID_CLASSES,
-  type KombatFighterId,
-  type RaidClassId,
-} from '../../../../shared/game/rosters.js';
-import type { GameId } from '../../../../shared/types/index.js';
+import { WEAPONS } from '../../../../shared/game/layouts.js';
+import type { GameId, WeaponId } from '../../../../shared/types/index.js';
 
 interface LobbyLoadoutPickerProps {
   gameId: GameId;
@@ -12,71 +7,44 @@ interface LobbyLoadoutPickerProps {
   onSelectLoadout: (loadoutId: string) => void;
 }
 
+const WEAPON_TAGLINES: Record<WeaponId, string> = {
+  standard: 'Balanced blaster • reliable velocity',
+  rapid: 'High fire-rate • extended ammo mag',
+  heavy: '2 DMG heavy shot • wide blast radius',
+  sniper: '2 DMG rail slug • 1x wall ricochet',
+};
+
 export function LobbyLoadoutPicker({
   gameId,
   selectedLoadoutId,
   onSelectLoadout,
 }: LobbyLoadoutPickerProps) {
-  if (gameId === 'vice-kombat') {
-    const activeId = (selectedLoadoutId as KombatFighterId | undefined) ?? 'vex';
-    return (
-      <div className="loadout-picker" data-testid="kombat-fighter-picker">
-        <div className="loadout-title">PICK YOUR FIGHTER</div>
-        <div className="loadout-grid">
-          {KOMBAT_FIGHTERS.map((f) => {
-            const active = activeId === f.id;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                className={`loadout-card ${active ? 'active' : ''}`}
-                style={{ '--card-color': f.primaryColor } as React.CSSProperties}
-                onClick={() => onSelectLoadout(f.id)}
-              >
-                <div className="loadout-head">
-                  <strong>{f.name}</strong>
-                  <span>{f.archetype}</span>
-                </div>
-                <div className="loadout-sub">{f.title}</div>
-                <div className="loadout-moves">
-                  N+SP: {f.moves.neutralSpecial} • ↑+SP: {f.moves.upSpecial}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
+  if (gameId !== 'mega-arena') return null;
+  const activeId = (selectedLoadoutId as WeaponId | undefined) ?? 'standard';
 
-  if (gameId === 'syndicate-raid') {
-    const activeId = (selectedLoadoutId as RaidClassId | undefined) ?? 'striker';
-    return (
-      <div className="loadout-picker" data-testid="raid-class-picker">
-        <div className="loadout-title">CHOOSE RAID ROLE</div>
-        <div className="loadout-grid">
-          {RAID_CLASSES.map((c) => {
-            const active = activeId === c.id;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                className={`loadout-card ${active ? 'active' : ''}`}
-                style={{ '--card-color': c.color } as React.CSSProperties}
-                onClick={() => onSelectLoadout(c.id)}
-              >
-                <div className="loadout-head">
-                  <strong>{c.name}</strong>
-                  <span>{c.roleLabel}</span>
-                </div>
-                <div className="loadout-sub">{c.description}</div>
-              </button>
-            );
-          })}
-        </div>
+  return (
+    <div className="loadout-picker" data-testid="weapon-loadout-picker">
+      <div className="loadout-title">CHOOSE YOUR WEAPON</div>
+      <div className="loadout-grid">
+        {WEAPONS.map((w) => {
+          const active = activeId === w.id;
+          return (
+            <button
+              key={w.id}
+              type="button"
+              className={`loadout-card ${active ? 'active' : ''}`}
+              onClick={() => onSelectLoadout(w.id)}
+              data-testid={`loadout-card-${w.id}`}
+            >
+              <div className="loadout-head">
+                <strong>{w.name.toUpperCase()}</strong>
+                <span>{w.damage} DMG{w.bounces > 0 ? ` • ${w.bounces}x BOUNCE` : ''}</span>
+              </div>
+              <div className="loadout-sub">{WEAPON_TAGLINES[w.id]}</div>
+            </button>
+          );
+        })}
       </div>
-    );
-  }
-
-  return null;
+    </div>
+  );
 }

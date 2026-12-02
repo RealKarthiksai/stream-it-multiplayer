@@ -6,7 +6,7 @@ import { RTCIceCandidate, RTCPeerConnection, RTCSessionDescription } from 'werif
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGameServer, type RunningGameServer } from '../../server/app.js';
 import { WindowsGamepadBridge } from '../../server/bridge/WindowsGamepadBridge.js';
-import type { GamepadSink } from '../../server/game/GamepadBridgeSimulation.js';
+import type { GamepadSink } from '../../server/bridge/WindowsGamepadBridge.js';
 import type { BasicAckResponse, ClientToServerEvents, ServerToClientEvents } from '../../shared/events/index.js';
 import { buttonMask, encodeFrame } from '../../shared/library/inputFrame.js';
 import type { LibraryState } from '../../shared/library/state.js';
@@ -104,7 +104,7 @@ describe('library wiring in the game server', () => {
     const phone = await connect(`http://127.0.0.1:${server.port}`);
     sockets.push(host, phone);
     const created = await ack<Parameters<Parameters<ClientToServerEvents['host:create_room']>[1]>[0]>((done) =>
-      host.emit('host:create_room', { gameId: 'pc-gamepad' }, done)
+      host.emit('host:create_room', { gameId: 'mega-arena' }, done)
     );
     if (!created.ok) throw new Error(created.error);
     const roomCode = created.room.roomCode;
@@ -124,7 +124,7 @@ describe('library wiring in the game server', () => {
     const host = await connect(`http://127.0.0.1:${server.port}`);
     sockets.push(host);
     const created = await ack<Parameters<Parameters<ClientToServerEvents['host:create_room']>[1]>[0]>((done) =>
-      host.emit('host:create_room', { gameId: 'pc-gamepad', consoleMode: true }, done)
+      host.emit('host:create_room', { gameId: 'mega-arena', consoleMode: true }, done)
     );
     if (!created.ok) throw new Error(created.error);
     const roomCode = created.room.roomCode;
@@ -137,9 +137,9 @@ describe('library wiring in the game server', () => {
     ).toEqual({ ok: true });
     const refused = { ok: false, error: 'Stop the library game first.' };
     // Sent by the phone that leads the console, the one allowed to navigate it.
-    expect(await ack((done) => phone.emit('console:stage_game', { roomCode, gameId: 'pc-gamepad' }, done))).toEqual(refused);
+    expect(await ack((done) => phone.emit('console:stage_game', { roomCode, gameId: 'mega-arena' }, done))).toEqual(refused);
     expect(
-      await ack((done) => phone.emit('console:launch_game', { roomCode, gameId: 'pc-gamepad', skipSplash: true }, done))
+      await ack((done) => phone.emit('console:launch_game', { roomCode, gameId: 'mega-arena', skipSplash: true }, done))
     ).toEqual(refused);
     expect(await ack((done) => phone.emit('console:rematch', { roomCode }, done))).toEqual(refused);
     expect(realBridges.size).toBe(0);
@@ -152,10 +152,9 @@ describe('library wiring in the game server', () => {
     expect(runs()).toEqual([]);
   });
 
-  it('parks the room pads while the game runs and routes every input path to the game', { timeout: 30_000 }, async () => {
+  it('routes every input path to the running library game and blocks room switching', { timeout: 30_000 }, async () => {
     const { host, phone, roomCode, auth, launch, hostAction } = await openRoom('127.0.0.1');
     expect(await hostAction('host:start_game')).toMatchObject({ ok: true });
-    expect(realBridges.size).toBe(1);
     const states: LibraryState[] = [];
     host.on('library:state', (state) => states.push(state));
 
@@ -163,9 +162,9 @@ describe('library wiring in the game server', () => {
     await vi.waitFor(() => expect(runs()).toHaveLength(1), { timeout: 10_000 });
     expect(realBridges.size).toBe(0);
     expect(await hostAction('host:start_game')).toMatchObject({ ok: true });
-    expect(realBridges.size).toBe(0); // a new match does not bring them back
+    expect(realBridges.size).toBe(0);
     const selected = await ack<{ ok: boolean; error?: string }>((done) =>
-      host.emit('host:select_game', { ...auth, gameId: 'pc-gamepad' }, done)
+      host.emit('host:select_game', { ...auth, gameId: 'mega-arena' }, done)
     );
     expect(selected).toEqual({ ok: false, error: 'Stop the library game first.' });
 
@@ -202,6 +201,6 @@ describe('library wiring in the game server', () => {
 
     expect(await hostAction('host:library_stop')).toEqual({ ok: true });
     await vi.waitFor(() => expect(states.at(-1)).toMatchObject({ phase: 'idle', lastExit: { reason: 'stopped' } }));
-    expect(realBridges.size).toBe(1); // the room is playing, so its driver is back
+    expect(realBridges.size).toBe(0);
   });
 });

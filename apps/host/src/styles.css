@@ -1,4 +1,4 @@
-@import '../../../../shared/design/pocket-era.css';
+@import '../../../shared/design/pocket-era.css';
 @import '@fontsource/nunito-sans/400.css';
 @import '@fontsource/nunito-sans/600.css';
 @import '@fontsource/nunito-sans/700.css';
@@ -2105,15 +2105,26 @@ button, input, select { font-family: var(--pocket-font-ui); }
   box-shadow: 0 5px 0 rgba(210, 204, 190, .72), 0 12px 26px rgba(38, 49, 57, .09);
   color: var(--pocket-ink);
   backdrop-filter: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding: 8px 14px;
 }
 .brand-title { color: var(--pocket-ink); }
 .brand-sub { color: var(--pocket-muted); }
 .pa-pill-nav { border: 1px solid var(--pocket-line); border-radius: 15px; background: #f0ecdf; box-shadow: inset 0 1px 2px rgba(38, 49, 57, .06); }
-.pa-nav-tab { color: var(--pocket-muted); }
+.pa-nav-tab { color: var(--pocket-muted); padding: 6px 11px; font-size: 10.5px; }
 .pa-nav-tab.active { border-radius: 11px; color: #244b3e; background: #a9ddc6; box-shadow: 0 3px 0 #72b797; }
 .pa-nav-label, .pa-status-chip, .pa-kicker { color: var(--pocket-muted); }
-.pa-status-chip { border-color: var(--pocket-line); border-radius: 11px; background: #fffdf5; }
+.pa-status-chip { border-color: var(--pocket-line); border-radius: 11px; background: #fffdf5; color: var(--pocket-ink); }
+.top-actions { flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex-shrink: 1; }
 .pa-btn { min-height: 44px; border-radius: 14px; font-family: var(--pocket-font-ui); font-weight: 800; transition: transform var(--pocket-motion-fast) var(--pocket-ease), filter var(--pocket-motion-fast) ease; }
+.pa-topbar .pa-btn { min-height: 36px; padding: 0 11px; font-size: 11px; border-radius: 11px; }
+.mini-chip { border-color: var(--pocket-line); border-radius: 12px; color: var(--pocket-ink); background: #fffdf5; box-shadow: 0 3px 0 #d7d1c3; }
+.mini-score-pill { color: #36715b; }
+.mini-offline-tag { color: #b64f4c; }
 .pa-btn:focus-visible, .pa-nav-tab:focus-visible, .pa-filter-btn:focus-visible { outline: 3px solid var(--pocket-focus); outline-offset: 3px; }
 .pa-btn-ceramic { border: 1px solid rgba(44, 65, 61, .18); color: #193d34; background: linear-gradient(180deg, #a9ddc6, #8ac9ae); box-shadow: 0 4px 0 #67a88e, 0 7px 14px rgba(50, 84, 70, .13); }
 .pa-btn-tangerine { border: 1px solid rgba(115, 56, 50, .15); color: #6f3031; background: linear-gradient(180deg, #f5b1a7, #e98e87); box-shadow: 0 4px 0 #c76b67; }

@@ -53,60 +53,10 @@ const MODE_SPEC_META: Record<
   GameId,
   { genreTag: string; specLabel: string; specValue: string }
 > = {
-  'vice-kombat': {
-    genreTag: '2.5D FIGHTER',
-    specLabel: 'FORMAT',
-    specValue: 'BEST OF 3',
-  },
-  'rooftop-smash': {
-    genreTag: 'PLATFORM BRAWL',
-    specLabel: 'STOCKS',
-    specValue: '3 LIVES',
-  },
-  'syndicate-raid': {
-    genreTag: 'BOSS RAID',
-    specLabel: 'CLASSES',
-    specValue: '4 + BOSS',
-  },
-  'pc-gamepad': {
-    genreTag: 'WINDOWS XINPUT',
-    specLabel: 'TARGET',
-    specValue: 'XBOX / STICK',
-  },
-  'duel-1v1': {
-    genreTag: 'LASER DUEL',
-    specLabel: 'BOUNCES',
-    specValue: '2x WALL',
-  },
-  'quad-clash': {
-    genreTag: 'TACTICAL TAG',
-    specLabel: 'BOUNCES',
-    specValue: '1x WALL',
-  },
-  'octo-scramble': {
-    genreTag: 'DISC SCRAMBLE',
-    specLabel: 'BOUNCES',
-    specValue: '2x WALL',
-  },
   'mega-arena': {
     genreTag: 'RING KNOCKOUT',
     specLabel: 'HAZARD',
     specValue: 'SHRINKING',
-  },
-  'hyper-blitz': {
-    genreTag: 'PARTY BLITZ',
-    specLabel: 'ROUNDS',
-    specValue: 'MICRO-GAMES',
-  },
-  'vice-table': {
-    genreTag: 'BLUFF & CARD',
-    specLabel: 'TABLE',
-    specValue: 'SOCIAL',
-  },
-  'syndicate-mole': {
-    genreTag: 'SOCIAL DEDUCTION',
-    specLabel: 'ROLES',
-    specValue: 'HIDDEN MOLE',
   },
 };
 
@@ -124,7 +74,7 @@ export function App() {
     return 'console';
   });
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
-  const [selectedGameId, setSelectedGameId] = useState<GameId>('hyper-blitz');
+  const [selectedGameId, setSelectedGameId] = useState<GameId>('mega-arena');
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [pingByPlayer, setPingByPlayer] = useState<Record<string, number>>({});
@@ -271,7 +221,7 @@ export function App() {
     const autoProvisionConsoleRoom = () => {
       socket.emit(
         'host:create_room',
-        { gameId: 'hyper-blitz', consoleMode: true },
+        { gameId: 'mega-arena', consoleMode: true },
         (res) => {
           if (!res.ok) {
             setErrorMsg(res.error);
@@ -986,14 +936,8 @@ export function App() {
                       <strong>{meta.specValue}</strong>
                     </div>
                     <div>
-                      <span className="spec-lbl">
-                        {game.modeKind === 'arena' ? 'TARGET' : 'TYPE'}
-                      </span>
-                      <strong>
-                        {game.modeKind === 'arena'
-                          ? `${rules.scoreLimit} PTS`
-                          : game.modeKind.toUpperCase()}
-                      </strong>
+                      <span className="spec-lbl">ROUNDS</span>
+                      <strong>{`${rules.scoreLimit} PTS`}</strong>
                     </div>
                   </div>
 

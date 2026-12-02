@@ -9,7 +9,11 @@ export default defineConfig({
   root: path.resolve(__dirname, 'apps'),
   plugins: [react()],
   optimizeDeps: {
-    noDiscovery: true,
+    entries: [
+      path.resolve(__dirname, 'apps/host/index.html'),
+      path.resolve(__dirname, 'apps/controller/index.html'),
+    ],
+    include: ['react', 'react-dom', 'react-dom/client', 'socket.io-client', 'phaser', 'zod'],
   },
   server: {
     host: '0.0.0.0',

@@ -1,4 +1,4 @@
-@import '../../../../shared/design/pocket-era.css';
+@import '../../../shared/design/pocket-era.css';
 @import '@fontsource/nunito-sans/400.css';
 @import '@fontsource/nunito-sans/600.css';
 @import '@fontsource/nunito-sans/700.css';
@@ -2584,6 +2584,8 @@ button, input, select { font-family: var(--pocket-font-ui); }
 .player-avatar-badge { border: 4px solid #fffdf5; box-shadow: 0 5px 0 #d7d1c3, 0 9px 18px rgba(38, 49, 57, .13) !important; }
 .action-console-deck, .loadout-card { border: 1px solid #e2ddd2; border-radius: 17px; color: var(--pocket-ink); background: #fffef9; box-shadow: 0 3px 0 #e2ddcf; }
 .loadout-card.active, .loadout-card[aria-pressed='true'] { border-color: #70b494; background: #edf6ed; box-shadow: 0 0 0 3px rgba(109, 186, 158, .18), 0 3px 0 #b8d6c1; }
+.loadout-head strong { color: var(--pocket-ink); }
+.loadout-head span { color: #547261; font-weight: 700; }
 .phone-hud, .pause-button { border: 1px solid var(--pocket-line); border-radius: 13px; color: var(--pocket-ink); background: #fffdf5; box-shadow: 0 3px 0 #d7d1c3; }
 .action-button { border-color: rgba(56, 91, 74, .25); color: var(--pocket-ink); background: linear-gradient(155deg, #fffef9, #e9e5d9); box-shadow: 0 4px 0 #d3cdbc, 0 8px 14px rgba(38, 49, 57, .12); }
 .action-button[data-state='held'], .action-button:active { transform: translateY(3px); box-shadow: 0 1px 0 #d3cdbc; }
@@ -2601,12 +2603,43 @@ button, input, select { font-family: var(--pocket-font-ui); }
 .mobile-settings-grid > *, .mobile-settings-foot > * { border-color: #e2ddd2; border-radius: 13px; }
 .mobile-settings-card button, .mobile-settings-card select { border-radius: 12px; color: var(--pocket-ink); background: #f5f2e9; }
 .controller-shell[data-screen='controller'][data-pad-style='dualsense'] { background: transparent; }
+.controller-shell[data-screen='controller'][data-pad-style='dualsense'] .player-hud-bar {
+  border: 1px solid var(--pocket-line);
+  border-radius: 17px;
+  color: var(--pocket-ink);
+  background: linear-gradient(180deg, #fffef9, #eee9dc);
+  box-shadow: 0 4px 0 #d7d1c3, 0 8px 20px rgba(43, 53, 53, .1);
+}
 .controller-shell[data-screen='controller'][data-pad-style='dualsense'] .player-name-label { color: var(--pocket-ink); }
 .controller-shell[data-screen='controller'][data-pad-style='dualsense'] .player-room-sub { color: var(--pocket-muted); }
 .controller-shell[data-screen='controller'][data-pad-style='dualsense'] .player-combat-pills { color: var(--pocket-ink); }
 .controller-shell[data-screen='controller'][data-pad-style='dualsense'] .ctrl-btn-compact { border-color: var(--pocket-line); color: var(--pocket-ink); background: #fffdf5; }
-.controller-shell[data-screen='controller'][data-pad-style='dualsense'] .ctrl-btn-danger { color: #773535; background: #f3b0a8; }
-.controller-shell[data-screen='controller'][data-pad-style='dualsense'] .ctrl-btn-compact.gyro-btn-live { color: #234b3b; background: #b8e2c9; }
+.controller-shell[data-screen='controller'][data-pad-style='dualsense'] .ctrl-btn-danger { color: #773535; background: #f3b0a8; border-color: #d18a83; }
+.controller-shell[data-screen='controller'][data-pad-style='dualsense'] .ctrl-btn-compact.gyro-btn-live { color: #234b3b; background: #b8e2c9; border-color: #78b395; }
+.touchpad-surface {
+  border: 1px solid var(--pocket-line);
+  border-radius: 22px;
+  background: linear-gradient(180deg, #efebe0 0%, #e4ded0 100%);
+  box-shadow: inset 0 2px 5px rgba(38, 49, 57, .06), 0 6px 0 #d4cfc3;
+}
+.touch-center-island {
+  border: 1px solid var(--pocket-line);
+  background: #fffdf5;
+  box-shadow: 0 3px 0 #d7d1c3;
+}
+.touch-island-label { color: var(--pocket-muted); }
+.touch-stat-chip { color: #244b3e; }
+.ds-hp-pip { color: #d5cfc3; }
+.ds-hp-pip.on { color: #d95d62; }
+.ds-ammo-cell { background: #dad4c6; }
+.ds-ammo-cell.on { background: #438c72; }
+.ds-respawn-float {
+  top: 48px;
+  border: 1px solid #d9958e;
+  background: #f8e5df;
+  color: #773535;
+  box-shadow: 0 3px 0 #d59a91;
+}
 .kombat-pad-shell { color: var(--pocket-ink); }
 .kombat-telemetry-strip { border: 1px solid var(--pocket-line); border-radius: 13px; background: #f0ecdf; }
 .km-meter-label, .smash-hud-pill { color: var(--pocket-muted); }

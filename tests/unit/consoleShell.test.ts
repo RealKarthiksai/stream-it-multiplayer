@@ -8,11 +8,11 @@ import {
 import { RoomManager } from '../../server/rooms/RoomManager.js';
 
 describe('Console Shell Registry, Slots, Leader & Mappings', () => {
-  it('supports bench overflow when switching down to 2P and auto-reseats on 16P in consoleMode', async () => {
+  it('supports sitting on bench and reclaiming an active seat in consoleMode', async () => {
     const manager = new RoomManager({ port: 3000, primaryIp: '192.168.1.50' });
     const created = await manager.createRoom({
       hostSocketId: 'host_1',
-      gameId: 'hyper-blitz',
+      gameId: 'mega-arena',
       consoleMode: true,
     });
     const code = created.room.roomCode;
@@ -24,25 +24,24 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
     expect(p1.ok && p2.ok && p3.ok).toBe(true);
     roomManagerRefreshLeader(manager, code);
 
-    // Stage down to 2P Duel 1v1 in consoleMode -> succeeds without kicking Charlie
-    const staged = manager.stageConsoleGame(code, 'host_1', 'duel-1v1');
-    expect(staged.ok).toBe(true);
-    if (!staged.ok) return;
+    // Charlie sits on Bench while keeping stable console slotIndex === 2
+    const sat = manager.handleSlotAction(code, 's3', { action: 'bench' });
+    expect(sat.ok).toBe(true);
+    if (!sat.ok) return;
 
-    const seatedPlayers = staged.room.players.filter((p) => p.seated);
-    const benchPlayers = staged.room.players.filter((p) => !p.seated);
+    const seatedPlayers = sat.room.players.filter((p) => p.seated);
+    const benchPlayers = sat.room.players.filter((p) => !p.seated);
     expect(seatedPlayers).toHaveLength(2);
     expect(benchPlayers).toHaveLength(1);
     expect(benchPlayers[0]!.name).toBe('Charlie');
     expect(benchPlayers[0]!.activeSlotIndex).toBeNull();
-    // Stable console seat index stays 2 (not moved out of P3 identity)
     expect(benchPlayers[0]!.slotIndex).toBe(2);
 
-    // Stage back up to 16P -> Charlie automatically returns to active seat
-    const backUp = manager.stageConsoleGame(code, 'host_1', 'hyper-blitz');
-    expect(backUp.ok).toBe(true);
-    if (!backUp.ok) return;
-    expect(backUp.room.players.every((p) => p.seated && p.activeSlotIndex !== null)).toBe(true);
+    // Charlie reclaims active seat 2 cleanly
+    const rejoined = manager.handleSlotAction(code, 's3', { action: 'claim', targetSlotIndex: 2 });
+    expect(rejoined.ok).toBe(true);
+    if (!rejoined.ok) return;
+    expect(rejoined.room.players.every((p) => p.seated && p.activeSlotIndex !== null)).toBe(true);
   });
 
   it('allows explicit Sit on Bench in 16P games without running out of bench indices', async () => {
@@ -58,7 +57,7 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
     const j1 = room.players.joinPlayer({ socketId: 's1', name: 'One' });
     const j2 = room.players.joinPlayer({ socketId: 's2', name: 'Two' });
     expect(j1.ok && j2.ok).toBe(true);
-    room.players.setLoadout(j1.ok ? j1.player.id : '', 'kai');
+    room.players.setLoadout(j1.ok ? j1.player.id : '', 'heavy');
     manager.refreshLeader(room);
 
     // Explicitly move One to bench even in a 16P game
@@ -74,18 +73,18 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
       benchRes.room.players.find((p) => p.name === 'Two')!.id
     );
 
-    // Switching games respects manualBench until One claims a slot again
-    const switched = manager.stageConsoleGame(code, 'host_1', 'hyper-blitz');
+    // Re-staging respects manualBench until One claims a slot again
+    const switched = manager.stageConsoleGame(code, 'host_1', 'mega-arena');
     expect(switched.ok).toBe(true);
     if (!switched.ok) return;
     expect(switched.room.players.find((p) => p.name === 'One')!.seated).toBe(false);
   });
 
-  it('enforces leader vs open couch navigation permissions and preserves per-game loadouts', async () => {
+  it('enforces leader vs open couch navigation permissions and preserves weapon loadouts', async () => {
     const manager = new RoomManager({ port: 3000, primaryIp: '192.168.1.50' });
     const created = await manager.createRoom({
       hostSocketId: 'host_1',
-      gameId: 'vice-kombat',
+      gameId: 'mega-arena',
       consoleMode: true,
     });
     const code = created.room.roomCode;
@@ -97,14 +96,12 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
     if (!p1.ok || !p2.ok) return;
     manager.refreshLeader(room);
 
-    // Pick Titan fighter in Vice Kombat, switch to Raid, switch back -> Titan remembered
-    room.players.setLoadout(p1.player.id, 'titan');
-    manager.stageConsoleGame(code, 's1', 'syndicate-raid');
-    room.players.setLoadout(p1.player.id, 'medic');
-    const backKombat = manager.stageConsoleGame(code, 's1', 'vice-kombat');
-    expect(backKombat.ok).toBe(true);
-    if (backKombat.ok) {
-      expect(backKombat.room.players.find((p) => p.id === p1.player.id)!.loadoutId).toBe('titan');
+    // Pick Sniper weapon loadout in Mega Arena and verify preserved across stage
+    room.players.setLoadout(p1.player.id, 'sniper');
+    const restaged = manager.stageConsoleGame(code, 's1', 'mega-arena');
+    expect(restaged.ok).toBe(true);
+    if (restaged.ok) {
+      expect(restaged.room.players.find((p) => p.id === p1.player.id)!.loadoutId).toBe('sniper');
     }
 
     // GuestP2 cannot navigate menus while policy === 'leader'
@@ -119,7 +116,7 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
   });
 
   it('resolves per-game mapping presets, 2-tap button swaps, and compact summaries', () => {
-    const base = getDefaultMapping('duel-1v1', 'arena-shooter');
+    const base = getDefaultMapping('mega-arena', 'arena-shooter');
     expect(base.bindings.primary).toBe('fire');
     expect(base.bindings.secondary).toBe('dash');
     expect(formatMappingSummary(base)).toContain('A:FIRE');
@@ -130,9 +127,9 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
     expect(swapped.bindings.secondary).toBe('fire');
     expect(formatMappingSummary(swapped)).toContain('A:DASH');
 
-    const fighter = applyPresetToMapping('vice-kombat', 'kombat-fighter', 'bumper-guard');
-    expect(fighter.bindings.btn_special).toBe('block');
-    expect(fighter.bindings.btn_block).toBe('special');
+    const tactical = applyPresetToMapping('mega-arena', 'arena-shooter', 'tactical');
+    expect(tactical.bindings.primary).toBe('dash');
+    expect(tactical.bindings.secondary).toBe('fire');
   });
 });
 

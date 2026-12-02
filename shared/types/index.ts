@@ -47,7 +47,7 @@ export const GAME_CATALOG: readonly GameDefinition[] = [
     name: 'Mega Arena',
     tagline:
       '16-player knockout blaster: dash, ricochet, and a shrinking plasma ring. Last player standing wins the round.',
-    badge: 'KNOCKOUT â€¢ 16P',
+    badge: 'KNOCKOUT • 16P',
     maxPlayers: 16,
     accentColor: '#FF5C35',
     arenaLabel: 'MEGA ARENA // KNOCKOUT',
@@ -213,6 +213,52 @@ export interface GameSnapshot {
   obstacles: ArenaObstacle[];
   projectiles: ProjectilePublicState[];
   players: PlayerPublicState[];
+}
+
+export type WeaponId = 'standard' | 'rapid' | 'heavy' | 'sniper';
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  fireCooldownMult: number;
+  projectileSpeedMult: number;
+  projectileRadiusMult: number;
+  damage: number;
+  ammoMult: number;
+  bounces: number;
+}
+
+export type MapId = 'classic' | 'cross' | 'open';
+
+export interface RoundResult {
+  round: number;
+  winnerId: string | null;
+  winnerName: string | null;
+}
+
+export type GamepadBridgePlatform = 'win32' | 'linux' | 'darwin' | 'other';
+export type GamepadBridgeBackend = 'vigembus' | 'uinput' | 'monitor-only';
+
+export interface GamepadSlotState {
+  slotIndex: number;
+  playerId: string;
+  name: string;
+  colorHex: string;
+  connected: boolean;
+  lx: number;
+  ly: number;
+  rx: number;
+  ry: number;
+  buttons: Record<string, boolean>;
+  lastInputAt: number;
+}
+
+export interface GamepadBridgeSnapshotState {
+  driverStatus: 'ready' | 'monitor-only' | 'error';
+  driverMessage: string;
+  platform?: GamepadBridgePlatform;
+  backend?: GamepadBridgeBackend;
+  slots: GamepadSlotState[];
 }
 
 export type JoinErrorCode =

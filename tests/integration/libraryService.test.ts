@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveSameOrigin } from '../../apps/host/src/library/WebEmbeddedAdapter.js';
 import { WindowsGamepadBridge } from '../../server/bridge/WindowsGamepadBridge.js';
-import type { GamepadSink } from '../../server/game/GamepadBridgeSimulation.js';
+import type { GamepadSink } from '../../server/bridge/WindowsGamepadBridge.js';
 import { ROOM_CODE_LENGTH } from '../../shared/types/index.js';
 import { KeyboardBridge } from '../../server/library/KeyboardBridge.js';
 import { LibraryLaunchSchema, LibraryService } from '../../server/library/LibraryService.js';

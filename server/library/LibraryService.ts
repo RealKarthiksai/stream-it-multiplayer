@@ -8,8 +8,7 @@ import { parseManifest, type Manifest, type ManifestGame } from '../../shared/li
 import { parseMapping, type Mapping } from '../../shared/library/mapping.js';
 import type { LibraryExitReason, LibraryState } from '../../shared/library/state.js';
 import { HostRoomActionSchema } from '../../shared/schemas/index.js';
-import { WindowsGamepadBridge } from '../bridge/WindowsGamepadBridge.js';
-import type { GamepadSink } from '../game/GamepadBridgeSimulation.js';
+import { WindowsGamepadBridge, type GamepadSink } from '../bridge/WindowsGamepadBridge.js';
 import { ExternalProcessAdapter, type ProcessSpec } from './ExternalProcessAdapter.js';
 import { KeyboardBridge, loadKeyVocabulary } from './KeyboardBridge.js';
 import { LibraryError } from './LibraryError.js';

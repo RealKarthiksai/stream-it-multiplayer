@@ -154,7 +154,7 @@ describe('WebRTC unordered no-retransmit DataChannel input', () => {
   }
 
   it('negotiates DataChannel (ordered: false, maxRetransmits: 0) and moves player via UDP packets', async () => {
-    const { hostSocket, roomCode, playerId, startX, dc } = await openPhone('duel-1v1');
+    const { hostSocket, roomCode, playerId, startX, dc } = await openPhone('mega-arena');
 
     // Verify Wi-Fi PSM keepalive echo ({ t: 'k', ts }) returns RTT payload
     const keepalivePromise = new Promise<number>((resolve, reject) => {
@@ -193,32 +193,32 @@ describe('WebRTC unordered no-retransmit DataChannel input', () => {
 
   it("applies binary frames to the socket's own player and drops stale ones", async () => {
     const { server, hostSocket, playerSocket, roomCode, playerId, dc } =
-      await openPhone('pc-gamepad');
-    // Slot 9 is nobody here: the server must ignore it.
+      await openPhone('mega-arena');
+    // Slot 9 is nobody here: the server must ignore the frame slot and target this socket's player.
     const frame = (seq: number, lx: number, buttons = 0) =>
       Buffer.from(encodeFrame({ slot: 9, seq, t: 0, lx, ly: 0, rx: 0, ry: 0, buttons }));
-    const pad = (snap: GameSnapshot) => snap.gamepad?.slots.find((s) => s.playerId === playerId);
+    const me = (snap: GameSnapshot) => snap.players.find((p) => p.id === playerId);
 
     const room = server.roomManager.getRoom(roomCode)!;
     room.lastActivityAt = 0;
     dc.send(frame(65534, 1, buttonMask(['A'])));
-    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 1 && pad(s)?.buttons.A === true);
+    await waitForSnapshot(hostSocket, (s) => (me(s)?.vx ?? 0) > 0);
     expect(room.lastActivityAt).toBeGreaterThan(0);
 
     // u16 wrap, then an older frame, a truncated frame and JSON sent as binary
     dc.send(frame(1, -1));
-    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === -1);
+    await waitForSnapshot(hostSocket, (s) => (me(s)?.vx ?? 0) < 0);
     dc.send(frame(65535, 1));
     dc.send(Buffer.from([0xa0, 1, 2]));
     dc.send(Buffer.from(JSON.stringify({ t: 'p', roomCode, lx: 1, ly: 0, buttons: {}, seq: 1e6 })));
     await settle();
-    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === -1);
+    await waitForSnapshot(hostSocket, (s) => (me(s)?.vx ?? 0) < 0);
 
     // Socket.IO fallback runs ahead, then the channel resumes with the shared counter
     playerSocket.emit('player:pad_state', { roomCode, lx: 0.5, ly: 0, buttons: {}, seq: 65538 });
-    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 0.5);
+    await waitForSnapshot(hostSocket, (s) => (me(s)?.vx ?? 0) > 0);
     for (const seq of [3, 4, 5]) dc.send(frame(seq, 0));
-    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 0);
+    await waitForSnapshot(hostSocket, (s) => me(s)?.vx === 0);
 
     // A seat that is gone leaves nothing for frames to act on
     await new Promise<void>((resolve) => {
@@ -226,12 +226,12 @@ describe('WebRTC unordered no-retransmit DataChannel input', () => {
     });
     if (dc.readyState === 'open') dc.send(frame(6, 1));
     await settle();
-    await waitForSnapshot(hostSocket, (s) => pad(s) === undefined);
+    await waitForSnapshot(hostSocket, (s) => me(s) === undefined);
   });
 
   it('releases the pad even when the release arrives while the game is paused', async () => {
-    const { hostSocket, playerSocket, roomCode, playerId, dc } = await openPhone('pc-gamepad');
-    const pad = (snap: GameSnapshot) => snap.gamepad?.slots.find((s) => s.playerId === playerId);
+    const { hostSocket, playerSocket, roomCode, playerId, dc } = await openPhone('mega-arena');
+    const me = (snap: GameSnapshot) => snap.players.find((p) => p.id === playerId);
     const frame = (seq: number, lx: number) =>
       Buffer.from(encodeFrame({ slot: 0, seq, t: 0, lx, ly: 0, rx: 0, ry: 0, buttons: 0 }));
     const quickMenu = (open: boolean) =>
@@ -240,12 +240,12 @@ describe('WebRTC unordered no-retransmit DataChannel input', () => {
       });
 
     dc.send(frame(1, 1));
-    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 1);
+    await waitForSnapshot(hostSocket, (s) => (me(s)?.vx ?? 0) > 0);
     expect(await quickMenu(true)).toBe(true);
     dc.send(frame(2, 0));
     await settle();
     expect(await quickMenu(false)).toBe(true);
-    await waitForSnapshot(hostSocket, (s) => pad(s)?.lx === 0);
+    await waitForSnapshot(hostSocket, (s) => me(s)?.vx === 0);
   });
 
   it('relays lobby ping to the host only, once a second, within range', async () => {
@@ -261,7 +261,7 @@ describe('WebRTC unordered no-retransmit DataChannel input', () => {
     const phone = await connectSocket(url);
     sockets.push(host, phone);
     const roomCode = await new Promise<string>((resolve, reject) => {
-      host.emit('host:create_room', { gameId: 'duel-1v1' }, (res) =>
+      host.emit('host:create_room', { gameId: 'mega-arena' }, (res) =>
         res.ok ? resolve(res.room.roomCode) : reject(new Error(res.error))
       );
     });

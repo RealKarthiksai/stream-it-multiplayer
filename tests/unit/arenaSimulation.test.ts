@@ -111,13 +111,14 @@ describe('ArenaSimulation', () => {
     expect(stopped.vy).toBe(0);
   });
 
-  it('fires projectiles, ricochets in duel-1v1, eliminates opponents, and awards score', () => {
-    const registry = new PlayerRegistry(2, 'duel-1v1');
-    const sim = new ArenaSimulation(registry, 'duel-1v1');
+  it('fires projectiles, applies weapon damage in mega-arena, eliminates opponents, and awards score', () => {
+    const registry = new PlayerRegistry(16, 'mega-arena');
+    const sim = new ArenaSimulation(registry, 'mega-arena');
     const p1 = registry.joinPlayer({ socketId: 's1', name: 'One' });
     const p2 = registry.joinPlayer({ socketId: 's2', name: 'Two' });
     if (!p1.ok || !p2.ok) throw new Error('join failed');
 
+    sim.setLoadout(p1.player.id, 'heavy');
     sim.resetPlayerPositions();
     // Place players in a clear sightline without invulnerability
     const i1 = registry.getInternalById(p1.player.id)!;
@@ -129,10 +130,11 @@ describe('ArenaSimulation', () => {
     i2.x = 460;
     i2.y = 100;
     i2.invulnMs = 0;
+    const startAmmo = registry.getPlayerById(p1.player.id)!.ammo;
 
     expect(sim.triggerAction(p1.player.id, 'fire', 0)).toBe(true);
     expect(sim.getProjectiles()).toHaveLength(1);
-    expect(registry.getPlayerById(p1.player.id)!.ammo).toBe(3);
+    expect(registry.getPlayerById(p1.player.id)!.ammo).toBe(startAmmo - 1);
 
     for (let i = 0; i < 15; i++) {
       sim.step('playing', 1 / 30);
@@ -145,8 +147,8 @@ describe('ArenaSimulation', () => {
   });
 
   it('supports dashing without tunneling through arena walls', () => {
-    const registry = new PlayerRegistry(2, 'duel-1v1');
-    const sim = new ArenaSimulation(registry, 'duel-1v1');
+    const registry = new PlayerRegistry(16, 'mega-arena');
+    const sim = new ArenaSimulation(registry, 'mega-arena');
     const p1 = registry.joinPlayer({ socketId: 's1', name: 'Dasher' });
     if (!p1.ok) throw new Error('join failed');
 

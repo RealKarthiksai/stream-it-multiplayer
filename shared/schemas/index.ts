@@ -6,19 +6,7 @@ function sanitizeControlChars(value: string): string {
   return value.replace(/[\u0000-\u001F\u007F]/g, '').trim();
 }
 
-export const GameIdSchema = z.enum([
-  'hyper-blitz',
-  'vice-table',
-  'syndicate-mole',
-  'vice-kombat',
-  'rooftop-smash',
-  'syndicate-raid',
-  'pc-gamepad',
-  'duel-1v1',
-  'quad-clash',
-  'octo-scramble',
-  'mega-arena',
-]);
+export const GameIdSchema = z.enum(['mega-arena']);
 
 export const RoomCodeSchema = z
   .string()
