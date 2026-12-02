@@ -22,10 +22,7 @@ import { recordTelemetry } from '../utils/telemetry.js';
 type HostSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 export type HostView = 'console' | 'landing' | 'games' | 'room';
 export type HostPhaseCommand =
-  | 'host:start_game'
-  | 'host:restart_game'
-  | 'host:end_game'
-  | 'host:back_to_lobby';
+  'host:start_game' | 'host:restart_game' | 'host:end_game' | 'host:back_to_lobby';
 
 export interface TlsStatus {
   httpsEnabled: boolean;
@@ -360,11 +357,8 @@ export function useHostSocket() {
       if (!socket || !room || !hostToken) return;
       setErrorMsg(null);
       socket.emit('host:select_ip', { roomCode: room.roomCode, hostToken, ip }, (res) => {
-        if (!res.ok) {
-          setErrorMsg(res.error);
-        } else {
-          setRoom(res.room);
-        }
+        if (!res.ok) setErrorMsg(res.error);
+        else setRoom(res.room);
       });
     },
     [room]
@@ -380,11 +374,8 @@ export function useHostSocket() {
         'host:set_protocol',
         { roomCode: room.roomCode, hostToken, protocol },
         (res) => {
-          if (!res.ok) {
-            setErrorMsg(res.error);
-          } else {
-            setRoom(res.room);
-          }
+          if (!res.ok) setErrorMsg(res.error);
+          else setRoom(res.room);
         }
       );
     },

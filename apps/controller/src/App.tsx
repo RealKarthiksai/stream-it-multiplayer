@@ -1,106 +1,64 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { io, type Socket } from 'socket.io-client';
-import type {
-  ClientToServerEvents,
-  PlayerActionKind,
-  RtcIceCandidateInit,
-  ServerToClientEvents,
-} from '../../../shared/events/index.js';
-import type { TelemetryEventInput } from '../../../shared/telemetry/events.js';
+import type { PlayerActionKind } from '../../../shared/events/index.js';
 import { BUTTON_NAMES, encodeFrame, isPressed } from '../../../shared/library/inputFrame.js';
-import { patternFor } from '../../../shared/haptics.js';
-import type {
-  ControllerProfile,
-  GameId,
-  PlayerPublicState,
-  RoomPhase,
-} from '../../../shared/types/index.js';
-import { DualSensePad } from './components/DualSensePad.js';
+import type { ControllerProfile } from '../../../shared/types/index.js';
 import { MobileSettingsModal } from './components/MobileSettingsModal.js';
-import { VirtualJoystick } from './components/VirtualJoystick.js';
-import { GyroControlBar } from './components/GyroControlBar.js';
-import { useGyroMotion, type TlsStatusInfo } from './hooks/useGyroMotion.js';
+import { JoinScreen } from './components/JoinScreen.js';
+import { WaitingScreen } from './components/WaitingScreen.js';
+import { useGyroMotion } from './hooks/useGyroMotion.js';
 import { useMobileSettings } from './hooks/useMobileSettings.js';
 import { usePadSender } from './hooks/usePadSender.js';
 import { usePhoneGuards } from './hooks/usePhoneGuards.js';
-import { DoodleCursor } from '../../shared/DoodleCursor.js';
-import { BorderBeam } from '../../shared/ui/ViralPrimitives.js';
-import { PocketEraLogo } from './components/Doodles.js';
-import {
-  ensureIosHapticSwitch,
-  setTactileAudioEnabled,
-  triggerHapticPattern,
-  triggerTactile,
-} from './utils/tactile.js';
+import { recordControllerTelemetry, useControllerSocket } from './hooks/useControllerSocket.js';
+import { useRtcInput } from './hooks/useRtcInput.js';
+import { triggerTactile } from './utils/tactile.js';
 import type { PadSendResult, PadState } from './utils/PadFrameSender.js';
-import { RtcInputLink } from './utils/RtcInputLink.js';
 import { ControlsSurface } from './controls/ControlsSurface.js';
 import { loadControllerProfile } from './controls/profileLoader.js';
-import { GamepadInputSource, KeyboardInputSource, TouchInputSource, type PadIntentFrame } from './controls/InputSource.js';
-import type { AbilityStatePayload } from './controls/ActionCluster.js';
-import { recordTelemetry } from './utils/telemetry.js';
-import { ConnectionStatus } from './components/ConnectionStatus.js';
+import { GamepadInputSource, KeyboardInputSource } from './controls/InputSource.js';
 import { connectionStateFromProbes } from '../../relay/src/signaling.js';
-import { getGuestIdentity, saveGuestProfile } from './utils/guestIdentity.js';
-
-type ControllerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
-
-interface SavedControllerSession {
-  guestId: string;
-  roomCode: string;
-  name: string;
-  reconnectToken: string;
-  player: PlayerPublicState;
-}
-
-function getRoomCodeFromPath(): string {
-  const match = window.location.pathname.match(/\/join\/([a-zA-Z0-9]+)/i);
-  return match?.[1]?.toUpperCase() ?? '';
-}
-
-function getSessionKey(roomCode: string): string {
-  return `pulse-arena:player:${roomCode.toUpperCase()}`;
-}
-
-function recordControllerTelemetry(event: TelemetryEventInput): void {
-  const sharedSessionId =
-    new URLSearchParams(window.location.search).get('telemetrySessionId') ?? undefined;
-  recordTelemetry(event, sharedSessionId);
-}
 
 export function App() {
-  const initialRoomCode = getRoomCodeFromPath();
-
-  const socketRef = useRef<ControllerSocket | null>(null);
-  const dcRef = useRef<RTCDataChannel | null>(null);
-  const seqRef = useRef(0);
+  const {
+    socketRef,
+    seqRef,
+    activeVectorRef,
+    roomCodeInput,
+    setRoomCodeInput,
+    nickname,
+    setNickname,
+    socketConnected,
+    joining,
+    errorMsg,
+    setErrorMsg,
+    player,
+    setPlayer,
+    activeRoomCode,
+    setActiveRoomCode,
+    roomPhase,
+    setRoomPhase,
+    abilityStates,
+    tlsInfo,
+    roomGameInfo,
+    clearSession,
+    performJoin,
+  } = useControllerSocket();
   const actionSeqRef = useRef(0);
   const fireHoldTimerRef = useRef<number | null>(null);
-  const activeVectorRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const lastSentVectorRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const lastEmitAtRef = useRef(0);
-  const sessionRef = useRef<SavedControllerSession | null>(null);
-
-  const [roomCodeInput, setRoomCodeInput] = useState(initialRoomCode);
-  const [nickname, setNickname] = useState('');
-  const [socketConnected, setSocketConnected] = useState(false);
-  const [rtcReady, setRtcReady] = useState(false);
-  const [rtcRttMs, setRtcRttMs] = useState<number | null>(null);
-  const [joining, setJoining] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [player, setPlayer] = useState<PlayerPublicState | null>(null);
-  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
-  const [roomPhase, setRoomPhase] = useState<RoomPhase>('lobby');
-  const [abilityStates, setAbilityStates] = useState<
-    Partial<Record<AbilityStatePayload['slot'], AbilityStatePayload>>
-  >({});
-  const [padStyle, setPadStyle] = useState<'dualsense' | 'classic'>('dualsense');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [touchStickActive, setTouchStickActive] = useState(false);
   const [rematchVoted, setRematchVoted] = useState(false);
-  const [tlsInfo, setTlsInfo] = useState<TlsStatusInfo | null>(null);
   const mobileSettings = useMobileSettings();
+  // Every room update replaces the player object; only a new identity needs a new channel.
+  const playerId = player?.id;
+  const { dcRef, rtcReady, rtcRttMs, setRtcRttMs, sendRtcPacket } = useRtcInput({
+    socketRef,
+    socketConnected,
+    playerId,
+    activeRoomCode,
+  });
   const connectionState = connectionStateFromProbes({
     checking: !socketConnected,
     directAvailable: rtcReady,
@@ -117,295 +75,12 @@ export function App() {
   });
 
   useEffect(() => {
-    ensureIosHapticSwitch();
-    fetch('/api/tls/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: TlsStatusInfo | null) => {
-        if (data) setTlsInfo(data);
-      })
-      .catch(() => {
-        // Ignore offline TLS status lookup errors
-      });
-  }, []);
-  useEffect(() => {
     if (roomPhase === 'playing') setRematchVoted(false);
   }, [roomPhase]);
   useEffect(() => {
     const handlePageHide = () => recordControllerTelemetry({ type: 'session_ended' });
     window.addEventListener('pagehide', handlePageHide);
     return () => window.removeEventListener('pagehide', handlePageHide);
-  }, []);
-  const [roomGameInfo, setRoomGameInfo] = useState<{
-    gameId?: GameId;
-    gameName: string;
-    controllerProfile?: ControllerProfile;
-    maxPlayers: number;
-    connectedCount?: number;
-  } | null>(null);
-  useEffect(() => {
-    setAbilityStates({});
-  }, [roomGameInfo?.controllerProfile]);
-
-  const saveSession = useCallback((session: SavedControllerSession) => {
-    sessionRef.current = session;
-    sessionStorage.setItem(getSessionKey(session.roomCode), JSON.stringify(session));
-    saveGuestProfile({
-      nickname: session.name,
-      color: session.player.colorHex,
-    });
-  }, []);
-
-  const clearSession = useCallback((code: string | null) => {
-    sessionRef.current = null;
-    if (code) {
-      sessionStorage.removeItem(getSessionKey(code));
-    }
-  }, []);
-
-  const performJoin = useCallback(
-    (payload: { roomCode: string; name: string; reconnectToken?: string }) => {
-      recordControllerTelemetry({ type: 'join_started' });
-      const socket = socketRef.current;
-      if (!socket || !socket.connected) {
-        recordControllerTelemetry({ type: 'join_failed', reason: 'disconnected' });
-        setErrorMsg('Connecting to game server...');
-        return;
-      }
-
-      setJoining(true);
-      setErrorMsg(null);
-
-      socket.emit('player:join', payload, (res) => {
-        setJoining(false);
-        if (!res.ok) {
-          recordControllerTelemetry({ type: 'join_failed', reason: 'unknown' });
-          if (payload.reconnectToken && res.code === 'ROOM_NOT_FOUND') {
-            clearSession(payload.roomCode);
-          }
-          setErrorMsg(res.error);
-          return;
-        }
-
-        recordControllerTelemetry({ type: 'join_succeeded' });
-        recordControllerTelemetry({ type: 'controller_ready' });
-        const nextSession: SavedControllerSession = {
-          guestId: getGuestIdentity().guestId,
-          roomCode: res.roomCode,
-          name: res.player.name,
-          reconnectToken: res.reconnectToken,
-          player: res.player,
-        };
-        saveSession(nextSession);
-        seqRef.current = 0;
-        setActiveRoomCode(res.roomCode);
-        setRoomCodeInput(res.roomCode);
-        setPlayer(res.player);
-        setRoomPhase(res.roomPhase);
-        setRoomGameInfo((prev) => ({
-          gameId: res.gameId,
-          gameName: res.gameName,
-          controllerProfile: res.controllerProfile,
-          maxPlayers: res.maxPlayers,
-          connectedCount: prev?.connectedCount,
-        }));
-      });
-    },
-    [clearSession, saveSession]
-  );
-
-  // Connect Socket.IO and auto-restore session on refresh or Wi-Fi drop
-  useEffect(() => {
-    const socket: ControllerSocket = io({
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionDelay: 350,
-      reconnectionDelayMax: 1500,
-    });
-    socketRef.current = socket;
-
-    socket.on('connect', () => {
-      setSocketConnected(true);
-      setErrorMsg(null);
-
-      const inMemory = sessionRef.current;
-      if (inMemory) {
-        performJoin({
-          roomCode: inMemory.roomCode,
-          name: inMemory.name,
-          reconnectToken: inMemory.reconnectToken,
-        });
-        return;
-      }
-
-      const pathCode = getRoomCodeFromPath();
-      if (pathCode) {
-        const rawSaved = sessionStorage.getItem(getSessionKey(pathCode));
-        if (rawSaved) {
-          try {
-            const parsed = JSON.parse(rawSaved) as SavedControllerSession;
-            setNickname(parsed.name);
-            performJoin({
-              roomCode: parsed.roomCode,
-              name: parsed.name,
-              reconnectToken: parsed.reconnectToken,
-            });
-          } catch {
-            sessionStorage.removeItem(getSessionKey(pathCode));
-          }
-        }
-      }
-    });
-
-    socket.on('disconnect', () => {
-      setSocketConnected(false);
-      setAbilityStates({});
-      activeVectorRef.current = { dx: 0, dy: 0 };
-    });
-
-    socket.on('room:updated', (room) => {
-      setRoomPhase(room.phase);
-      setRoomGameInfo({
-        gameId: room.gameId,
-        gameName: room.gameName,
-        controllerProfile: room.controllerProfile,
-        maxPlayers: room.maxPlayers,
-        connectedCount: room.connectedCount,
-      });
-      const current = sessionRef.current;
-      if (current) {
-        const updatedPlayer = room.players.find((p) => p.id === current.player.id);
-        if (updatedPlayer) {
-          setPlayer(updatedPlayer);
-        }
-      }
-    });
-
-    socket.on('controller:haptic', ({ cues }) => {
-      for (const cue of cues) {
-        const pattern = patternFor(cue.id, cue.v);
-        if (pattern.length > 0) {
-          triggerHapticPattern(pattern);
-        }
-      }
-    });
-    socket.on('controller:ability-state', (payload: AbilityStatePayload) => {
-      setAbilityStates((current) => ({ ...current, [payload.slot]: payload }));
-    });
-
-    socket.on('player:phase', ({ phase }) => {
-      setRoomPhase(phase);
-    });
-
-    socket.on('room:closed', ({ roomCode: closedCode, reason }) => {
-      clearSession(closedCode);
-      activeVectorRef.current = { dx: 0, dy: 0 };
-      setPlayer(null);
-      setActiveRoomCode(null);
-      setRoomPhase('lobby');
-      setErrorMsg(reason);
-    });
-
-    return () => {
-      socket.disconnect();
-      socketRef.current = null;
-    };
-  }, [clearSession, performJoin]);
-
-  // Verify room exists when landing on join screen
-  useEffect(() => {
-    if (!initialRoomCode || player) return;
-    fetch(`/api/rooms/${initialRoomCode}`)
-      .then(async (res) => {
-        const data = (await res.json().catch(() => ({}))) as {
-          exists?: boolean;
-          gameName?: string;
-          maxPlayers?: number;
-          connectedCount?: number;
-          error?: string;
-        };
-        if (!res.ok) {
-          if (data.error) setErrorMsg(data.error);
-          return;
-        }
-        if (data.exists && data.gameName && data.maxPlayers) {
-          setRoomGameInfo({
-            gameName: data.gameName,
-            maxPlayers: data.maxPlayers,
-            connectedCount: data.connectedCount,
-          });
-        }
-      })
-      .catch(() => {
-        // Offline/unreachable handled by socket connection status
-      });
-  }, [initialRoomCode, player]);
-
-  // Every room update replaces the player object; only a new identity needs a new channel.
-  const playerId = player?.id;
-
-  // Establish unordered, no-retransmit WebRTC DataChannel for low-latency input
-  useEffect(() => {
-    const socket = socketRef.current;
-    if (!socket || !socketConnected || !playerId || !activeRoomCode) {
-      setRtcReady(false);
-      return;
-    }
-    if (typeof RTCPeerConnection === 'undefined') {
-      return;
-    }
-
-    const link = new RtcInputLink({
-      createPeer: () => new RTCPeerConnection({ iceServers: [] }),
-      sendOffer: (sdp) => {
-        socket.emit('rtc:offer', { roomCode: activeRoomCode, sdp, type: 'offer' });
-      },
-      sendCandidate: (candidate) => {
-        socket.emit('rtc:ice', { roomCode: activeRoomCode, candidate });
-      },
-      onChannel: (channel) => {
-        dcRef.current = channel;
-        setRtcReady(channel !== null);
-        if (!channel) setRtcRttMs(null);
-      },
-      onMessage: (text) => {
-        try {
-          const msg = JSON.parse(text) as { t?: string; ts?: number };
-          if (msg.t === 'k' && typeof msg.ts === 'number') {
-            const rttMs = Math.max(0, Math.round(performance.now() - msg.ts));
-            setRtcRttMs(rttMs);
-            socket.emit('player:ping_report', {
-              roomCode: activeRoomCode,
-              rttMs: Math.min(5000, rttMs),
-            });
-          }
-        } catch {
-          // Ignore non-JSON datagrams
-        }
-      },
-    });
-    const handleAnswer = ({ sdp }: { sdp: string }) => void link.acceptAnswer(sdp);
-    const handleRemoteIce = ({ candidate }: { candidate: RtcIceCandidateInit | null }) =>
-      void link.acceptCandidate(candidate);
-    socket.on('rtc:answer', handleAnswer);
-    socket.on('rtc:ice', handleRemoteIce);
-    link.start();
-
-    return () => {
-      socket.off('rtc:answer', handleAnswer);
-      socket.off('rtc:ice', handleRemoteIce);
-      link.stop();
-    };
-  }, [activeRoomCode, playerId, socketConnected]);
-
-  const sendRtcPacket = useCallback((packet: unknown): boolean => {
-    const dc = dcRef.current;
-    if (!dc || dc.readyState !== 'open') return false;
-    try {
-      dc.send(JSON.stringify(packet));
-      return true;
-    } catch {
-      return false;
-    }
   }, []);
 
   const emitInput = useCallback(
@@ -452,19 +127,6 @@ export function App() {
     }, 240);
     return () => clearInterval(handle);
   }, [emitInput, player, roomPhase]);
-
-  // Mitigate mobile Wi-Fi power-save sleep & measure live UDP RTT (the host lobby shows it)
-  useEffect(() => {
-    if (!playerId || !rtcReady) return;
-    const ping = () => {
-      if (document.visibilityState === 'visible') {
-        sendRtcPacket({ t: 'k', ts: performance.now() });
-      }
-    };
-    ping();
-    const handle = setInterval(ping, 1500);
-    return () => clearInterval(handle);
-  }, [playerId, rtcReady, sendRtcPacket]);
 
   const handleVectorChange = useCallback(
     (dx: number, dy: number) => {
@@ -516,7 +178,8 @@ export function App() {
       !socketConnected ||
       roomPhase !== 'playing' ||
       !player?.alive,
-    touchStickActive,
+    // ControlsSurface owns its stick; gyro is never suppressed by a touch stick.
+    touchStickActive: false,
     onVectorChange: handleVectorChange,
     onShakeAction: handleShakeAction,
   });
@@ -584,15 +247,6 @@ export function App() {
     };
   }, [emitPadState, handleVectorChange, roomPhase]);
 
-  const handleSelectLoadout = useCallback(
-    (loadoutId: string) => {
-      const socket = socketRef.current;
-      if (!socket || !socket.connected || !activeRoomCode) return;
-      socket.emit('player:select_loadout', { roomCode: activeRoomCode, loadoutId });
-    },
-    [activeRoomCode]
-  );
-
   const stopFireHold = useCallback(() => {
     if (fireHoldTimerRef.current !== null) {
       window.clearInterval(fireHoldTimerRef.current);
@@ -607,14 +261,6 @@ export function App() {
       emitAction('fire');
     }, 240);
   }, [emitAction, stopFireHold]);
-
-  const startFireHold = useCallback(
-    (e: React.PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      beginFireHold();
-    },
-    [beginFireHold]
-  );
 
   useEffect(() => {
     if (roomPhase !== 'playing') {
@@ -697,236 +343,45 @@ export function App() {
     setRoomPhase('lobby');
   };
 
-  // Screen 1: Join Screen
   if (!player || !activeRoomCode) {
     return (
-      <div className="controller-shell" data-screen="join">
-        <DoodleCursor />
-        <header className="ctrl-header">
-          <div className="ctrl-brand-row">
-            <PocketEraLogo size={26} />
-            <div className="ctrl-brand">PULSE ARENA</div>
-          </div>
-          <ConnectionStatus state={connectionState} />
-          <div className="status-pill" data-testid="controller-conn-status">
-            <span className={`dot ${socketConnected ? '' : 'offline'}`} />
-            <span>{socketConnected ? 'ONLINE' : 'SYNCING'}</span>
-          </div>
-        </header>
-
-        <form className="ctrl-card" onSubmit={handleJoinSubmit}>
-          <BorderBeam colorFrom="#22D3EE" colorTo="#FF5C35" durationSec={6} />
-          <div className="join-hero">
-            <span className="join-sticker">
-              {roomGameInfo
-                ? `${roomGameInfo.gameName.toUpperCase()} • ${roomGameInfo.maxPlayers}P ROOM`
-                : 'WI-FI PHONE CONTROLLER'}
-            </span>
-            <h1>JOIN MATCH</h1>
-            <p>Enter the room code shown on the host screen to pair your controller.</p>
-          </div>
-
-          {errorMsg && (
-            <div className="error-box" role="alert" data-testid="join-error">
-              {errorMsg}
-            </div>
-          )}
-
-          <div className="field-group">
-            <label htmlFor="room-code-input">ROOM CODE</label>
-            <input
-              id="room-code-input"
-              className="ctrl-input mono"
-              value={roomCodeInput}
-              maxLength={6}
-              autoComplete="off"
-              autoCapitalize="characters"
-              placeholder="XXXXXX"
-              onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
-              data-testid="room-code-input"
-            />
-          </div>
-
-          <div className="field-group">
-            <label htmlFor="nickname-input">PLAYER NAME</label>
-            <input
-              id="nickname-input"
-              className="ctrl-input"
-              value={nickname}
-              maxLength={16}
-              autoComplete="off"
-              placeholder="e.g. ALEX, NOVA, KAI"
-              onChange={(e) => setNickname(e.target.value)}
-              data-testid="nickname-input"
-            />
-          </div>
-
-          <div className="join-rig-legend" aria-hidden="true">
-            <span>L3 + R3 STICKS</span>
-            <span>PS5 △ ○ ✕ □</span>
-            <span>HAPTICS ON</span>
-          </div>
-
-          {typeof window !== 'undefined' &&
-            !window.isSecureContext &&
-            tlsInfo?.httpsEnabled &&
-            tlsInfo.httpsPort && (
-              <div className="tls-hint-strip" data-testid="http-gyro-hint">
-                <span>HTTP mode blocks Gyro/Motion</span>
-                <div className="tls-hint-actions">
-                  <a
-                    href={`https://${window.location.hostname}:${tlsInfo.httpsPort}${window.location.pathname}`}
-                    className="tls-hint-link"
-                  >
-                    HTTPS (:{tlsInfo.httpsPort})
-                  </a>
-                  <a
-                    href={`http://${window.location.hostname}:${tlsInfo.httpPort}/trust${roomCodeInput.trim() ? `?room=${encodeURIComponent(roomCodeInput.trim().toUpperCase())}` : ''}`}
-                    className="tls-hint-link ghost"
-                  >
-                    CERT
-                  </a>
-                </div>
-              </div>
-            )}
-
-          <button
-            type="submit"
-            className="ctrl-btn ctrl-btn-primary"
-            disabled={joining || !socketConnected}
-            data-testid="join-submit-btn"
-          >
-            {joining ? 'PAIRING...' : 'CONNECT CONTROLLER →'}
-          </button>
-        </form>
-      </div>
+      <JoinScreen
+        connectionState={connectionState}
+        socketConnected={socketConnected}
+        roomGameInfo={roomGameInfo}
+        errorMsg={errorMsg}
+        roomCodeInput={roomCodeInput}
+        setRoomCodeInput={setRoomCodeInput}
+        nickname={nickname}
+        setNickname={setNickname}
+        tlsInfo={tlsInfo}
+        joining={joining}
+        handleJoinSubmit={handleJoinSubmit}
+      />
     );
   }
 
-  // Screen 2: Waiting Screen (Lobby) or Match Ended
   if (roomPhase !== 'playing') {
     return (
-      <div className="controller-shell" data-screen="waiting">
-        <DoodleCursor />
-        <header className="ctrl-header">
-          <div className="ctrl-brand-row">
-            <PocketEraLogo size={26} />
-            <div className="ctrl-brand">ROOM {activeRoomCode}</div>
-          </div>
-          <div className="status-pill" data-testid="controller-conn-status">
-            <span className={`dot ${socketConnected ? '' : 'offline'}`} />
-            <span>{socketConnected ? 'READY' : 'SYNCING'}</span>
-          </div>
-        </header>
-
-        <section className="ctrl-card" data-scrollable="true">
-          <BorderBeam colorFrom={player.colorHex} colorTo="#22D3EE" durationSec={6} />
-          <div className="identity-showcase">
-            <div
-              className="player-avatar-badge"
-              style={{
-                backgroundColor: player.colorHex,
-                boxShadow: `0 0 42px ${player.colorHex}77`,
-              }}
-              data-testid="assigned-color-badge"
-            >
-              {player.name.slice(0, 2).toUpperCase()}
-            </div>
-
-            <h2 className="waiting-title" data-testid="controller-player-name">
-              {player.name}
-            </h2>
-
-            <div className="status-pill">
-              <span
-                className="dot"
-                style={{
-                  backgroundColor: player.colorHex,
-                  boxShadow: `0 0 10px ${player.colorHex}`,
-                }}
-              />
-              <span>
-                {player.colorName}
-                {roomGameInfo
-                  ? ` • ${roomGameInfo.gameName.toUpperCase()} (${
-                      roomGameInfo.connectedCount ?? 1
-                    }/${roomGameInfo.maxPlayers})`
-                  : ''}
-              </span>
-            </div>
-
-            <p className="waiting-sub" data-testid="waiting-message">
-              {roomPhase === 'ended'
-                ? 'MATCH COMPLETE — WAITING FOR HOST REMATCH OR LOBBY...'
-                : 'PAIRED — WAITING FOR HOST TO START MATCH...'}
-            </p>
-
-            {roomPhase === 'ended' && (
-              <button
-                type="button"
-                className="pa-btn pa-btn-tangerine"
-                data-testid="controller-rematch-vote"
-                disabled={rematchVoted}
-                onClick={() => {
-                  if (rematchVoted) return;
-                  setRematchVoted(true);
-                  recordControllerTelemetry({ type: 'rematch_clicked' });
-                }}
-              >
-                {rematchVoted ? 'REMATCH VOTE CAST' : 'VOTE REMATCH'}
-              </button>
-            )}
-
-            {typeof window !== 'undefined' &&
-              !window.isSecureContext &&
-              tlsInfo?.httpsEnabled &&
-              tlsInfo.httpsPort && (
-                <div className="tls-hint-strip" data-testid="waiting-https-hint">
-                  <span>Gyro needs HTTPS</span>
-                  <div className="tls-hint-actions">
-                    <a
-                      href={`https://${window.location.hostname}:${tlsInfo.httpsPort}/join/${activeRoomCode}`}
-                      className="tls-hint-link"
-                    >
-                      HTTPS (:{tlsInfo.httpsPort})
-                    </a>
-                    <a
-                      href={`http://${window.location.hostname}:${tlsInfo.httpPort}/trust?room=${encodeURIComponent(activeRoomCode)}`}
-                      className="tls-hint-link ghost"
-                    >
-                      CA CERT
-                    </a>
-                  </div>
-                </div>
-              )}
-          </div>
-
-          <button
-            type="button"
-            className="ctrl-btn ctrl-btn-danger"
-            onClick={handleLeave}
-            data-testid="leave-game-btn"
-          >
-            LEAVE ROOM
-          </button>
-        </section>
-      </div>
+      <WaitingScreen
+        activeRoomCode={activeRoomCode}
+        socketConnected={socketConnected}
+        player={player}
+        roomGameInfo={roomGameInfo}
+        roomPhase={roomPhase}
+        rematchVoted={rematchVoted}
+        setRematchVoted={setRematchVoted}
+        tlsInfo={tlsInfo}
+        handleLeave={handleLeave}
+      />
     );
   }
 
   // Screen 3: Active phone controller
   const profile: ControllerProfile = roomGameInfo?.controllerProfile ?? 'arena-shooter';
-  const hpHearts = Array.from({ length: Math.max(1, player.maxHp) }, (_, i) => i < player.hp);
-  const ammoSlots = Array.from({ length: Math.max(1, player.maxAmmo) }, (_, i) => i < player.ammo);
 
   return (
-    <div
-      className="controller-shell"
-      data-screen="controller"
-      data-profile={profile}
-      data-pad-style={padStyle}
-    >
-      {padStyle !== 'dualsense' && <DoodleCursor />}
+    <div className="controller-shell" data-screen="controller" data-profile={profile}>
       <ControlsSurface
         profile={loadControllerProfile(profile)}
         disabled={!socketConnected || !player.alive}
@@ -938,10 +393,12 @@ export function App() {
         ammo={player.ammo}
         onVectorChange={handleVectorChange}
         onSlotDown={(slot) => {
-          if (slot === 'main') emitAction('fire');
+          if (slot === 'main') beginFireHold();
           else if (slot === 's1') emitAction('dash');
         }}
-        onSlotUp={() => {}}
+        onSlotUp={(slot) => {
+          if (slot === 'main') stopFireHold();
+        }}
         onGesture={() => emitAction('dash')}
         onPause={() => setErrorMsg('Pause is controlled by the host')}
       />
@@ -967,15 +424,6 @@ export function App() {
         </div>
 
         <div className="player-combat-pills">
-          {padStyle === 'classic' && (
-            <div className="hp-hearts-pill" aria-label={`HP ${player.hp} of ${player.maxHp}`}>
-              {hpHearts.map((filled, idx) => (
-                <span key={idx} className={`hp-pip ${filled ? 'on' : ''}`}>
-                  ♥
-                </span>
-              ))}
-            </div>
-          )}
           <button
             type="button"
             className="ctrl-btn ctrl-btn-compact km-mode-toggle"
@@ -985,7 +433,7 @@ export function App() {
           >
             SETTINGS
           </button>
-          {gyro.isSecureContext && padStyle === 'dualsense' && (
+          {gyro.isSecureContext && (
             <button
               type="button"
               className={`ctrl-btn ctrl-btn-compact ${gyro.enabled ? 'gyro-btn-live' : 'km-mode-toggle'}`}
@@ -996,14 +444,6 @@ export function App() {
               {gyro.enabled ? 'GYRO ON' : 'GYRO'}
             </button>
           )}
-          <button
-            type="button"
-            className="ctrl-btn ctrl-btn-compact km-mode-toggle"
-            onClick={() => setPadStyle((prev) => (prev === 'dualsense' ? 'classic' : 'dualsense'))}
-            data-testid="pad-style-toggle"
-          >
-            {padStyle === 'dualsense' ? 'TOUCH' : 'CLASSIC'}
-          </button>
           <button
             type="button"
             className="ctrl-btn ctrl-btn-compact km-mode-toggle"
@@ -1019,20 +459,6 @@ export function App() {
                 ? 'FULL'
                 : 'LOCK'}
           </button>
-          {padStyle === 'classic' && (
-            <button
-              type="button"
-              className="ctrl-btn ctrl-btn-compact km-mode-toggle"
-              onClick={() => {
-                const next = !mobileSettings.settings.clickSound;
-                mobileSettings.updateSettings({ clickSound: next });
-                setTactileAudioEnabled(next);
-              }}
-              data-testid="tactile-audio-toggle"
-            >
-              {mobileSettings.settings.clickSound ? 'CLICK ON' : 'CLICK OFF'}
-            </button>
-          )}
           <button
             type="button"
             className="ctrl-btn ctrl-btn-danger ctrl-btn-compact"
@@ -1052,99 +478,10 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
       />
 
-      {padStyle === 'classic' && (
-          <GyroControlBar
-            gyro={gyro}
-            tlsInfo={tlsInfo}
-            roomCode={activeRoomCode}
-            disabled={!socketConnected || !player.alive}
-          />
-        )}
-
-      {padStyle === 'dualsense' ? (
-        <div className="ds-stage-wrap">
-          {!player.alive && (
-            <div className="respawn-banner ds-respawn-float" data-testid="controller-respawn-banner">
-              ELIMINATED • RESPAWN IN {(player.respawnMs / 1000).toFixed(1)}S
-            </div>
-          )}
-          <DualSensePad
-            profile={profile}
-            playerId={player.id}
-            accentColor={player.colorHex}
-            loadoutId={player.loadoutId}
-            disabled={!socketConnected || !player.alive}
-            hp={player.hp}
-            maxHp={player.maxHp}
-            ammo={player.ammo}
-            maxAmmo={player.maxAmmo}
-            settings={mobileSettings.settings}
-            transportLabel={roomGameInfo?.gameName?.toUpperCase() ?? (rtcReady ? 'UDP' : 'TCP')}
-            onVectorChange={handleVectorChange}
-            onAction={emitAction}
-            onStartFireHold={beginFireHold}
-            onStopFireHold={stopFireHold}
-          />
+      {!player.alive && (
+        <div className="respawn-banner" data-testid="controller-respawn-banner">
+          ELIMINATED • RESPAWN IN {(player.respawnMs / 1000).toFixed(1)}S
         </div>
-      ) : (
-        <>
-          {!player.alive && (
-            <div className="respawn-banner" data-testid="controller-respawn-banner">
-              ELIMINATED • RESPAWN IN {(player.respawnMs / 1000).toFixed(1)}S
-            </div>
-          )}
-
-          <VirtualJoystick
-            accentColor={player.colorHex}
-            disabled={!socketConnected || !player.alive}
-            onVectorChange={handleVectorChange}
-            onActiveChange={setTouchStickActive}
-          />
-
-          <div className="action-console-deck">
-            <div className="ammo-telemetry-box">
-              <span className="ammo-label">BLASTER CHARGE</span>
-              <div className="ammo-led-row" aria-label={`Ammo ${player.ammo} of ${player.maxAmmo}`}>
-                {ammoSlots.map((charged, idx) => (
-                  <span key={idx} className={`ammo-led ${charged ? 'charged' : ''}`} />
-                ))}
-              </div>
-              <span className="ammo-hint">HOLD A TO AUTO-FIRE</span>
-            </div>
-
-            <div className="ab-button-cluster">
-              <button
-                type="button"
-                className="ab-btn ab-btn-b"
-                disabled={!socketConnected || !player.alive}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  emitAction('dash');
-                }}
-                onContextMenu={(e) => e.preventDefault()}
-                data-testid="dash-btn"
-              >
-                <span className="ab-letter">B</span>
-                <span className="ab-sub">DASH</span>
-              </button>
-
-              <button
-                type="button"
-                className="ab-btn ab-btn-a"
-                disabled={!socketConnected || !player.alive}
-                onPointerDown={startFireHold}
-                onPointerUp={stopFireHold}
-                onPointerCancel={stopFireHold}
-                onPointerLeave={stopFireHold}
-                onContextMenu={(e) => e.preventDefault()}
-                data-testid="fire-btn"
-              >
-                <span className="ab-letter">A</span>
-                <span className="ab-sub">FIRE</span>
-              </button>
-            </div>
-          </div>
-        </>
       )}
     </div>
   );
