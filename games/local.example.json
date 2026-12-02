@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "python": "C:\\path\\to\\venv\\Scripts\\python.exe",
+  "games": {
+    "thextech": {
+      "exe": "C:\\Games\\TheXTech\\thextech.exe",
+      "args": [],
+      "cwd": "C:\\Games\\TheXTech"
+    }
+  }
+}
