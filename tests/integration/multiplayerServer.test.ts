@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { io as createClient, type Socket } from 'socket.io-client';
 import jsQR from 'jsqr';
@@ -7,6 +8,26 @@ import type { GameSnapshot, RoomPublicState } from '../../shared/types/index.js'
 import { createGameServer, type RunningGameServer } from '../../server/app.js';
 
 type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+
+function canBind(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once('error', () => resolve(false));
+    probe.listen(port, '0.0.0.0', () => probe.close(() => resolve(true)));
+  });
+}
+
+/**
+ * A port P with P and P+1 both free, below every OS ephemeral range (Windows 49152+, Linux
+ * 32768+). With port 0, P+1 is often taken by a parallel test's outbound socket.
+ */
+async function findFreePortPair(): Promise<number> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const base = 20_000 + Math.floor(Math.random() * 10_000);
+    if ((await canBind(base)) && (await canBind(base + 1))) return base;
+  }
+  throw new Error('No free port pair found');
+}
 
 function connectSocket(url: string): Promise<TypedClientSocket> {
   return new Promise((resolve, reject) => {
@@ -275,7 +296,7 @@ describe('Multiplayer Socket.IO server integration', () => {
 
   it('falls back to the next free port when requested port is already occupied', async () => {
     const first = await createGameServer({
-      port: 0,
+      port: await findFreePortPair(),
       host: '0.0.0.0',
       primaryIp: '192.168.50.10',
       serveStatic: false,

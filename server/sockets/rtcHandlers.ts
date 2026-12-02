@@ -28,8 +28,10 @@ export function registerRtcHandlers(
           if (socket.connected) socket.emit('rtc:ice', { candidate });
         },
         onPacket: (packet) => {
-          // The data channel bypasses createSafeOn, so it draws from the same input budget.
-          if (!rateLimits.allow('player:pad_state')) return;
+          // The data channel bypasses createSafeOn, so each packet draws from its event's budget.
+          const event =
+            packet.t === 'i' ? 'player:input' : packet.t === 'a' ? 'player:action' : 'player:pad_state';
+          if (!rateLimits.allow(event)) return;
           room.lastActivityAt = performance.now();
           if (packet.t === 'i') handlePlayerInput(packet);
           else if (packet.t === 'p') handlePlayerPadState(packet);

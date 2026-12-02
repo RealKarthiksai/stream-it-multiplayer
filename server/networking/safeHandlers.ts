@@ -37,13 +37,21 @@ function recordDrop(socket: object): void {
   dropCounts.set(socket, (dropCounts.get(socket) ?? 0) + 1);
 }
 
-/** High-rate gameplay traffic; the WebRTC data channel shares this budget via 'player:pad_state'. */
-const INPUT_EVENTS: ReadonlySet<ClientEvent> = new Set<ClientEvent>([
-  'player:input',
-  'player:pad_state',
-  'player:action',
-  'player:ping_report',
-  'rtc:ice',
+/**
+ * Gameplay traffic gets one budget per event, so gyro input never starves the pad stream. The
+ * WebRTC data channel draws from the budget of the event each packet stands for.
+ * Budgets are twice the controller's peak rate over a 5 s window: Socket.IO runs over TCP, so a
+ * Wi-Fi stall of up to one window arrives as a burst that must still pass. Peak legitimate
+ * rates: pad_state 60/s (PadFrameSender pacing), input 60/s (deviceorientation), action about
+ * 15/s (taps plus the 240 ms fire hold), ping_report one per 1.5 s, rtc:ice one connect burst.
+ */
+const GAMEPLAY_WINDOW_MS = 5_000;
+const GAMEPLAY_BUDGETS: ReadonlyMap<ClientEvent, number> = new Map<ClientEvent, number>([
+  ['player:pad_state', 600],
+  ['player:input', 600],
+  ['player:action', 150],
+  ['player:ping_report', 20],
+  ['rtc:ice', 100],
 ]);
 /** Events that allocate rooms or seats; a tight cap stops room and seat flooding. */
 const SESSION_EVENTS: ReadonlySet<ClientEvent> = new Set<ClientEvent>([
@@ -60,12 +68,15 @@ export interface SocketRateLimits {
 
 /** One set of limiters per socket, so a noisy phone only throttles itself. */
 export function createSocketRateLimits(socket: object): SocketRateLimits {
-  const input = new RateLimiter(120, 1_000);
+  const gameplay = new Map<ClientEvent, RateLimiter>();
+  for (const [event, budget] of GAMEPLAY_BUDGETS) {
+    gameplay.set(event, new RateLimiter(budget, GAMEPLAY_WINDOW_MS));
+  }
   const session = new RateLimiter(5, 10_000);
   const other = new RateLimiter(20, 1_000);
   return {
     allow(event, now = Date.now()) {
-      const limiter = INPUT_EVENTS.has(event) ? input : SESSION_EVENTS.has(event) ? session : other;
+      const limiter = gameplay.get(event) ?? (SESSION_EVENTS.has(event) ? session : other);
       if (limiter.check(LIMITER_KEY, now).allowed) return true;
       recordDrop(socket);
       return false;
