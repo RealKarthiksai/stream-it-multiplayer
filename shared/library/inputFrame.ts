@@ -27,12 +27,16 @@ export interface InputFrame {
   rx: number;
   ry: number;
   buttons: number;
+  /** Optional gesture code: 0 none, 1-8 flick direction, 9 charge-start, 10 charge-release. */
+  gesture?: number;
   /** deg/s */
   gyro?: { x: number; y: number; z: number };
 }
 
 export const BASE_FRAME_BYTES = 12;
 export const GYRO_FRAME_BYTES = 18;
+export const GESTURE_FRAME_BYTES = 13;
+export const GESTURE_GYRO_FRAME_BYTES = 19;
 
 const MAGIC = 0xa0;
 const MAGIC_MASK = 0xf0;
@@ -77,7 +81,16 @@ function gyroToI16(degPerSec: number): number {
 
 export function encodeFrame(frame: InputFrame): Uint8Array {
   const gyro = frame.gyro;
-  const bytes = new Uint8Array(gyro ? GYRO_FRAME_BYTES : BASE_FRAME_BYTES);
+  const hasGesture = frame.gesture !== undefined;
+  const bytes = new Uint8Array(
+    gyro
+      ? hasGesture
+        ? GESTURE_GYRO_FRAME_BYTES
+        : GYRO_FRAME_BYTES
+      : hasGesture
+        ? GESTURE_FRAME_BYTES
+        : BASE_FRAME_BYTES
+  );
   const view = new DataView(bytes.buffer);
   view.setUint8(0, MAGIC | (gyro ? FLAG_GYRO : 0));
   view.setUint8(1, clamp(Math.trunc(finiteOrZero(frame.slot)), 0, 15));
@@ -93,6 +106,9 @@ export function encodeFrame(frame: InputFrame): Uint8Array {
     view.setInt16(14, gyroToI16(gyro.y), true);
     view.setInt16(16, gyroToI16(gyro.z), true);
   }
+  if (hasGesture) {
+    view.setUint8(gyro ? 18 : 12, clamp(Math.trunc(finiteOrZero(frame.gesture)), 0, 10));
+  }
   return bytes;
 }
 
@@ -105,7 +121,14 @@ export function decodeFrame(data: ArrayBuffer | ArrayBufferView): InputFrame | n
   const magic = view.getUint8(0);
   if ((magic & MAGIC_MASK) !== MAGIC || (magic & VERSION_MASK) !== 0) return null;
   const hasGyro = (magic & FLAG_GYRO) !== 0;
-  if (view.byteLength !== (hasGyro ? GYRO_FRAME_BYTES : BASE_FRAME_BYTES)) return null;
+  const expectedLength = hasGyro
+    ? view.byteLength === GESTURE_GYRO_FRAME_BYTES
+      ? GESTURE_GYRO_FRAME_BYTES
+      : GYRO_FRAME_BYTES
+    : view.byteLength === GESTURE_FRAME_BYTES
+      ? GESTURE_FRAME_BYTES
+      : BASE_FRAME_BYTES;
+  if (view.byteLength !== expectedLength) return null;
 
   const slot = view.getUint8(1);
   if (slot > 15) return null;
@@ -126,6 +149,9 @@ export function decodeFrame(data: ArrayBuffer | ArrayBufferView): InputFrame | n
       y: view.getInt16(14, true) / 10,
       z: view.getInt16(16, true) / 10,
     };
+  }
+  if (view.byteLength === (hasGyro ? GESTURE_GYRO_FRAME_BYTES : GESTURE_FRAME_BYTES)) {
+    frame.gesture = view.getUint8(hasGyro ? 18 : 12);
   }
   return frame;
 }

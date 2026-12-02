@@ -55,6 +55,26 @@ describe('input frame codec', () => {
     expect(decodeFrame(padded.subarray(5))).toEqual(decodeFrame(bytes));
   });
 
+  it('round-trips an optional gesture in a 13-byte frame', () => {
+    const bytes = encodeFrame({ ...base, gesture: 9 });
+    expect(bytes.byteLength).toBe(13);
+    expect(decodeFrame(bytes)?.gesture).toBe(9);
+  });
+
+  it('round-trips gesture with gyro in a 19-byte frame and clamps gesture', () => {
+    const bytes = encodeFrame({
+      ...base,
+      gyro: { x: 12.3, y: -500.4, z: 99999 },
+      gesture: 255,
+    });
+    expect(bytes.byteLength).toBe(19);
+    expect(decodeFrame(bytes)?.gesture).toBe(10);
+  });
+
+  it('rejects malformed and truncated gesture frame lengths', () => {
+    expect(decodeFrame(new Uint8Array(13))).toBeNull();
+  });
+
   it('rejects bad length, magic and version', () => {
     const good = encodeFrame(base);
     expect(decodeFrame(good.subarray(0, 11))).toBeNull();
