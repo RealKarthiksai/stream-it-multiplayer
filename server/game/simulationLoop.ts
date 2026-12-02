@@ -60,6 +60,18 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
   let closed = false;
   let nextTickAt = performance.now() + TICK_INTERVAL_MS;
   let tickHandle: ReturnType<typeof setTimeout> | null = null;
+  let immediateHandle: ReturnType<typeof setImmediate> | null = null;
+  /**
+   * How late setTimeout fires on this machine, learned as a decaying maximum. Windows timers
+   * tick every ~15.6 ms, so a plain timeout can land a whole tick late; the loop wakes this
+   * much early and yields through setImmediate until the deadline instead.
+   */
+  let timerSlackMs = 2;
+
+  const anyRoomPlaying = (): boolean => {
+    for (const room of roomManager.listRooms()) if (room.phase === 'playing') return true;
+    return false;
+  };
 
   const getDesiredIntervalMs = (): number => {
     for (const room of roomManager.listRooms()) {
@@ -71,11 +83,31 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
   };
 
   const scheduleNextTick = () => {
+    tickHandle = null;
+    immediateHandle = null;
     if (closed) return;
-    const now = performance.now();
-    const rawWait = nextTickAt - now;
-    const delayMs = rawWait > 16 ? Math.floor(rawWait) - 1 : Math.max(1, Math.round(rawWait));
-    tickHandle = setTimeout(runSimulationTick, delayMs);
+    const wait = nextTickAt - performance.now();
+    if (wait <= 0) {
+      runSimulationTick();
+      return;
+    }
+    // Idle servers need no precision: one coarse timer, no yielding loop.
+    if (!anyRoomPlaying()) {
+      tickHandle = setTimeout(runSimulationTick, Math.max(1, Math.round(wait)));
+      return;
+    }
+    if (wait > timerSlackMs + 1) {
+      const delayMs = Math.floor(wait - timerSlackMs);
+      const armedAt = performance.now();
+      tickHandle = setTimeout(() => {
+        const lateMs = performance.now() - armedAt - delayMs;
+        timerSlackMs = Math.min(20, Math.max(1, lateMs + 1, timerSlackMs * 0.95));
+        scheduleNextTick();
+      }, delayMs);
+      return;
+    }
+    // Within the slack: yield to I/O (inputs keep flowing) until the deadline.
+    immediateHandle = setImmediate(scheduleNextTick);
   };
 
   const runSimulationTick = () => {
@@ -116,8 +148,10 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
       const roomDef = getGameDefinition(room.gameId);
       const roomInterval = 1000 / roomDef.tickRate;
       const elapsedSinceRoom = nowPerf - room.lastStepAtPerf;
-      // Step 35Hz rooms on ~28ms boundaries even if another room runs at 60Hz
-      if (elapsedSinceRoom + 2 < roomInterval) continue;
+      // A room steps on the loop tick nearest its own interval. Half a loop interval of slack
+      // matters: after a late tick the loop catches up early, and a tight slack skipped the
+      // room's next step, turning one late tick into a ~57 ms gap.
+      if (elapsedSinceRoom + loopInterval / 2 < roomInterval) continue;
       room.lastStepAtPerf = nowPerf;
 
       const dtSeconds = Math.min(0.1, Math.max(0.001, elapsedSinceRoom / 1000));
@@ -154,6 +188,10 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
       if (tickHandle) {
         clearTimeout(tickHandle);
         tickHandle = null;
+      }
+      if (immediateHandle) {
+        clearImmediate(immediateHandle);
+        immediateHandle = null;
       }
     },
   };

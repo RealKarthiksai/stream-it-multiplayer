@@ -18,7 +18,7 @@ outcome of another:
 | --- | --- | --- |
 | `npm run typecheck` | **PASS** | TypeScript reports no diagnostics. |
 | `npm test -- --maxWorkers=1` | **PASS** | 36 test files passed; 143 tests passed. |
-| `npm run test:load` | **PARTIAL / FAILED ASSERTION** | 16/16 clients joined and moved; p95 input-to-snapshot latency measured 228 ms, above the simulated 50 ms target. |
+| `npm run test:load` | **PASS** (2026-12-03) | 16/16 clients joined and moved; p95 input-to-snapshot 28-29 ms in 3 runs, under the 50 ms target (was 228 ms, then 60-64 ms; see P2 below). |
 | `npm run build` | **PASS** | Vite client build and server TypeScript compilation succeeded. |
 
 These are observed repository blockers, not evidence that real-world criteria
@@ -81,11 +81,9 @@ fast-forwarded to it. Local gate after the merge: typecheck PASS, `npm test`
 36 files / 144 tests PASS, build PASS, `scripts/check-file-size.ts` exit 0.
 Server check: `/join` 200 and `/api/health` 200 JSON over HTTPS.
 
-### P2 load latency: cause read from the code (no load run in this pass)
+### P2 load latency
 
-The user asked for no live load run, so the 228 ms p95 above was not re-measured.
-
-What the code shows:
+First pass, read from the code before any run:
 
 - Every successful `player:action` (each shot or dash) called `emitRoomUpdated`,
   which broadcasts the full `RoomPublicState` to the host and every phone at once.
@@ -110,12 +108,30 @@ What changed:
   delay p99/max (`perf_hooks.monitorEventLoopDelay`) and the count of `room:updated`
   that one phone receives during the input phase.
 
-Limit: the load harness sends only `player:input` (no shots), and its players start
-at full ammo, so this fix does not explain the 228 ms measured by that harness. The
-new breakdown line decides the next step when the user runs `npm run test:load`:
-event-loop max over 100 ms means profile it (`node --prof`); srvWait p95 under 35 ms
-with high netWait means harness contention (move the clients to a child process);
-tickInterval p95 over 40 ms means the tick loop drifts. The threshold stays at 50 ms.
+That fix alone did not reach the target: the harness sends only `player:input`, so the
+remaining latency was elsewhere. Measured with `npm run test:load` on this Windows PC
+(2026-12-03, threshold still 50 ms):
+
+| Run | total p95 | srvWait p95 | netWait p95 | tickInterval p95 / max | event loop p99 |
+|---|---|---|---|---|---|
+| before the tick fix (review) | 60-64 ms | 53-59 ms | 3-6 ms | 49-63 / 110 ms | not recorded |
+| after, run 1 | 28 ms | 28 ms | 1 ms | 39 / 53 ms | 23.1 ms |
+| after, run 2 | 28 ms | 28 ms | 1 ms | 42 / 55 ms | 23.2 ms |
+| after, run 3 | 29 ms | 28 ms | 1 ms | 32 / 35 ms | 23.0 ms |
+
+All three runs PASS, with 0 `room:updated` to one phone during input. Cause: tick drift
+(case d) in `server/game/simulationLoop.ts`, from two sources:
+
+- Windows timers fire on a ~15.6 ms grid, so `setTimeout(Math.floor(wait) - 1)` often
+  landed a whole timer tick late. The loop now learns how late its timers fire (a
+  decaying maximum, 1-20 ms), wakes that much early and yields with `setImmediate` until
+  the deadline while a room is playing. Idle servers keep one coarse timer. An overrun
+  re-anchors the schedule.
+- A room stepped only when `elapsed + 2 >= roomInterval`. After a late tick the loop
+  catches up early, so the next tick saw `elapsed` a few ms short, skipped the room and
+  left a ~57 ms gap. The slack is now half a loop interval; `dt` still uses the real
+  elapsed time, so simulation speed is unchanged. The "vx=0 after release" failure seen
+  in review came from the same stalls.
 
 ### P3-P8 summary and follow-ups
 
