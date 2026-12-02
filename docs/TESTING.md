@@ -124,18 +124,24 @@ Related files: `server/security/tokens.ts`, `server/security/originPolicy.ts`,
   and repeat the curl with `-H "Origin: https://example.test"`.
   Expected: 200. Other foreign origins still get 403.
 - [ ] **Rate limit: input flood.** From a Node script, join a room with
-  `socket.io-client` and emit `player:input` 300 times within one second.
-  Expected: about 120 are applied and the rest are dropped; acked events get
-  `{ ok: false, code: 'RATE_LIMITED' }`. Other phones in the room keep moving smoothly.
+  `socket.io-client` and emit `player:input` 1000 times within one second.
+  Expected: the first 600 are applied and the rest are dropped until the 5 s window
+  resets; acked events get `{ ok: false, code: 'RATE_LIMITED' }`. Other phones in the
+  room keep moving smoothly. Each gameplay event has its own budget per 5 s window
+  (`GAMEPLAY_BUDGETS` in `safeHandlers.ts`): `player:pad_state` 600, `player:input` 600,
+  `player:action` 150, `player:ping_report` 20, `rtc:ice` 100. Flooding `player:input`
+  must not drop the same socket's `player:pad_state`.
 - [ ] **Rate limit: room and join flood.** From one socket, emit `host:create_room`
   (or `player:join`) 6 times within 10 s.
   Expected: the first 5 succeed, the 6th acks `RATE_LIMITED`. A new socket can still
   create or join straight away (limits are per socket).
 - [ ] **Rate limit: normal play is untouched.** Play a full match with 4 phones, both
   over WebRTC and with WebRTC blocked (Socket.IO fallback).
-  Expected: no stutter and no `RATE_LIMITED` acks. If gyro steering plus the pad
-  stream ever exceeds 120 events/s on the fallback path, inputs will feel sticky;
-  report it.
+  On the fallback path, turn on GYRO and steer by tilt while pressing pad buttons
+  (worst case: about 60 pad frames/s plus about 60 gyro inputs/s plus taps).
+  Expected: no stutter and no `RATE_LIMITED` acks; button presses never go missing.
+  Budgets are twice the peak rate over 5 s, so a Wi-Fi stall of up to 5 s that
+  arrives as one TCP burst still passes.
 - [ ] **Host reclaim.** Reload the host page during a lobby.
   Expected: the host reclaims the same room (the token compare is now constant-time).
   A `host:reclaim_room` with a wrong `hostToken` is refused.
@@ -153,8 +159,11 @@ Related files: `server/app.ts` (composition only), `server/http/{routes,httpsSet
 - [ ] **Gate.** Run `npm run typecheck && npm test && npm run build && npx tsx scripts/check-file-size.ts`.
   Expected: all exit 0; vitest reports 143 tests (the `isNewControlsEnabled` flag test
   was removed with the flag). `server/app.ts` and both `App.tsx` files no longer appear
-  in the check-file-size warnings. Known flake: `multiplayerServer.test.ts > falls back to
-  the next free port` sometimes fails when a parallel test holds `port + 1`; rerun.
+  in the check-file-size warnings.
+- [ ] **Port-fallback test is stable.** Run `npm test` five times in a row.
+  Expected: `multiplayerServer.test.ts > falls back to the next free port` passes every
+  time. It used to bind port 0, so a parallel test's outbound socket often held `port + 1`;
+  it now picks a free pair in 20000-29999, below the OS ephemeral ranges.
 - [ ] **Server routes unchanged.** `/host`, `/join/<code>`, `/trust`, `/api/tls/status`,
   `/api/tls/ca.crt` and (loopback) `/api/health` all respond as before.
 - [ ] **Host screens.** Open `/host`: header nav (CONSOLE HOME, ALL CARDS, ARENA, STAGE),
@@ -178,3 +187,29 @@ Related files: `server/app.ts` (composition only), `server/http/{routes,httpsSet
   Space/J fires, Shift/K dashes; a connected gamepad drives the pad.
 - [ ] **WebRTC path.** The HUD shows `UDP <n>ms` once the data channel opens, and the host
   roster shows the phone's ping in the lobby.
+
+## P6: Unused dependencies and dead UI code removed
+
+Related files: `package.json`, `package-lock.json`, `apps/controller/src/styles.css`,
+`apps/controller/src/components/Doodles.tsx`, `apps/host/src/components/` (the deleted
+`ConsoleLauncher.tsx`, `ConsoleOverlay.tsx`, `ConsoleSlotAssigner.tsx`).
+
+- [ ] **Clean install.** Delete `node_modules`, run `npm ci`, then the gate
+  (`npm run typecheck && npm test && npm run build && npx tsx scripts/check-file-size.ts`).
+  Expected: all exit 0. `npm ls three @fontsource/anton @fontsource/cinzel` prints nothing
+  installed. Removed: `three` and `@fontsource/{anton,barlow-condensed,bebas-neue,chakra-petch,cinzel,ibm-plex-mono,plus-jakarta-sans,alfa-slab-one,bungee,familjen-grotesk,shrikhand}`.
+  `@types/canvas-confetti` now sits in devDependencies.
+- [ ] **Fonts still load.** Open `/host` and a phone at `/join/<code>`. In DevTools >
+  Network > Font, Nunito Sans, Silkscreen and JetBrains Mono load from the bundle.
+  Expected: no 404 and no fallback serif fonts anywhere.
+- [ ] **Controller look unchanged after the CSS prune.** About 1,650 lines of CSS for the
+  deleted pads (DualSense, classic joystick, kombat, smash, table, blitz, mole, loadout
+  picker) were removed. On a phone in landscape (844x390) and portrait, check the join
+  screen, waiting screen, the ControlsSurface pad, the HUD bar, the settings modal, the
+  GYRO/LOCK/LEAVE buttons and the TLS hint strip.
+  Expected: same look as before P6; no unstyled element.
+- [ ] **Host console view.** Open `/host` and go through CONSOLE HOME, ALL CARDS, ARENA
+  and STAGE. Expected: unchanged (the deleted console components were never rendered).
+- [ ] **Design mock-ups (optional).** `design/look/*.html` used the removed display fonts
+  through `/nm/@fontsource/...`. Expected: they now fall back to system fonts; they are
+  reference mock-ups only and not shipped.

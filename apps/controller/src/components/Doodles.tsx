@@ -12,38 +12,3 @@ export function PocketEraLogo({ size = 24 }: { size?: number }) {
     </svg>
   );
 }
-
-export function PocketStickArrows({ active }: { active: boolean }) {
-  const spokes = [0, 45, 90, 135, 180, 225, 270, 315];
-  return (
-    <svg
-      viewBox="0 0 288 288"
-      fill="none"
-      aria-hidden="true"
-      className={`doodle-stick-arrows ${active ? 'active' : ''}`}
-    >
-      <circle
-        cx="144"
-        cy="144"
-        r="134"
-        stroke="rgba(109, 186, 158, 0.38)"
-        strokeWidth="2"
-        strokeDasharray="10 8"
-      />
-      {spokes.map((deg) => (
-        <line
-          key={deg}
-          x1="144"
-          y1="14"
-          x2="144"
-          y2="34"
-          stroke={active ? '#6DBA9E' : 'rgba(115, 172, 209, 0.55)'}
-          strokeWidth={deg % 90 === 0 ? '3' : '1.6'}
-          transform={`rotate(${deg} 144 144)`}
-        />
-      ))}
-    </svg>
-  );
-}
-
-export const WeaponWheelArrows = PocketStickArrows;
