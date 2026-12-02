@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript, Express 5, Socket.IO 4, Zod, React 19, Framer Motion (`motion/react`), Phaser 3.90, Vitest, tsx.
 
-**Spec:** `docs/superpowers/specs/2026-12-02-console-shell-design.md`
+**Spec:** `docs/archive/superpowers/specs/2026-12-02-console-shell-design.md`
 
 ## Global Constraints
 - Legacy rooms created without `consoleMode: true` preserve strict `maxPlayers` cap and downward `selectGame` rejection so existing tests (`roomManager.test.ts`, `multiplayerServer.test.ts`, `load-16-clients.ts`) pass without relaxed assertions.

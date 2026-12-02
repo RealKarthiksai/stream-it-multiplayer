@@ -8,7 +8,7 @@
 
 **Tech Stack:** React 19, TypeScript, Vite, Socket.IO, WebRTC, Vitest, Playwright-compatible browser tests.
 
-**Spec:** `docs/superpowers/specs/2026-12-02-landscape-pulse-controller-design.md`
+**Spec:** `docs/archive/superpowers/specs/2026-12-02-landscape-pulse-controller-design.md`
 
 ## Global Constraints
 

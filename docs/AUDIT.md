@@ -2,6 +2,10 @@
 
 Date: 2026-12-02
 
+> Historical baseline snapshot. Subsequent roadmap tasks changed the implementation
+> status; use the current [roadmap](../ROADMAP.md), [decisions](../DECISIONS.md), and
+> [architecture](../ARCHITECTURE.md) for the present state.
+
 ## Scope
 
 This audit covers `anti/`, the active application repository. The initial audit was read-only;
@@ -196,20 +200,22 @@ The two God-file candidates are `server/app.ts` and `apps/host/src/App.tsx`;
 
 ### 10. Documentation overlap
 
-The repository has two competing documentation structures:
+At the time of this audit, the repository had competing documentation structures:
 
-- `docs/architecture.md` describes a LAN-first architecture and 35 Hz arena server.
-- `docs/CONTROLLER.md`
-- `docs/GAME_LIBRARY_SPEC.md`
+- `docs/archive/architecture.md` described a LAN-first architecture and 35 Hz arena server.
+- `docs/archive/CONTROLLER.md`
+- `docs/archive/GAME_LIBRARY_SPEC.md`
 - `README.md`
 - `.claude/agent-memory/planner/*`
-- `docs/superpowers/specs/*`
-- `docs/superpowers/plans/*`
+- `docs/archive/superpowers/specs/*`
+- `docs/archive/superpowers/plans/*`
 - `ui-design-kit/*.md`
 
 Additional detailed plans cover party redesign, console shell, landscape controller,
 Jetpack Skirmish, and game-library expansion. These overlap and can describe modes or
-implementation states that the current worktree no longer contains.
+implementation states that the current worktree no longer contains. Task 9 consolidated
+the current entry points and archived superseded plans/specs; the active workspace-complete
+plan and spec remain under `docs/superpowers/`.
 
 ## Dead or Stale Code Indicators
 
@@ -219,7 +225,7 @@ implementation states that the current worktree no longer contains.
 - 13 manifest entries are reference-only and 8 external-process entries are partial.
 - No files were found that implement the Phase 0 metrics event set.
 - No room persistence or guest identity model was found.
-- `docs/architecture.md` does not represent the complete current or proposed cloud-relay
+- `docs/archive/architecture.md` does not represent the complete current or proposed cloud-relay
   architecture.
 
 ## Unmerged Work
@@ -240,7 +246,7 @@ worktree also has uncommitted style/design files. Before branch/worktree cleanup
 | Repository tagged | Done | Existing `pre-focus-2026-12` tag points to `73db46c` |
 | External launcher quarantined | Not done | Wired in server, Electron, scripts, UI, and manifest |
 | Three-mode configuration | Not done | One catalog mode; no `modes.config.ts` |
-| Unified roadmap/decisions/architecture docs | Not done | Overlapping and stale docs remain |
+| Unified roadmap/decisions/architecture docs | Implemented after this snapshot | See root `ROADMAP.md`, `DECISIONS.md`, and `ARCHITECTURE.md` |
 | Privacy-first instrumentation | Not done | No requested event schema or metrics script |
 | Opt-out setting | Not done | No corresponding privacy setting found |
 | CI lint/typecheck/test | Partial | Package scripts exist; no PR CI workflow was verified. The file-size warning script is now available; the recorded test baseline remains red |
