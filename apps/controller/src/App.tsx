@@ -133,6 +133,9 @@ export function App() {
     maxPlayers: number;
     connectedCount?: number;
   } | null>(null);
+  useEffect(() => {
+    setAbilityStates({});
+  }, [roomGameInfo?.controllerProfile]);
 
   const saveSession = useCallback((session: SavedControllerSession) => {
     sessionRef.current = session;
@@ -236,6 +239,7 @@ export function App() {
 
     socket.on('disconnect', () => {
       setSocketConnected(false);
+      setAbilityStates({});
       activeVectorRef.current = { dx: 0, dy: 0 };
     });
 
@@ -1041,7 +1045,7 @@ export function App() {
         </div>
       </div>
 
-      {profile !== 'blitz-pad' && profile !== 'table-pad' && profile !== 'pro-gamepad' && (
+      {!newControlsEnabled && profile !== 'blitz-pad' && profile !== 'table-pad' && profile !== 'pro-gamepad' && (
         <GyroControlBar
           gyro={gyro}
           tlsInfo={tlsInfo}
@@ -1050,7 +1054,7 @@ export function App() {
         />
       )}
 
-      {profile === 'blitz-pad' ? (
+      {!newControlsEnabled && (profile === 'blitz-pad' ? (
         <BlitzPad
           disabled={!socketConnected}
           hud={controllerHud?.blitz}
@@ -1166,7 +1170,7 @@ export function App() {
             </div>
           </div>
         </>
-      )}
+      ))}
     </div>
   );
 }

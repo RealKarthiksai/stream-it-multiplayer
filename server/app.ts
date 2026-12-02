@@ -1356,11 +1356,26 @@ export async function createGameServer(
           });
           const slots = ['main', 's1', 's2', 's3', 's4'] as const;
           for (const slot of slots) {
-            sock.emit('controller:ability-state', {
-              slot,
-              state: 'ready',
-              pct: 1,
-            });
+            const raidHero = payload.raid?.heroes.find((hero) => hero.playerId === p.id);
+            if (slot === 's3' && raidHero && raidHero.skillCooldownMs > 0) {
+              sock.emit('controller:ability-state', {
+                slot,
+                state: 'cooldown',
+                cooldownMs: raidHero.skillCooldownMs,
+                remainingMs: raidHero.skillCooldownMs,
+                pct: 0,
+              });
+            } else if (slot === 's4' && raidHero) {
+              const pct = Math.max(0, Math.min(1, raidHero.ultimateCharge));
+              sock.emit('controller:ability-state', {
+                slot,
+                state: pct >= 1 ? 'ready' : 'charging',
+                pct,
+                remainingMs: pct >= 1 ? 0 : undefined,
+              });
+            } else {
+              sock.emit('controller:ability-state', { slot, state: 'ready', pct: 1 });
+            }
           }
         }
       }

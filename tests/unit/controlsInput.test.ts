@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { hitTestButton, shouldSwitchButton } from '../../apps/controller/src/controls/hitTest.js';
+import { canPressAbility, hitTestButton, shouldSwitchButton } from '../../apps/controller/src/controls/hitTest.js';
 import { classifyGesture, directionFromFlick } from '../../apps/controller/src/controls/gestures.js';
 import { applyStickResponse } from '../../apps/controller/src/controls/stickMath.js';
 
 describe('controller hit testing', () => {
+  it('rejects cooldown, locked, and disabled abilities', () => {
+    expect(canPressAbility('cooldown')).toBe(false);
+    expect(canPressAbility('locked')).toBe(false);
+    expect(canPressAbility('disabled')).toBe(false);
+    expect(canPressAbility('ready')).toBe(true);
+  });
   it('uses nearest center when hit areas overlap', () => {
     const buttons = [
       { slot: 'main', x: 100, y: 100, radius: 48 },

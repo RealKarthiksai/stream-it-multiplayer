@@ -14,7 +14,7 @@ import {
   type ActionArcLayout,
   type SafeInsets,
 } from './geometry.js';
-import { hitTestButton, type HitButtonPosition } from './hitTest.js';
+import { canPressAbility, hitTestButton, shouldSwitchButton, type HitButtonPosition } from './hitTest.js';
 import { classifyGesture, directionFromFlick } from './gestures.js';
 import { applyStickResponse } from './stickMath.js';
 import { triggerTactile } from '../utils/tactile.js';
@@ -93,7 +93,7 @@ export function ControlsSurface({
     };
     const scale = computeControlScale(rect.width, rect.height, sizeSetting);
     let positions = computeActionArc(rect.width, rect.height, scale, insets);
-    if (mirror) positions = mirrorActionPositions(positions, rect.width);
+    if (mirror) positions = mirrorActionPositions(positions, rect.width, insets);
     setLayout({ width: rect.width, height: rect.height, scale, positions });
     setPortrait(rect.height > rect.width);
   }, [mirror, sizeSetting]);
@@ -125,16 +125,6 @@ export function ControlsSurface({
     if (knobRef.current) knobRef.current.style.transform = 'translate(-50%, -50%)';
   }, [onGesture, onSlotUp, onVectorChange]);
 
-  useEffect(() => {
-    const handleInterrupt = () => releaseAll();
-    window.addEventListener('pointercancel', handleInterrupt);
-    window.addEventListener('lostpointercapture', handleInterrupt);
-    return () => {
-      window.removeEventListener('pointercancel', handleInterrupt);
-      window.removeEventListener('lostpointercapture', handleInterrupt);
-    };
-  }, [releaseAll]);
-
   const buttonPositions = (): HitButtonPosition[] => profile.slots.map((slot) => {
     const position = layout.positions[slot.slot];
     return { slot: slot.slot, x: position.x, y: position.y, radius: position.radius };
@@ -153,7 +143,8 @@ export function ControlsSurface({
 
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
 
-    if (x < rect.width * 0.42) {
+    const inStickZone = mirror ? x > rect.width * 0.58 : x < rect.width * 0.42;
+    if (inStickZone) {
       const styles = getComputedStyle(document.documentElement);
       const parseInset = (name: string) => Number.parseFloat(styles.getPropertyValue(name)) || 0;
       const insets: SafeInsets = {
@@ -187,8 +178,12 @@ export function ControlsSurface({
       return;
     }
 
-    const slot = hitTestButton({ x, y }, buttonPositions(), 12);
+    const slot = hitTestButton({ x, y }, buttonPositions(), 12) as
+      | AbilityStatePayload['slot']
+      | null;
     if (!slot) return;
+    const abilityState = abilityStates[slot]?.state ?? 'ready';
+    if (!canPressAbility(abilityState)) return;
     const startTime = performance.now();
     const active: ActivePointer = {
       kind: 'button',
@@ -198,10 +193,12 @@ export function ControlsSurface({
       startTime,
       moved: 0,
     };
-    active.chargeTimer = window.setTimeout(() => {
-      onGesture(9);
-      triggerTactile('medium');
-    }, 250);
+    if (slot === 'main') {
+      active.chargeTimer = window.setTimeout(() => {
+        onGesture(9);
+        triggerTactile('medium');
+      }, 250);
+    }
     pointersRef.current.set(event.pointerId, active);
     onSlotDown(active.slot!);
     triggerTactile('light');
@@ -238,7 +235,10 @@ export function ControlsSurface({
 
     active.moved = Math.max(active.moved, Math.hypot(x - active.startX, y - active.startY));
     const slot = hitTestButton({ x, y }, buttonPositions(), 12);
-    if (slot && slot !== active.slot) {
+    if (slot && slot !== active.slot && active.slot) {
+      const activePosition = layout.positions[active.slot];
+      const hysteresis = active.slot === 'main' ? 20 : 14;
+      if (!shouldSwitchButton(activePosition, { x, y }, activePosition.radius, hysteresis)) return;
       onSlotUp(active.slot!);
       active.slot = slot as ActivePointer['slot'];
       if (active.slot) onSlotDown(active.slot);
@@ -263,7 +263,11 @@ export function ControlsSurface({
       if (classification === 'charge') onGesture(10);
       onSlotUp(active.slot!);
     }
-    if (active.kind === 'stick') onVectorChange(0, 0);
+    if (active.kind === 'stick') {
+      onVectorChange(0, 0);
+      if (knobRef.current) knobRef.current.style.transform = 'translate(-50%, -50%)';
+      if (baseRef.current) baseRef.current.classList.remove('active');
+    }
     pointersRef.current.delete(event.pointerId);
   };
 
@@ -283,6 +287,7 @@ export function ControlsSurface({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onLostPointerCapture={handlePointerUp}
       onContextMenu={(event) => event.preventDefault()}
     >
       {portrait && <RotateOverlay />}

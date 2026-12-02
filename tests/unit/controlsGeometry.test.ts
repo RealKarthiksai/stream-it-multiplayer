@@ -54,6 +54,13 @@ describe('controller geometry', () => {
     expect(validation.valid).toBe(true);
   });
 
+  it('uses the left safe inset when mirroring', () => {
+    const insets = { top: 12, right: 34, bottom: 21, left: 40 };
+    const positions = computeActionArc(640, 360, 1, insets);
+    const mirrored = mirrorActionPositions(positions, 640, insets);
+    expect(mirrored.main.x).toBeCloseTo(144, 5);
+  });
+
   it('clamps scale to the supported 0.85-1.3 range', () => {
     expect(computeControlScale(800, 360, 1)).toBeCloseTo(1);
     expect(computeControlScale(300, 300, 1)).toBe(0.85);

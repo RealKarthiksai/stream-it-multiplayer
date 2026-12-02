@@ -35,3 +35,7 @@ export function shouldSwitchButton(
 ): boolean {
   return Math.hypot(point.x - activeCenter.x, point.y - activeCenter.y) > radius + hysteresisDp;
 }
+
+export function canPressAbility(state: string): boolean {
+  return state !== 'cooldown' && state !== 'locked' && state !== 'disabled';
+}

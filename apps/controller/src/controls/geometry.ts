@@ -72,10 +72,11 @@ export function computeActionArc(
 export function mirrorActionPositions(
   positions: ActionArcLayout,
   viewportWidth: number,
+  insets: SafeInsets = { top: 0, right: 0, bottom: 0, left: 0 },
 ): ActionArcLayout {
   const mirror = (position: ActionPosition): ActionPosition => ({
     ...position,
-    x: viewportWidth - position.x,
+    x: insets.left + (viewportWidth - insets.right - position.x),
   });
   return {
     main: mirror(positions.main),
