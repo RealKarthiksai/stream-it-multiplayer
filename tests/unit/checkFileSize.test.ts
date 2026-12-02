@@ -9,7 +9,7 @@ describe('checkLargeFiles', () => {
     const { checkLargeFiles } = await import('../../scripts/check-file-size.js');
     const warnings = checkLargeFiles(process.cwd(), 500);
 
-    expect(warnings.some(({ file, lines }) => file === 'server/app.ts' && lines > 500)).toBe(true);
+    expect(warnings.some(({ file, lines }) => file === 'server/rooms/RoomManager.ts' && lines > 500)).toBe(true);
     expect(warnings.every(({ lines }) => lines > 500)).toBe(true);
     expect(
       warnings.every(
