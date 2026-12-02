@@ -40,6 +40,7 @@ import { ModeTacticalMap, PocketEraLogo } from './components/Doodles.js';
 import { recordTelemetry } from './utils/telemetry.js';
 import { ConnectionDoctor } from './components/ConnectionDoctor.js';
 import { connectionStateFromProbes } from '../../relay/src/signaling.js';
+import { SessionRecap } from './components/SessionRecap.js';
 
 type HostSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 type HostView = 'console' | 'landing' | 'games' | 'room';
@@ -1392,6 +1393,14 @@ export function App() {
                         </div>
                       ))}
                   </div>
+                  <SessionRecap
+                    roomCode={room?.roomCode ?? ''}
+                    roomLink={typeof window !== 'undefined' ? window.location.href : undefined}
+                    matches={1}
+                    mvpName={snapshot?.winnerName ?? undefined}
+                    players={snapshot?.players ?? room?.players ?? []}
+                    onPlayAgain={() => setRematchCountdown(5)}
+                  />
                   <div className="ended-actions">
                     <button
                       type="button"
