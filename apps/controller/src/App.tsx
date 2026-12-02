@@ -10,6 +10,7 @@ import type {
   ServerToClientEvents,
 } from '../../../shared/events/index.js';
 import { BUTTON_NAMES, encodeFrame, isPressed } from '../../../shared/library/inputFrame.js';
+import { patternFor } from '../../../shared/haptics.js';
 import type { CrowdModifierId } from '../../../shared/game/rosters.js';
 import type {
   ControllerProfile,
@@ -18,6 +19,7 @@ import type {
   RoomPhase,
 } from '../../../shared/types/index.js';
 import { BlitzPad } from './components/BlitzPad.js';
+import { DualSensePad } from './components/DualSensePad.js';
 import { GamepadBridgePad } from './components/GamepadBridgePad.js';
 import { KombatPad } from './components/KombatPad.js';
 import { LobbyLoadoutPicker } from './components/LobbyLoadoutPicker.js';
@@ -35,7 +37,9 @@ import { BorderBeam } from '../../shared/ui/ViralPrimitives.js';
 import { PrismPulseLogo } from './components/Doodles.js';
 import {
   ensureIosHapticSwitch,
+  setHapticsEnabled,
   setTactileAudioEnabled,
+  triggerHapticPattern,
   triggerTactile,
 } from './utils/tactile.js';
 import type { PadSendResult, PadState } from './utils/PadFrameSender.js';
@@ -91,6 +95,8 @@ export function App() {
   >({});
   const [newControlsEnabled, setNewControlsEnabled] = useState(false);
   const [clickSfxOn, setClickSfxOn] = useState(true);
+  const [hapticsOn, setHapticsOn] = useState(true);
+  const [padStyle, setPadStyle] = useState<'dualsense' | 'classic'>('dualsense');
   const [touchStickActive, setTouchStickActive] = useState(false);
   const [tlsInfo, setTlsInfo] = useState<TlsStatusInfo | null>(null);
 
@@ -263,6 +269,14 @@ export function App() {
 
     socket.on('controller:hud', (hud) => {
       setControllerHud(hud);
+    });
+    socket.on('controller:haptic', ({ cues }) => {
+      for (const cue of cues) {
+        const pattern = patternFor(cue.id, cue.v);
+        if (pattern.length > 0) {
+          triggerHapticPattern(pattern);
+        }
+      }
     });
     socket.on('controller:ability-state', (payload: AbilityStatePayload) => {
       setAbilityStates((current) => ({ ...current, [payload.slot]: payload }));
@@ -530,7 +544,7 @@ export function App() {
 
   const slotIndex = player?.slotIndex ?? 0;
   const sendPad = useCallback(
-    ({ lx, ly, buttons }: PadState): PadSendResult => {
+    ({ lx, ly, rx = 0, ry = 0, buttons }: PadState): PadSendResult => {
       if (!activeRoomCode) return 'dropped';
       seqRef.current += 1;
       const seq = seqRef.current;
@@ -539,7 +553,7 @@ export function App() {
       if (dc?.readyState === 'open') {
         try {
           const t = performance.now();
-          const frame = encodeFrame({ slot: slotIndex, seq, t, lx, ly, rx: 0, ry: 0, buttons });
+          const frame = encodeFrame({ slot: slotIndex, seq, t, lx, ly, rx, ry, buttons });
           dc.send(frame as Uint8Array<ArrayBuffer>);
           return 'lossy';
         } catch {
@@ -553,6 +567,8 @@ export function App() {
         roomCode: activeRoomCode,
         lx,
         ly,
+        rx,
+        ry,
         buttons: Object.fromEntries(BUTTON_NAMES.map((name) => [name, isPressed(buttons, name)])),
         seq,
         sentAt: Date.now(),
@@ -597,16 +613,20 @@ export function App() {
     }
   }, []);
 
+  const beginFireHold = useCallback(() => {
+    emitAction('fire');
+    stopFireHold();
+    fireHoldTimerRef.current = window.setInterval(() => {
+      emitAction('fire');
+    }, 240);
+  }, [emitAction, stopFireHold]);
+
   const startFireHold = useCallback(
     (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
-      emitAction('fire');
-      stopFireHold();
-      fireHoldTimerRef.current = window.setInterval(() => {
-        emitAction('fire');
-      }, 240);
+      beginFireHold();
     },
-    [emitAction, stopFireHold]
+    [beginFireHold]
   );
 
   useEffect(() => {
@@ -780,9 +800,9 @@ export function App() {
           </div>
 
           <div className="join-rig-legend" aria-hidden="true">
-            <span>AIM &amp; MOVE</span>
-            <span>A • FIRE</span>
-            <span>B • DASH</span>
+            <span>L3 + R3 STICKS</span>
+            <span>PS5 △ ○ ✕ □</span>
+            <span>HAPTICS ON</span>
           </div>
 
           {typeof window !== 'undefined' &&
@@ -930,8 +950,13 @@ export function App() {
   const ammoSlots = Array.from({ length: Math.max(1, player.maxAmmo) }, (_, i) => i < player.ammo);
 
   return (
-    <div className="controller-shell" data-screen="controller" data-profile={profile}>
-      <DoodleCursor />
+    <div
+      className="controller-shell"
+      data-screen="controller"
+      data-profile={profile}
+      data-pad-style={padStyle}
+    >
+      {padStyle !== 'dualsense' && <DoodleCursor />}
       {newControlsEnabled && (
         <ControlsSurface
           profile={loadControllerProfile(profile)}
@@ -996,7 +1021,7 @@ export function App() {
         </div>
 
         <div className="player-combat-pills">
-          {profile === 'arena-shooter' && (
+          {profile === 'arena-shooter' && padStyle === 'classic' && (
             <div className="hp-hearts-pill" aria-label={`HP ${player.hp} of ${player.maxHp}`}>
               {hpHearts.map((filled, idx) => (
                 <span key={idx} className={`hp-pip ${filled ? 'on' : ''}`}>
@@ -1004,6 +1029,44 @@ export function App() {
                 </span>
               ))}
             </div>
+          )}
+          {profile !== 'blitz-pad' && profile !== 'table-pad' && profile !== 'mole-pad' && (
+            <>
+              <button
+                type="button"
+                className={`ctrl-btn ctrl-btn-compact ${hapticsOn ? 'gyro-btn-live' : 'km-mode-toggle'}`}
+                onClick={() => {
+                  const next = !hapticsOn;
+                  setHapticsOn(next);
+                  setHapticsEnabled(next);
+                  if (next) triggerTactile('medium');
+                }}
+                data-testid="haptics-toggle"
+                title="Toggle controller vibrations & haptics"
+              >
+                {hapticsOn ? 'VIBRATE ON' : 'VIBRATE OFF'}
+              </button>
+              {gyro.isSecureContext && profile !== 'pro-gamepad' && padStyle === 'dualsense' && (
+                <button
+                  type="button"
+                  className={`ctrl-btn ctrl-btn-compact ${gyro.enabled ? 'gyro-btn-live' : 'km-mode-toggle'}`}
+                  disabled={!socketConnected || !player.alive}
+                  onClick={() => void gyro.toggleGyro()}
+                  data-testid="gyro-quick-toggle"
+                >
+                  {gyro.enabled ? 'GYRO ON' : 'GYRO'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="ctrl-btn ctrl-btn-compact km-mode-toggle"
+                onClick={() => setPadStyle((prev) => (prev === 'dualsense' ? 'classic' : 'dualsense'))}
+                data-testid="pad-style-toggle"
+                title="Switch between DualSense Pro and Classic layout"
+              >
+                {padStyle === 'dualsense' ? 'PS5 PRO' : 'CLASSIC'}
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1045,14 +1108,18 @@ export function App() {
         </div>
       </div>
 
-      {!newControlsEnabled && profile !== 'blitz-pad' && profile !== 'table-pad' && profile !== 'pro-gamepad' && (
-        <GyroControlBar
-          gyro={gyro}
-          tlsInfo={tlsInfo}
-          roomCode={activeRoomCode}
-          disabled={!socketConnected || !player.alive}
-        />
-      )}
+      {!newControlsEnabled &&
+        padStyle === 'classic' &&
+        profile !== 'blitz-pad' &&
+        profile !== 'table-pad' &&
+        profile !== 'pro-gamepad' && (
+          <GyroControlBar
+            gyro={gyro}
+            tlsInfo={tlsInfo}
+            roomCode={activeRoomCode}
+            disabled={!socketConnected || !player.alive}
+          />
+        )}
 
       {!newControlsEnabled && (profile === 'blitz-pad' ? (
         <BlitzPad
@@ -1075,6 +1142,29 @@ export function App() {
           onVectorChange={handleVectorChange}
           onPartyAction={emitPartyAction}
         />
+      ) : padStyle === 'dualsense' ? (
+        <div className="ds-stage-wrap">
+          {!player.alive && profile === 'arena-shooter' && (
+            <div className="respawn-banner ds-respawn-float" data-testid="controller-respawn-banner">
+              ELIMINATED • RESPAWN IN {(player.respawnMs / 1000).toFixed(1)}S
+            </div>
+          )}
+          <DualSensePad
+            profile={profile}
+            accentColor={player.colorHex}
+            disabled={!socketConnected || (profile === 'arena-shooter' && !player.alive)}
+            hp={profile === 'arena-shooter' ? player.hp : undefined}
+            maxHp={profile === 'arena-shooter' ? player.maxHp : undefined}
+            ammo={profile === 'arena-shooter' ? player.ammo : undefined}
+            maxAmmo={profile === 'arena-shooter' ? player.maxAmmo : undefined}
+            transportLabel={rtcReady ? 'DUALSENSE · UDP' : 'DUALSENSE PRO'}
+            onVectorChange={handleVectorChange}
+            onAction={emitAction}
+            onStartFireHold={beginFireHold}
+            onStopFireHold={stopFireHold}
+            onPadStateChange={emitPadState}
+          />
+        </div>
       ) : profile === 'kombat-fighter' ? (
         <KombatPad
           playerId={player.id}

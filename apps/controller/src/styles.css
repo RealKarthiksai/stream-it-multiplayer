@@ -1700,3 +1700,600 @@ body,
     animation: none;
   }
 }
+
+
+/* ============================================================
+   DUALSENSE PRO HANDHELD CHASSIS & LANDSCAPE OPTIMIZATION
+   ============================================================ */
+
+.controller-shell[data-screen='controller'][data-pad-style='dualsense'] {
+  max-width: 100%;
+  padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(6px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  gap: 6px;
+}
+
+.controller-shell[data-screen='controller'][data-pad-style='dualsense'] .player-hud-bar {
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(20, 24, 36, 0.94), rgba(10, 12, 19, 0.92));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  min-height: 40px;
+  flex-shrink: 0;
+}
+
+.controller-shell[data-screen='controller'][data-pad-style='dualsense'] .player-name-label {
+  font-size: 16px;
+}
+
+.controller-shell[data-screen='controller'][data-pad-style='dualsense'] .player-combat-pills {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
+}
+
+.controller-shell[data-screen='controller'][data-pad-style='dualsense'] .player-combat-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-stage-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.ds-respawn-float {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  pointer-events: none;
+  padding: 6px 14px;
+  font-size: 11px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+}
+
+.touchpad-surface {
+  --ds-accent: #60a5fa;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(4px, 1vh, 10px);
+  padding: clamp(8px, 1.5vh, 14px) clamp(12px, 2.2vw, 24px);
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background:
+    radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ds-accent) 16%, transparent), transparent 50%),
+    radial-gradient(circle at 14% 78%, color-mix(in srgb, var(--ds-accent) 10%, transparent), transparent 36%),
+    radial-gradient(circle at 86% 78%, rgba(96, 165, 250, 0.08), transparent 38%),
+    linear-gradient(170deg, #111623 0%, #090c14 58%, #06080e 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -12px 30px rgba(0, 0, 0, 0.65),
+    0 18px 40px rgba(0, 0, 0, 0.6);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+
+.touchpad-top-bar {
+  display: grid;
+  grid-template-columns: auto minmax(150px, 1fr) auto;
+  align-items: center;
+  gap: clamp(8px, 2vw, 20px);
+  flex-shrink: 0;
+}
+
+.touch-trigger-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.touch-trigger-pill {
+  min-width: clamp(56px, 8vw, 78px);
+  height: clamp(32px, 8vh, 40px);
+  padding: 2px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(42, 51, 74, 0.85) 0%, rgba(19, 24, 38, 0.92) 100%);
+  color: #f4f7ff;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  touch-action: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 4px 10px rgba(0, 0, 0, 0.45);
+  transition: transform 55ms ease, border-color 70ms ease, box-shadow 70ms ease;
+}
+
+.touch-trigger-pill strong {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1;
+}
+
+.touch-trigger-pill span {
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(212, 224, 255, 0.72);
+  line-height: 1;
+}
+
+.touch-trigger-pill.active {
+  transform: translateY(2px) scale(0.95);
+  border-color: var(--ds-accent);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--ds-accent) 70%, transparent);
+}
+
+.touch-center-island {
+  position: relative;
+  max-width: 320px;
+  width: 100%;
+  justify-self: center;
+  padding: 6px 12px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(10, 13, 22, 0.86);
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.75),
+    0 2px 14px color-mix(in srgb, var(--ds-accent) 22%, transparent);
+  overflow: hidden;
+}
+
+.touch-lightbar {
+  position: absolute;
+  top: 0;
+  left: 16%;
+  right: 16%;
+  height: 2.5px;
+  border-radius: 0 0 6px 6px;
+  background: var(--ds-accent);
+  box-shadow: 0 0 12px var(--ds-accent), 0 2px 16px var(--ds-accent);
+}
+
+.touch-island-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.touch-telemetry-core {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.touch-island-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: rgba(226, 234, 255, 0.76);
+  white-space: nowrap;
+}
+
+.ds-led-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ds-hp-pip {
+  font-size: 11px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.18);
+}
+
+.ds-hp-pip.on {
+  color: #fb7185;
+  text-shadow: 0 0 8px rgba(251, 113, 133, 0.85);
+}
+
+.ds-ammo-strip {
+  display: flex;
+  gap: 3px;
+}
+
+.ds-ammo-cell {
+  width: 12px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.ds-ammo-cell.on {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+}
+
+.touch-mini-pill {
+  min-width: 42px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(235, 240, 255, 0.85);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.touch-mini-pill.active {
+  background: color-mix(in srgb, var(--ds-accent) 34%, #111726);
+  border-color: var(--ds-accent);
+  color: #fff;
+}
+
+/* Main Ergonomic Twin-Stick Play Deck */
+.touchpad-play-deck {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 clamp(4px, 1vw, 14px) clamp(2px, 0.8vh, 8px);
+}
+
+.touch-left-zone {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+}
+
+.touch-stick-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.touch-stick-well {
+  --ds-intensity: 0;
+  --ds-angle: 0deg;
+  position: relative;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.03) 0%, #090c14 68%, #04060b 100%);
+  border: 2px solid color-mix(
+    in srgb,
+    var(--ds-accent) calc(28% + 62% * var(--ds-intensity)),
+    rgba(255, 255, 255, 0.16)
+  );
+  box-shadow:
+    inset 0 8px 22px rgba(0, 0, 0, 0.88),
+    0 0 calc(22px * var(--ds-intensity)) color-mix(in srgb, var(--ds-accent) 60%, transparent);
+  touch-action: none;
+  cursor: grab;
+  overflow: hidden;
+}
+
+.touch-stick-well.large {
+  width: clamp(128px, 36vh, 166px);
+  height: clamp(128px, 36vh, 166px);
+}
+
+.touch-stick-well.compact {
+  width: clamp(100px, 27vh, 128px);
+  height: clamp(100px, 27vh, 128px);
+}
+
+.touch-stick-well.active {
+  cursor: grabbing;
+}
+
+.touch-stick-well.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.touch-stick-orbit {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+
+.touch-stick-beam {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from calc(var(--ds-angle) + 90deg - 28deg),
+    transparent 0deg,
+    color-mix(in srgb, var(--ds-accent) 42%, transparent) 28deg,
+    transparent 56deg
+  );
+  pointer-events: none;
+  opacity: calc(0.35 + 0.65 * var(--ds-intensity));
+}
+
+.touch-stick-knob {
+  position: relative;
+  width: 46%;
+  height: 46%;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 34% 28%, #414c66 0%, #202738 56%, #111622 100%);
+  border: 2px solid color-mix(in srgb, var(--ds-accent) 75%, rgba(255, 255, 255, 0.45));
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.82),
+    0 0 14px color-mix(in srgb, var(--ds-accent) 42%, transparent),
+    inset 0 2px 4px rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+  transition: transform 24ms linear;
+}
+
+.touch-stick-dish {
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 60% 65%, #2c3549 0%, #111521 75%);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+
+.touch-stick-tag {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(244, 248, 255, 0.9);
+}
+
+.touch-stick-caption {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: rgba(212, 224, 250, 0.7);
+}
+
+/* Optional Compact D-Pad for PC Gamepad mode */
+.touch-mini-dpad {
+  width: 84px;
+  height: 84px;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-rows: 1fr 1fr 1fr;
+  gap: 2px;
+  margin-bottom: 18px;
+}
+
+.touch-dpad-key {
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(28, 35, 52, 0.9);
+  color: rgba(236, 242, 255, 0.85);
+  font-size: 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.touch-dpad-key.up { grid-column: 2; grid-row: 1; }
+.touch-dpad-key.left { grid-column: 1; grid-row: 2; }
+.touch-dpad-key.right { grid-column: 3; grid-row: 2; }
+.touch-dpad-key.down { grid-column: 2; grid-row: 3; }
+
+.touch-dpad-key.active {
+  border-color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 32%, #182032);
+}
+
+/* Right Thumb Zone: Right Aim Stick + Curved Ergonomic PS5 Action Arc */
+.touch-right-zone {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+}
+
+.touch-right-arc-cluster {
+  position: relative;
+  width: clamp(220px, 31vw, 268px);
+  height: clamp(190px, 51vh, 232px);
+}
+
+.touch-right-stick-pos {
+  position: absolute;
+  right: clamp(92px, 12vw, 112px);
+  bottom: 2px;
+}
+
+.ps-arc-btn {
+  --ps-color: #60a5fa;
+  position: absolute;
+  width: clamp(48px, 13vh, 58px);
+  height: clamp(48px, 13vh, 58px);
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  border: 1.5px solid color-mix(in srgb, var(--ps-color) 68%, rgba(255, 255, 255, 0.28));
+  background:
+    radial-gradient(circle at 32% 24%, rgba(255, 255, 255, 0.18), transparent 46%),
+    radial-gradient(circle at 50% 60%, #1d2436 0%, #0d111b 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    0 6px 16px rgba(0, 0, 0, 0.72),
+    0 0 12px color-mix(in srgb, var(--ps-color) 24%, transparent);
+  cursor: pointer;
+  touch-action: none;
+  transition: transform 55ms cubic-bezier(0.2, 0.9, 0.3, 1), box-shadow 70ms ease, background 70ms ease;
+}
+
+.ps-arc-btn.ps-arc-hero {
+  width: clamp(58px, 16vh, 72px);
+  height: clamp(58px, 16vh, 72px);
+}
+
+.ps-arc-btn span {
+  font-family: var(--font-mono);
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: rgba(242, 246, 255, 0.88);
+  line-height: 1;
+}
+
+.ps-arc-crs {
+  --ps-color: #60a5fa;
+  right: 4px;
+  bottom: 6px;
+}
+
+.ps-arc-cir {
+  --ps-color: #fb7185;
+  right: 4px;
+  bottom: clamp(78px, 21.5vh, 96px);
+}
+
+.ps-arc-tri {
+  --ps-color: #34d399;
+  right: clamp(66px, 8.8vw, 80px);
+  bottom: clamp(122px, 33vh, 146px);
+}
+
+.ps-arc-sqr {
+  --ps-color: #e879f9;
+  right: clamp(134px, 17.5vw, 156px);
+  bottom: clamp(122px, 33vh, 146px);
+}
+
+.ds-glyph {
+  width: clamp(16px, 4.2vh, 21px);
+  height: clamp(16px, 4.2vh, 21px);
+  fill: none;
+  stroke: var(--ps-color);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--ps-color) 70%, transparent));
+}
+
+.ps-arc-hero .ds-glyph {
+  width: clamp(20px, 5.2vh, 25px);
+  height: clamp(20px, 5.2vh, 25px);
+}
+
+.ps-arc-btn.active {
+  transform: translateY(2px) scale(0.9);
+  border-color: var(--ps-color);
+  background:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--ps-color) 42%, #1a2234) 0%, #0d1220 100%);
+  box-shadow:
+    0 0 24px color-mix(in srgb, var(--ps-color) 90%, transparent),
+    inset 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+/* Portrait phone layout for Touch Dual-Stick + PS5 Arc */
+@media (orientation: portrait) {
+  .touchpad-top-bar {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto;
+    gap: 8px;
+  }
+
+  .touch-center-island {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    max-width: 100%;
+  }
+
+  .touchpad-play-deck {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-end;
+    gap: 18px;
+  }
+
+  .touch-left-zone {
+    justify-content: flex-start;
+  }
+
+  .touch-right-zone {
+    justify-content: flex-end;
+  }
+}
+
+/* Fix Join screen in landscape mobile viewports (e.g. 844x390) */
+@media (orientation: landscape) and (max-height: 520px) {
+  .controller-shell[data-screen='join'] {
+    max-width: min(800px, 100%);
+    padding: 8px 16px;
+    gap: 8px;
+    overflow-y: auto;
+  }
+
+  .controller-shell[data-screen='join'] .ctrl-header {
+    padding: 6px 12px;
+  }
+
+  .controller-shell[data-screen='join'] .ctrl-card {
+    display: grid;
+    grid-template-columns: 0.95fr 1.15fr;
+    grid-auto-flow: dense;
+    align-items: center;
+    padding: 12px 16px;
+    gap: 8px 16px;
+    overflow-y: auto;
+  }
+
+  .controller-shell[data-screen='join'] .join-hero {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .controller-shell[data-screen='join'] .join-rig-legend {
+    grid-column: 1;
+    grid-row: 3;
+    padding: 6px 8px;
+  }
+
+  .controller-shell[data-screen='join'] .field-group,
+  .controller-shell[data-screen='join'] .error-box,
+  .controller-shell[data-screen='join'] .tls-hint-strip,
+  .controller-shell[data-screen='join'] .ctrl-btn-primary {
+    grid-column: 2;
+  }
+
+  .controller-shell[data-screen='join'] .join-hero h1 {
+    font-size: 24px;
+  }
+
+  .controller-shell[data-screen='join'] .ctrl-input {
+    padding: 9px 12px;
+    font-size: 16px;
+  }
+}
