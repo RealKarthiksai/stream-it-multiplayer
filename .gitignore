@@ -5,3 +5,4 @@ logs/
 .env
 *.log
 games/local.json
+`n.worktrees/
