@@ -33,4 +33,9 @@ describe('relay signaling integration', () => {
       reason: 'invalid_payload',
     });
   });
+
+  it('rejects malformed room codes in direct host and player helpers', () => {
+    expect(hostConnect('BAD!', 'host-token').ok).toBe(false);
+    expect(playerConnect('BAD!', 'reconnect-token').ok).toBe(false);
+  });
 });

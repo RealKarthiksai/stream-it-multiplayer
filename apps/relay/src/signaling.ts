@@ -1,5 +1,5 @@
 import type { RelayMessage, RelayTransport } from '../../../shared/relay/protocol.js';
-import { parseRelayMessage } from '../../../shared/relay/protocol.js';
+import { parseRelayMessage, RelayRoomCodeSchema } from '../../../shared/relay/protocol.js';
 import type { RelayRoomStore } from './rooms.js';
 
 export interface SignalingProbeInput {
@@ -48,14 +48,16 @@ export function connectionStateFromProbes(input: {
 
 export function hostConnect(roomCode: string, token: string):
   { ok: true; roomCode: string } | { ok: false; reason: 'invalid_payload' } {
-  if (!roomCode || !token) return { ok: false, reason: 'invalid_payload' };
-  return { ok: true, roomCode: roomCode.toUpperCase() };
+  const code = RelayRoomCodeSchema.safeParse(roomCode);
+  if (!code.success || !token) return { ok: false, reason: 'invalid_payload' };
+  return { ok: true, roomCode: code.data };
 }
 
 export function playerConnect(roomCode: string, reconnectToken: string):
   { ok: true; roomCode: string } | { ok: false; reason: 'invalid_payload' } {
-  if (!roomCode || !reconnectToken) return { ok: false, reason: 'invalid_payload' };
-  return { ok: true, roomCode: roomCode.toUpperCase() };
+  const code = RelayRoomCodeSchema.safeParse(roomCode);
+  if (!code.success || !reconnectToken) return { ok: false, reason: 'invalid_payload' };
+  return { ok: true, roomCode: code.data };
 }
 
 export function relaySignalingHandler(registry: RelayRoomStore) {
