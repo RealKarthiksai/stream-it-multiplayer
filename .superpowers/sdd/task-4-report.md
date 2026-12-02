@@ -13,7 +13,8 @@
 ## Verification
 
 - `npx vitest run tests/unit/relayRoom.test.ts` — 6 tests passed.
-- `npx vitest run tests/integration/relaySignaling.test.ts` — 3 tests passed.
+- `npx vitest run tests/integration/relaySignaling.test.ts` — 4 tests passed after final validation review.
+- Combined relay suites — 10 tests passed after final room-code validation review fix.
 - The full unit command and typecheck/build were also examined; they expose unrelated baseline inconsistencies from prior frozen-mode work, missing quarantined mode modules, a prior missing CSS import, and existing application type mismatches.
 
 ## External gates
