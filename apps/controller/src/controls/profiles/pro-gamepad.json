@@ -1,0 +1,1 @@
+{"id":"pro-gamepad","slots":[{"slot":"main","role":"primary","label":"Attack","glyph":"fist","bit":0},{"slot":"s1","role":"movement","label":"Block","glyph":"shield","bit":1},{"slot":"s2","role":"defense","label":"Super","glyph":"star","bit":2}],"stick":{"mode":"8-way","deadzone":0.12,"snap8":true},"gestures":[],"mirror":true,"sizeSetting":1}

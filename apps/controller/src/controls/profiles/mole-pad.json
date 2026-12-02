@@ -1,0 +1,1 @@
+{"id":"mole-pad","slots":[{"slot":"main","role":"primary","label":"Action","glyph":"fist","bit":0},{"slot":"s1","role":"movement","label":"Secondary","glyph":"chevrons","bit":1}],"stick":{"mode":"free","deadzone":0.12,"snap8":false},"gestures":[],"mirror":false,"sizeSetting":1}
