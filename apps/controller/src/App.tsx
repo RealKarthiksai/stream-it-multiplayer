@@ -46,7 +46,8 @@ import {
 import type { PadSendResult, PadState } from './utils/PadFrameSender.js';
 import { RtcInputLink } from './utils/RtcInputLink.js';
 import { ControlsSurface } from './controls/ControlsSurface.js';
-import { loadControllerProfile, isNewControlsEnabled } from './controls/profileLoader.js';
+import { loadControllerProfile } from './controls/profileLoader.js';
+import { GamepadInputSource, KeyboardInputSource, TouchInputSource, type PadIntentFrame } from './controls/InputSource.js';
 import type { AbilityStatePayload } from './controls/ActionCluster.js';
 import { recordTelemetry } from './utils/telemetry.js';
 import { ConnectionStatus } from './components/ConnectionStatus.js';
@@ -103,7 +104,6 @@ export function App() {
   const [abilityStates, setAbilityStates] = useState<
     Partial<Record<AbilityStatePayload['slot'], AbilityStatePayload>>
   >({});
-  const [newControlsEnabled, setNewControlsEnabled] = useState(false);
   const [padStyle, setPadStyle] = useState<'dualsense' | 'classic'>('dualsense');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [touchStickActive, setTouchStickActive] = useState(false);
@@ -118,6 +118,10 @@ export function App() {
   const phoneGuards = usePhoneGuards({
     active: Boolean(player && activeRoomCode),
     strictTouchLock: roomPhase === 'playing',
+    onPopStateLeave: () => {
+      const socket = socketRef.current;
+      if (socket && activeRoomCode) socket.emit('player:leave', { roomCode: activeRoomCode });
+    },
   });
 
   useEffect(() => {
@@ -135,22 +139,6 @@ export function App() {
     const handlePageHide = () => recordControllerTelemetry({ type: 'session_ended' });
     window.addEventListener('pagehide', handlePageHide);
     return () => window.removeEventListener('pagehide', handlePageHide);
-  }, []);
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    let stored: string | null = null;
-    try {
-      stored = localStorage.getItem('pulse-arena:new-controls');
-    } catch {
-      stored = null;
-    }
-    const environmentDefault = (import.meta as { env?: { VITE_NEW_CONTROLS?: string } }).env
-      ?.VITE_NEW_CONTROLS === 'true';
-    setNewControlsEnabled(isNewControlsEnabled(
-      params.get('newControls'),
-      stored,
-      Boolean(environmentDefault),
-    ));
   }, []);
   const [roomGameInfo, setRoomGameInfo] = useState<{
     gameId?: GameId;
@@ -613,6 +601,24 @@ export function App() {
     send: sendPad,
   });
 
+  useEffect(() => {
+    if (roomPhase !== 'playing') return;
+    const keyboardSource = new KeyboardInputSource((frame) => {
+      handleVectorChange(frame.lx, frame.ly);
+    });
+    const gamepadSource = new GamepadInputSource((frame) => {
+      const buttonRecord = Object.fromEntries(
+        BUTTON_NAMES.map((name, index) => [name, ((frame.buttons >> index) & 1) === 1])
+      );
+      emitPadState(frame.lx, frame.ly, buttonRecord, frame.rx, frame.ry);
+    });
+    gamepadSource.start();
+    return () => {
+      keyboardSource.stop();
+      gamepadSource.stop();
+    };
+  }, [emitPadState, handleVectorChange, roomPhase]);
+
   const handleSelectLoadout = useCallback(
     (loadoutId: string) => {
       const socket = socketRef.current;
@@ -983,7 +989,7 @@ export function App() {
       data-pad-style={padStyle}
     >
       {padStyle !== 'dualsense' && <DoodleCursor />}
-      {newControlsEnabled && (
+      {profile !== 'blitz-pad' && profile !== 'table-pad' && profile !== 'mole-pad' && (
         <ControlsSurface
           profile={loadControllerProfile(profile)}
           disabled={!socketConnected || !player.alive}
@@ -1138,8 +1144,7 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
       />
 
-      {!newControlsEnabled &&
-        padStyle === 'classic' &&
+      {padStyle === 'classic' &&
         profile !== 'blitz-pad' &&
         profile !== 'table-pad' &&
         profile !== 'pro-gamepad' && (
@@ -1151,7 +1156,7 @@ export function App() {
           />
         )}
 
-      {!newControlsEnabled && (profile === 'blitz-pad' ? (
+      {(profile === 'blitz-pad' ? (
         <BlitzPad
           disabled={!socketConnected}
           hud={controllerHud?.blitz}
