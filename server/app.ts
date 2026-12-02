@@ -24,12 +24,10 @@ import {
   HostSelectIpSchema,
   HostSetProtocolSchema,
   PlayerActionSchema,
-  PlayerCrowdVoteSchema,
   PlayerInputSchema,
   PlayerJoinSchema,
   PlayerLeaveSchema,
   PlayerPadStateSchema,
-  PlayerPartyActionSchema,
   PlayerPingReportSchema,
   PlayerSelectLoadoutSchema,
   PlayerSlotActionSchema,
@@ -57,9 +55,6 @@ import {
 import { renderTrustSetupHtml } from './networking/trustPageHtml.js';
 import { SeqWidener } from './net/SeqWidener.js';
 import { WebRtcPeerManager } from './net/WebRtcPeerManager.js';
-import { registerPartyHandlers } from './party/partyHandlers.js';
-import { createPartyRegistry } from './party/registry.js';
-import type { AnyGameModule } from './party/types.js';
 import { createTelemetryRouter } from './telemetry/createTelemetryRouter.js';
 import { TelemetryStore } from './telemetry/TelemetryStore.js';
 import { attachSignaling } from './signaling/attachSignaling.js';
@@ -78,7 +73,6 @@ const SEAT_GRACE_IDLE_MS = 90_000;
 const SEAT_GRACE_IN_PLAY_MS = 180_000;
 const ROOM_SWEEP_MS = 60_000;
 const MAX_PACKET_BYTES = 131_072;
-const PARTY_RUNNING = { ok: false as const, error: 'End the party first.' };
 
 export interface CreateGameServerOptions {
   port?: number;
@@ -95,9 +89,6 @@ export interface CreateGameServerOptions {
   serveStatic?: boolean;
   silentLogs?: boolean;
   logFilePath?: string | null;
-  /** Test-only: extra party games and a faster party clock. */
-  extraPartyGames?: readonly AnyGameModule[];
-  partyTimeScale?: number;
 }
 
 export interface RunningGameServer {
@@ -226,7 +217,7 @@ export async function createGameServer(
       });
 
       const requestedHttpsPort = options.httpsPort ?? Number(process.env.HTTPS_PORT || 3443);
-      actualHttpsPort = await listenWithFallback(
+      actualHttpsPort = await listenHttpWithFallback(
         httpsServer,
         requestedHttpsPort,
         host,
@@ -258,7 +249,6 @@ export async function createGameServer(
     roomStore,
   });
 
-  const partyGames = createPartyRegistry(options.extraPartyGames);
   const activeMovementState = new Map<string, boolean>();
   const lastLogTimeByRoom = new Map<string, number>();
 
@@ -454,7 +444,6 @@ export async function createGameServer(
 
   const emitRoomUpdated = (room: ManagedRoom) => {
     io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
-    room.party?.syncRoster();
   };
 
   const emitRoomUpdatedByCode = (roomCode: string) => {
@@ -517,7 +506,6 @@ export async function createGameServer(
 
   const onHostGone = (room: ManagedRoom) => {
     roomManager.markHostGone(room);
-    room.party?.setHostConnected(false);
     emitRoomUpdated(room);
   };
 
@@ -556,19 +544,6 @@ export async function createGameServer(
         removePlayerBySocket(room, socket.id);
       }
     };
-
-    registerPartyHandlers({
-      io,
-      socket,
-      on,
-      roomManager,
-      sessionManager,
-      logger,
-      games: partyGames,
-      timeScale: options.partyTimeScale ?? 1,
-      kickPlayer,
-      emitRoomUpdated,
-    });
 
     on('host:create_room', HostCreateRoomSchema, async (payload, ack) => {
       const previousRoom = roomManager.getRoomBySocket(socket.id);
@@ -621,7 +596,6 @@ export async function createGameServer(
       logger.log('HOST_RECLAIMED', `Host reclaimed room ${res.room.roomCode}`);
       ack({ ok: true, room: res.room });
       emitRoomUpdated(res.managed);
-      res.managed.party?.setHostConnected(true);
     });
 
     on('host:select_ip', HostSelectIpSchema, async (payload, ack) => {
@@ -648,7 +622,6 @@ export async function createGameServer(
     });
 
     on('host:select_game', HostSelectGameSchema, (payload, ack) => {
-      if (roomManager.getRoom(payload.roomCode)?.party?.active) return ack(PARTY_RUNNING);
       const res = roomManager.selectGame({ ...payload, hostSocketId: socket.id });
       if (!res.ok) return ack(res);
       logger.log(
@@ -679,7 +652,6 @@ export async function createGameServer(
         phase: managed.phase,
       });
       emitHostSnapshot(managed);
-      emitControllerHud(managed);
     };
 
     const handlePhaseCommand = (
@@ -688,7 +660,6 @@ export async function createGameServer(
       resetPositions: boolean
     ) => {
       on(event, HostRoomActionSchema, (payload, ack) => {
-        if (roomManager.getRoom(payload.roomCode)?.party?.active) return ack(PARTY_RUNNING);
         const res = roomManager.transitionPhase({
           ...payload,
           hostSocketId: socket.id,
@@ -860,7 +831,6 @@ export async function createGameServer(
       });
 
       emitRoomUpdated(room);
-      room.party?.resend(joinRes.player.id);
       if (room.phase === 'playing') emitHostSnapshot(room);
     });
 
@@ -1040,32 +1010,6 @@ export async function createGameServer(
       ack({ ok: true });
     });
 
-    on('player:crowd_vote', PlayerCrowdVoteSchema, ({ roomCode, modifierId }, ack) => {
-      const room = roomManager.getRoom(roomCode);
-      if (!room || room.phase !== 'playing') {
-        return ack({ ok: false, error: 'Match is not live' });
-      }
-      const player = room.players.getPlayerBySocket(socket.id);
-      if (!player) return ack({ ok: false, error: 'Player not found' });
-      const ok = room.simulation.castCrowdVote?.(player.id, modifierId) ?? false;
-      ack(ok ? { ok: true } : { ok: false, error: 'Already voted or active fighter' });
-    });
-
-    on('player:party_action', PlayerPartyActionSchema, ({ roomCode, kind, value, targetId, seq }, ack) => {
-      const room = roomManager.getRoom(roomCode);
-      if (!room || room.phase !== 'playing' || room.console.paused || room.console.launchingGameId) {
-        return ack({ ok: false, error: 'Match is paused or not live' });
-      }
-      const player = room.players.getPlayerBySocket(socket.id);
-      if (!player || !player.seated) return ack({ ok: false, error: 'Player is not in an active seat' });
-      const ok = room.simulation.handlePartyAction?.(player.id, { kind, value, targetId, seq }) ?? false;
-      if (ok) {
-        emitHostSnapshot(room);
-        emitControllerHud(room);
-      }
-      ack(ok ? { ok: true } : { ok: false, error: 'Action unavailable right now' });
-    });
-
     on('player:leave', PlayerLeaveSchema, ({ roomCode }, ack) => {
       rtcManager.closePeer(socket.id);
       const room = roomManager.getRoom(roomCode);
@@ -1109,7 +1053,7 @@ export async function createGameServer(
 
   const sweepSeats = (now: number) => {
     for (const room of roomManager.listRooms()) {
-      const inPlay = room.party?.active ? room.party.inPlay : room.phase === 'playing';
+      const inPlay = room.phase === 'playing';
       const graceMs = inPlay ? SEAT_GRACE_IN_PLAY_MS : SEAT_GRACE_IDLE_MS;
       for (const player of room.players.unseatDisconnected(graceMs, now)) {
         logger.log('PLAYER_UNSEATED', `${player.name} timed out of ${room.roomCode}`, {
@@ -1136,7 +1080,6 @@ export async function createGameServer(
 
   const getDesiredIntervalMs = (): number => {
     for (const room of roomManager.listRooms()) {
-      if (room.party?.needsFastTick) return 1000 / 60;
       if (room.phase === 'playing' && getGameDefinition(room.gameId).tickRate >= 60) {
         return 1000 / 60;
       }
@@ -1170,7 +1113,6 @@ export async function createGameServer(
     }
 
     for (const room of roomManager.listRooms()) {
-      room.party?.advance(nowPerf);
       if (room.phase !== 'playing') continue;
       if (room.console.launchingGameId) {
         if (roomManager.completeBootSplash(room, nowWall)) {
@@ -1216,113 +1158,11 @@ export async function createGameServer(
       }
 
       io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
-      if (room.simulation.getTick() % 8 === 0 || stepRes.combatChanged || stepRes.matchEnded) {
-        emitControllerHud(room);
-      }
     }
 
     lastTickTime = nowPerf;
     scheduleNextTick();
   };
-
-  function emitControllerHud(room: ReturnType<typeof roomManager.getRoom>): void {
-    if (!room) return;
-    if (room.simulation.getPrivateControllerHud) {
-      for (const p of room.players.getAllInternal()) {
-        if (!p.connected || p.isBot) continue;
-        const sock = io.sockets.sockets.get(p.socketId);
-        if (!sock) continue;
-        const payload = room.simulation.getPrivateControllerHud(room.roomCode, p.id);
-        if (payload) {
-          sock.emit('controller:hud', {
-            roomCode: room.roomCode,
-            gameId: room.gameId,
-            ...payload,
-          });
-          const slots = ['main', 's1', 's2', 's3', 's4'] as const;
-          for (const slot of slots) {
-            const raidHero = payload.raid?.heroes.find((hero) => hero.playerId === p.id);
-            if (slot === 's3' && raidHero && raidHero.skillCooldownMs > 0) {
-              sock.emit('controller:ability-state', {
-                slot,
-                state: 'cooldown',
-                cooldownMs: raidHero.skillCooldownMs,
-                remainingMs: raidHero.skillCooldownMs,
-                pct: 0,
-              });
-            } else if (slot === 's4' && raidHero) {
-              const pct = Math.max(0, Math.min(1, raidHero.ultimateCharge));
-              sock.emit('controller:ability-state', {
-                slot,
-                state: pct >= 1 ? 'ready' : 'charging',
-                pct,
-                remainingMs: pct >= 1 ? 0 : undefined,
-              });
-            } else {
-              sock.emit('controller:ability-state', { slot, state: 'ready', pct: 1 });
-            }
-          }
-        }
-      }
-      return;
-    }
-
-    const snap = roomManager.toGameSnapshot(room);
-    if (!snap.kombat && !snap.smash && !snap.raid) return;
-    io.to(`room:${room.roomCode}:players`).emit('controller:hud', {
-      roomCode: room.roomCode,
-      gameId: room.gameId,
-      ...(snap.kombat
-        ? {
-            kombat: {
-              activePlayerIds: snap.kombat.fighters.map((f) => f.playerId),
-              queuePlayerIds: snap.kombat.queuePlayerIds,
-              fighters: snap.kombat.fighters.map((f) => ({
-                playerId: f.playerId,
-                hp: f.hp,
-                maxHp: f.maxHp,
-                meter: f.meter,
-                roundsWon: f.roundsWon,
-              })),
-              finishHim: {
-                active: snap.kombat.finishHim.active,
-                winnerId: snap.kombat.finishHim.winnerId,
-                sequence: snap.kombat.finishHim.sequence,
-                progress: snap.kombat.finishHim.progress,
-                remainingMs: snap.kombat.finishHim.remainingMs,
-              },
-            },
-          }
-        : {}),
-      ...(snap.smash
-        ? {
-            smash: {
-              fighters: snap.smash.fighters.map((f) => ({
-                playerId: f.playerId,
-                damagePct: f.damagePct,
-                stocks: f.stocks,
-              })),
-            },
-          }
-        : {}),
-      ...(snap.raid
-        ? {
-            raid: {
-              bossPlayerId: snap.raid.boss.controlledByPlayerId,
-              heroes: snap.raid.heroes.map((h) => ({
-                playerId: h.playerId,
-                hp: h.hp,
-                maxHp: h.maxHp,
-                downed: h.downed,
-                reviveProgress: h.reviveProgress,
-                skillCooldownMs: h.skillCooldownMs,
-                ultimateCharge: h.ultimateCharge,
-              })),
-            },
-          }
-        : {}),
-    });
-  }
 
   scheduleNextTick();
 
@@ -1345,6 +1185,7 @@ export async function createGameServer(
     certBundle,
     host,
     roomManager,
+    sessionManager,
     logger,
     close: async () => {
       closed = true;

@@ -115,13 +115,16 @@ describe('Multiplayer Socket.IO server integration', () => {
     const roomCode = created.room.roomCode;
     const hostToken = created.hostToken;
     expect(roomCode).toMatch(/^[A-Z0-9]{6}$/);
-    expect(created.room.joinUrl).toBe(`http://192.168.50.10:${server.port}/join/${roomCode}`);
+    const joinUrl = new URL(created.room.joinUrl!);
+    expect(joinUrl.protocol).toBe('http:');
+    expect(joinUrl.host).toBe(`192.168.50.10:${server.port}`);
+    expect(joinUrl.pathname).toBe(`/join/${roomCode}`);
 
     // Decode QR code to verify it points to the reachable LAN URL
     const base64 = created.room.qrDataUrl!.replace('data:image/png;base64,', '');
     const png = PNG.sync.read(Buffer.from(base64, 'base64'));
     const decoded = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
-    expect(decoded?.data).toBe(`http://192.168.50.10:${server.port}/join/${roomCode}`);
+    expect(decoded?.data).toBe(created.room.joinUrl);
 
     // Connect two players
     const p1Socket = await connectSocket(baseUrl);
@@ -297,8 +300,9 @@ describe('Multiplayer Socket.IO server integration', () => {
       hostSock.emit('host:create_room', {}, resolve)
     );
     expect(created.ok).toBe(true);
-    expect(created.room.joinUrl).toBe(
-      `http://192.168.50.10:${second.port}/join/${created.room.roomCode}`
-    );
+    const fallbackJoinUrl = new URL(created.room.joinUrl);
+    expect(fallbackJoinUrl.protocol).toBe('http:');
+    expect(fallbackJoinUrl.host).toBe(`192.168.50.10:${second.port}`);
+    expect(fallbackJoinUrl.pathname).toBe(`/join/${created.room.roomCode}`);
   });
 });

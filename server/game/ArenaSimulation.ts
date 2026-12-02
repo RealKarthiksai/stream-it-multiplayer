@@ -8,14 +8,19 @@ import {
   PLAYER_SPEED,
   type ArenaObstacle,
   type GameId,
-  type MapId,
   type ProjectilePublicState,
   type RoomPhase,
-  type WeaponDef,
-  type WeaponId,
 } from '../../shared/types/index.js';
 import type { PlayerActionKind } from '../../shared/events/index.js';
-import { getArenaObstaclesForMap, getModeRules, type GameModeRules, getWeaponDef } from '../../shared/game/layouts.js';
+import {
+  getArenaObstaclesForMap,
+  getModeRules,
+  getWeaponDef,
+  type GameModeRules,
+  type MapId,
+  type WeaponDef,
+  type WeaponId,
+} from '../../shared/game/layouts.js';
 import { getSpawnPoint } from '../../shared/game/spawns.js';
 import type { InternalPlayer, PlayerRegistry } from '../players/PlayerRegistry.js';
 import {
@@ -33,7 +38,6 @@ import {
 
 export { getSpawnPoint };
 export type { SimulationStepResult };
-export type { RoundResult };
 
 interface InternalProjectile extends ProjectilePublicState {
   ttlMs: number;
@@ -294,68 +298,6 @@ export class ArenaSimulation implements GameSimulation {
     return false;
   }
 
-  triggerAction(playerId: string, action: PlayerActionKind, seq: number): boolean {
-    const player = this.registry.getInternalById(playerId);
-    if (!player || !player.connected || !player.alive) return false;
-    if (seq <= player.lastActionSeq) return false;
-    player.lastActionSeq = seq;
-
-    const rules = getModeRules(this.gameId);
-
-    if (action === 'fire' || action === 'attack') {
-      if (player.fireCooldownMs > 0 || player.ammo <= 0) return false;
-      player.ammo -= 1;
-      player.fireCooldownMs = rules.fireCooldownMs;
-
-      const cos = Math.cos(player.angle);
-      const sin = Math.sin(player.angle);
-      const spawnDist = PLAYER_RADIUS + rules.projectileRadius + 4;
-
-      const proj: InternalProjectile = {
-        id: crypto.randomUUID(),
-        ownerId: player.id,
-        colorHex: player.colorHex,
-        x: player.x + cos * spawnDist,
-        y: player.y + sin * spawnDist,
-        vx: cos * rules.projectileSpeed,
-        vy: sin * rules.projectileSpeed,
-        radius: rules.projectileRadius,
-        bouncesLeft: rules.bounces,
-        initialBounces: rules.bounces,
-        ttlMs: rules.projectileTtlMs,
-        ageMs: 0,
-      };
-
-      for (const obs of this.obstacles) {
-        const axis = resolveCircleVsRect(proj, proj.radius, obs);
-        if (axis) {
-          if (proj.bouncesLeft <= 0) return true;
-          proj.bouncesLeft -= 1;
-          if (axis === 'x') proj.vx = -proj.vx;
-          else proj.vy = -proj.vy;
-        }
-      }
-
-      this.projectiles.push(proj);
-      return true;
-    }
-
-    if (action === 'dash') {
-      if (player.dashCooldownMs > 0) return false;
-      const moveMag = Math.hypot(player.inputDx, player.inputDy);
-      const dirX = moveMag > 0.15 ? player.inputDx / moveMag : Math.cos(player.angle);
-      const dirY = moveMag > 0.15 ? player.inputDy / moveMag : Math.sin(player.angle);
-      player.dashDirX = dirX;
-      player.dashDirY = dirY;
-      player.dashActiveMs = rules.dashDurationMs;
-      player.dashCooldownMs = rules.dashCooldownMs;
-      player.invulnMs = Math.max(player.invulnMs, 140);
-      return true;
-    }
-
-    return false;
-  }
-
   resetPlayerPositions(): void {
     const maxPlayers = this.registry.getMaxPlayers();
     this.registry.resetCombatState(this.gameId);
@@ -379,31 +321,7 @@ export class ArenaSimulation implements GameSimulation {
     }
   }
 
-  private eliminatePlayer(target: InternalPlayer, attackerId: string | null): boolean {
-    const rules = getModeRules(this.gameId);
-    target.hp = 0;
-    target.alive = false;
-    target.respawnMs = rules.respawnDelayMs;
-    target.deaths += 1;
-    target.vx = 0;
-    target.vy = 0;
-    target.dashActiveMs = 0;
-
-    if (attackerId && attackerId !== target.id) {
-      const attacker = this.registry.getInternalById(attackerId);
-      if (attacker) {
-        attacker.score += 1;
-        if (attacker.score >= rules.scoreLimit && !this.winnerId) {
-          this.winnerId = attacker.id;
-          this.winnerName = attacker.name;
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  private awardRoundWin(winnerId: string): boolean {
+  private awardRoundWin(winnerId: string | null): boolean {
     if (!winnerId) return false;
     const current = this.roundWins.get(winnerId) ?? 0;
     this.roundWins.set(winnerId, current + 1);

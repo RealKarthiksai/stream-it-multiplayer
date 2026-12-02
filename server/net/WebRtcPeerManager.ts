@@ -3,6 +3,7 @@ import {
   RTCPeerConnection,
   RTCSessionDescription,
   type RTCDataChannel,
+  type RTCIceServer,
 } from 'werift';
 import type { RtcIceCandidateInit } from '../../shared/events/index.js';
 import { decodeFrame, type InputFrame } from '../../shared/library/inputFrame.js';

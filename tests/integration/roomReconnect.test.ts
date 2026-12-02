@@ -3,7 +3,7 @@ import { PlayerRegistry } from '../../server/players/PlayerRegistry.js';
 
 describe('room reconnect behavior', () => {
   it('restores the same player by reconnect token after disconnect', () => {
-    const players = new PlayerRegistry(4, 'hyper-blitz');
+    const players = new PlayerRegistry(4, 'mega-arena');
     const joined = players.joinPlayer({ socketId: 'socket-1', name: 'Alice' });
     expect(joined.ok).toBe(true);
     if (!joined.ok) return;

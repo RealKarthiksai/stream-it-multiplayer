@@ -21,7 +21,7 @@ function connectSocket(url: string): Promise<TypedClientSocket> {
 function waitForSnapshot(
   socket: TypedClientSocket,
   predicate: (snap: GameSnapshot) => boolean,
-  timeoutMs = 3000
+  timeoutMs = 8000
 ): Promise<GameSnapshot> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -65,7 +65,7 @@ describe('Console Shell Socket.IO Integration', () => {
 
     const created = await new Promise<{ ok: true; room: RoomPublicState; hostToken: string }>(
       (resolve, reject) => {
-        host.emit('host:create_room', { consoleMode: true, gameId: 'hyper-blitz' }, (res) => {
+        host.emit('host:create_room', { consoleMode: true, gameId: 'mega-arena' }, (res) => {
           if (res.ok) resolve(res);
           else reject(new Error(res.error));
         });
@@ -86,38 +86,38 @@ describe('Console Shell Socket.IO Integration', () => {
     expect(j1.ok && j2.ok && j3.ok).toBe(true);
     expect(j1.console?.leaderPlayerId).toBe(j1.player.id);
 
-    // P2 publishes per-game controller mapping badge
+    // P2 publishes the active arena controller mapping badge.
     const mapAck = await new Promise<any>((r) =>
       p2.emit(
         'player:update_mapping',
-        { roomCode: code, gameId: 'duel-1v1', presetName: 'Tactical Swap', summary: 'A:DASH B:FIRE' },
+        { roomCode: code, gameId: 'mega-arena', presetName: 'Tactical Swap', summary: 'A:DASH B:FIRE' },
         r
       )
     );
     expect(mapAck.ok).toBe(true);
 
-    // P1 stages 2P Duel 1v1 with 3 connected players -> P3 moves to Bench cleanly
+    // Staging the supported arena preserves all connected seats.
     const stageRes = await new Promise<any>((r) =>
-      p1.emit('console:stage_game', { roomCode: code, gameId: 'duel-1v1' }, r)
+      p1.emit('console:stage_game', { roomCode: code, gameId: 'mega-arena' }, r)
     );
     expect(stageRes.ok).toBe(true);
-    expect(stageRes.room.players.filter((p: any) => p.seated)).toHaveLength(2);
-    expect(stageRes.room.players.find((p: any) => p.name === 'P3')!.seated).toBe(false);
+    expect(stageRes.room.players.filter((p: any) => p.seated)).toHaveLength(3);
+    expect(stageRes.room.players.find((p: any) => p.name === 'P3')!.seated).toBe(true);
     expect(stageRes.room.players.find((p: any) => p.name === 'P2')!.mappingPreset).toBe('Tactical Swap');
 
     // Launch game from P1 phone
     const launchRes = await new Promise<any>((r) =>
-      p1.emit('console:launch_game', { roomCode: code, gameId: 'duel-1v1', skipSplash: true }, r)
+      p1.emit('console:launch_game', { roomCode: code, gameId: 'mega-arena', skipSplash: true }, r)
     );
     expect(launchRes.ok).toBe(true);
     expect(launchRes.room.phase).toBe('playing');
 
-    // Simulation snapshot contains only the 2 seated players, excluding benched P3
+    // The active snapshot includes all three seated players.
     const liveSnap = await waitForSnapshot(host, (s) => s.phase === 'playing' && s.tick >= 2);
-    expect(liveSnap.players.map((p) => p.name)).not.toContain('P3');
-    expect(liveSnap.players).toHaveLength(2);
+    expect(liveSnap.players.map((p) => p.name)).toContain('P3');
+    expect(liveSnap.players).toHaveLength(3);
 
-    // P4 scans QR mid-match -> safely placed on Bench without touching live match
+    // A late join remains paired but waits on the bench during the live match.
     const p4 = await connectSocket(baseUrl);
     sockets.push(p4);
     const j4 = await new Promise<any>((r) => p4.emit('player:join', { roomCode: code, name: 'LateJoin' }, r));

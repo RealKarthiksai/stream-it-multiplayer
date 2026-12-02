@@ -1,6 +1,4 @@
 import type {
-  BlitzColorId,
-  BlitzMiniKind,
   ConsoleCategory,
   ConsoleScreen,
   ConsoleState,
@@ -13,11 +11,8 @@ import type {
   RemotePolicy,
   RoomPhase,
   RoomPublicState,
-  TableCardRole,
-  TableClaimAction,
   TransportProtocol,
 } from '../types/index.js';
-import type { CrowdModifierId } from '../game/rosters.js';
 import type { HapticCue } from '../haptics.js';
 
 export type HostRoomResponse =
@@ -61,101 +56,15 @@ export interface ControllerAbilityStatePayload {
   label?: string;
 }
 
-export interface ControllerHudPayload {
-  roomCode: string;
-  gameId: GameId;
-  kombat?: {
-    activePlayerIds: string[];
-    queuePlayerIds: string[];
-    fighters: Array<{ playerId: string; hp: number; maxHp: number; meter: number; roundsWon: number }>;
-    finishHim: {
-      active: boolean;
-      winnerId: string | null;
-      sequence: Array<'LEFT' | 'RIGHT' | 'UP' | 'DOWN' | 'FATAL'>;
-      progress: number;
-      remainingMs: number;
-    };
-  };
-  smash?: {
-    fighters: Array<{ playerId: string; damagePct: number; stocks: number }>;
-  };
-  raid?: {
-    bossPlayerId: string | null;
-    heroes: Array<{
-      playerId: string;
-      hp: number;
-      maxHp: number;
-      downed: boolean;
-      reviveProgress: number;
-      skillCooldownMs: number;
-      ultimateCharge: number;
-    }>;
-  };
-  blitz?: {
-    round: number;
-    totalRounds: number;
-    miniKind: BlitzMiniKind;
-    phase: 'intro' | 'active' | 'reveal';
-    timeLeftSec: number;
-    promptBanner: string;
-    quickDrawGo: boolean;
-    redLightState: 'green' | 'warning' | 'red';
-    colorTrapAskInk: boolean;
-    myScore: number;
-    myStatus: string;
-    myEliminated: boolean;
-    secretBombColor: BlitzColorId | null;
-  };
-  table?: {
-    phase: 'action' | 'challenge' | 'resolved';
-    turnPlayerId: string | null;
-    turnPlayerName: string | null;
-    timeLeftSec: number;
-    myCash: number;
-    myAlive: boolean;
-    myCards: TableCardRole[];
-    bannerText: string;
-    pendingClaim: {
-      actorId: string;
-      actorName: string;
-      actionKind: TableClaimAction;
-      claimedRole: TableCardRole | null;
-      targetId: string | null;
-      targetName: string | null;
-    } | null;
-    hasPassed: boolean;
-    opponents: Array<{ playerId: string; name: string; cash: number; cardsLeft: number; alive: boolean }>;
-  };
-  mole?: {
-    phase: 'roam' | 'meeting' | 'results';
-    timeLeftSec: number;
-    myRole: 'CREW' | 'MOLE';
-    myAlive: boolean;
-    myTasksDone: number;
-    nearStationId: string | null;
-    nearStationLabel: string | null;
-    nearTargetId: string | null;
-    nearBodyId: string | null;
-    killCooldownSec: number;
-    sabotageCooldownSec: number;
-    taskProgress: number;
-    taskGoal: number;
-    bannerText: string;
-    candidates: Array<{ playerId: string; name: string; colorHex: string; alive: boolean }>;
-    myVoted: boolean;
-  };
-}
-
 export interface RtcIceCandidateInit {
   candidate: string;
   sdpMid?: string | null;
   sdpMLineIndex?: number | null;
 }
 
-export interface ServerToClientEvents extends PartyServerToClientEvents {
+export interface ServerToClientEvents {
   'room:updated': (room: RoomPublicState) => void;
   'game:state': (snapshot: GameSnapshot) => void;
-  'controller:hud': (hud: ControllerHudPayload) => void;
   'controller:ability-state': (payload: ControllerAbilityStatePayload) => void;
   /** To one player's socket only; never broadcast. */
   'controller:haptic': (payload: { cues: HapticCue[] }) => void;
@@ -187,20 +96,6 @@ export type PlayerActionKind =
   | 'fatality_down'
   | 'fatality_exec';
 
-export type PartyActionKind =
-  | 'blitz_tap'
-  | 'blitz_hold_start'
-  | 'blitz_hold_end'
-  | 'blitz_choice'
-  | 'table_claim'
-  | 'table_challenge'
-  | 'table_pass'
-  | 'mole_task_complete'
-  | 'mole_strike'
-  | 'mole_sabotage'
-  | 'mole_report'
-  | 'mole_vote';
-
 export type ConsoleNavDirection = 'left' | 'right' | 'up' | 'down' | 'confirm' | 'back';
 
 export type PlayerSlotActionKind =
@@ -211,7 +106,7 @@ export type PlayerSlotActionKind =
   | 'add_bot_slot'
   | 'remove_slot';
 
-export interface ClientToServerEvents extends PartyClientToServerEvents {
+export interface ClientToServerEvents {
   'host:create_room': (
     payload: {
       preferredIp?: string;
@@ -343,20 +238,6 @@ export interface ClientToServerEvents extends PartyClientToServerEvents {
   }) => void;
   'player:select_loadout': (
     payload: { roomCode: string; loadoutId: string },
-    callback?: (res: BasicAckResponse) => void
-  ) => void;
-  'player:crowd_vote': (
-    payload: { roomCode: string; modifierId: CrowdModifierId },
-    callback?: (res: BasicAckResponse) => void
-  ) => void;
-  'player:party_action': (
-    payload: {
-      roomCode: string;
-      kind: PartyActionKind;
-      value?: string;
-      targetId?: string;
-      seq: number;
-    },
     callback?: (res: BasicAckResponse) => void
   ) => void;
   'player:leave': (

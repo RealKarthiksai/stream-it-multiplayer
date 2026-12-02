@@ -70,14 +70,8 @@ export type JoinPlayerResult =
     };
 
 function defaultLoadoutForGame(gameId: GameId, slotIndex: number): string {
-  if (gameId === 'vice-kombat') {
-    const fighters = ['vex', 'kai', 'titan', 'nyx'] as const;
-    return fighters[slotIndex % fighters.length]!;
-  }
-  if (gameId === 'syndicate-raid') {
-    const classes = ['vanguard', 'striker', 'medic', 'engineer'] as const;
-    return classes[slotIndex % classes.length]!;
-  }
+  void gameId;
+  void slotIndex;
   return 'default';
 }
 

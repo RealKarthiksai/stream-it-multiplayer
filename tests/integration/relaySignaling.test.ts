@@ -21,7 +21,7 @@ describe('relay signaling integration', () => {
     const handler = relaySignalingHandler(registry);
     const created = handler({ type: 'create', maxPlayers: 4 });
     expect(created.ok).toBe(true);
-    if (!created.ok) return;
+    if (!created.ok || !created.room) return;
     expect(handler({ type: 'join', roomCode: created.room.roomCode }).ok).toBe(true);
   });
 

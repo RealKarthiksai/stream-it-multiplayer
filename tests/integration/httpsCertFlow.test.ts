@@ -116,7 +116,10 @@ describe('HTTPS Self-Signed CA Cert & Secure Context Flow', () => {
     const roomCode = created.room.roomCode;
     const hostToken = created.hostToken;
     expect(created.room.protocol).toBe('https');
-    expect(created.room.joinUrl).toBe(`https://192.168.50.10:${server.httpsPort}/join/${roomCode}`);
+    const joinUrl = new URL(created.room.joinUrl!);
+    expect(joinUrl.protocol).toBe('https:');
+    expect(joinUrl.host).toBe(`192.168.50.10:${server.httpsPort}`);
+    expect(joinUrl.pathname).toBe(`/join/${roomCode}`);
     expect(created.room.trustUrl).toBe(
       `http://192.168.50.10:${server.port}/trust?room=${roomCode}`
     );
@@ -129,7 +132,10 @@ describe('HTTPS Self-Signed CA Cert & Secure Context Flow', () => {
         (res) => (res.ok ? resolve(res) : reject(new Error(res.error)))
       );
     });
-    expect(httpSwitch.room.joinUrl).toBe(`http://192.168.50.10:${server.port}/join/${roomCode}`);
+    const httpJoinUrl = new URL(httpSwitch.room.joinUrl!);
+    expect(httpJoinUrl.protocol).toBe('http:');
+    expect(httpJoinUrl.host).toBe(`192.168.50.10:${server.port}`);
+    expect(httpJoinUrl.pathname).toBe(`/join/${roomCode}`);
 
     const httpsSwitch = await new Promise<{ ok: true; room: RoomPublicState }>((resolve, reject) => {
       hostSocket.emit(
@@ -138,9 +144,10 @@ describe('HTTPS Self-Signed CA Cert & Secure Context Flow', () => {
         (res) => (res.ok ? resolve(res) : reject(new Error(res.error)))
       );
     });
-    expect(httpsSwitch.room.joinUrl).toBe(
-      `https://192.168.50.10:${server.httpsPort}/join/${roomCode}`
-    );
+    const httpsJoinUrl = new URL(httpsSwitch.room.joinUrl!);
+    expect(httpsJoinUrl.protocol).toBe('https:');
+    expect(httpsJoinUrl.host).toBe(`192.168.50.10:${server.httpsPort}`);
+    expect(httpsJoinUrl.pathname).toBe(`/join/${roomCode}`);
 
     // Switching IP updates leaf SAN certificate live via setSecureContext
     await new Promise<void>((resolve, reject) => {

@@ -1,6 +1,6 @@
-/* POCKET ERA tokens are canonical and shared at ../../shared/design/pocket-era.css */
+/* POCKET ERA tokens are canonical and shared at ../shared/design/pocket-era.css */
 
-@import '../../shared/design/pocket-era.css';
+@import '../shared/design/pocket-era.css';
 
 .pa-glass-panel {
   background: var(--surface-glass);

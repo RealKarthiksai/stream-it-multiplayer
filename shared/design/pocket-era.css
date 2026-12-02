@@ -1,0 +1,36 @@
+:root {
+  --pocket-shell: #090c14;
+  --pocket-screen: #0d111d;
+  --pocket-paper: rgba(25, 30, 43, 0.84);
+  --pocket-ink: #f7f3e8;
+  --pocket-muted: #a7adbb;
+  --pocket-line: rgba(255, 255, 255, 0.14);
+  --pocket-red: #ff5c35;
+  --pocket-blue: #22d3ee;
+  --pocket-mint: #6dba9e;
+  --pocket-yellow: #f1cb68;
+  --pocket-lavender: #a89cff;
+  --pocket-online: #53d89a;
+  --pocket-warning: #ffb84d;
+  --pocket-focus: #8bd8ff;
+  --pocket-motion-fast: 150ms;
+  --pocket-motion-normal: 240ms;
+  --pocket-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --pocket-font-ui: 'Nunito Sans', sans-serif;
+  --pocket-font-mono: 'JetBrains Mono', monospace;
+  --pocket-font-pixel: 'Silkscreen', monospace;
+  --surface-glass: var(--pocket-paper);
+  --border-subtle: var(--pocket-line);
+  --ceramic: #f6f2e8;
+  --ceramic-ink: #222b31;
+  --tangerine: var(--pocket-red);
+  --ivory: var(--pocket-ink);
+  --emerald: var(--pocket-mint);
+  --indigo: var(--pocket-lavender);
+  --aqua: var(--pocket-blue);
+  --crimson: #e85d75;
+  --gold: var(--pocket-yellow);
+  --mist: #c9d4df;
+  --sand: #d7c7a6;
+  --money: #74d6a0;
+}

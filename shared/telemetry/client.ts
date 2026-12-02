@@ -144,7 +144,7 @@ export function recordTelemetry(input: TelemetryEventInput, sharedSessionId?: st
     // Do not disrupt gameplay when local telemetry storage is unavailable.
   }
 
-  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+  if ('window' in globalThis && typeof fetch === 'function') {
     void fetch('/api/telemetry', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

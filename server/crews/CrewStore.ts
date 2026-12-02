@@ -18,10 +18,18 @@ export interface CrewRecord extends RoomRecord {
   pairwiseRecords: Record<string, Record<string, number>>;
 }
 
+export type CrewCreateInput = Pick<CrewRecord, 'recurringRoomLink'> &
+  Partial<
+    Pick<
+      CrewRecord,
+      'crewId' | 'roomCode' | 'lastActivityAt' | 'guests' | 'stats' | 'streak' | 'titles' | 'pairwiseRecords'
+    >
+  >;
+
 export class CrewStore {
   constructor(private readonly rooms: RoomStore) {}
 
-  create(crew: Omit<CrewRecord, 'crewId' | 'roomCode' | 'lastActivityAt'> & Partial<Pick<CrewRecord, 'crewId' | 'roomCode' | 'lastActivityAt'>>, now = Date.now()): CrewRecord {
+  create(crew: CrewCreateInput, now = Date.now()): CrewRecord {
     const crewId = crew.crewId ?? crew.roomCode ?? `crew-${now}-${Math.random().toString(36).slice(2, 8)}`;
     const record: CrewRecord = {
       ...crew,
@@ -44,7 +52,7 @@ export class CrewStore {
     return record ? (record as unknown as CrewRecord) : null;
   }
 
-  createCrew(crew: Parameters<CrewStore['create']>[0], now?: number): CrewRecord {
+  createCrew(crew: CrewCreateInput, now?: number): CrewRecord {
     return this.create(crew, now);
   }
 
@@ -75,7 +83,12 @@ export class CrewStore {
     return this.update(crewId, { guests, lastActivityAt: Date.now() });
   }
 
-  recordMatch(crewId: string, pairwiseResults: Record<string, number>, streak: number, titles: string[] = []): CrewRecord | null {
+  recordMatch(
+    crewId: string,
+    pairwiseResults: Record<string, Record<string, number>>,
+    streak: number,
+    titles: string[] = []
+  ): CrewRecord | null {
     const crew = this.get(crewId);
     if (!crew) return null;
     return this.update(crewId, {

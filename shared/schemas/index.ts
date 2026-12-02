@@ -6,19 +6,7 @@ function sanitizeControlChars(value: string): string {
   return value.replace(/[\u0000-\u001F\u007F]/g, '').trim();
 }
 
-export const GameIdSchema = z.enum([
-  'hyper-blitz',
-  'vice-table',
-  'syndicate-mole',
-  'vice-kombat',
-  'rooftop-smash',
-  'syndicate-raid',
-  'pc-gamepad',
-  'duel-1v1',
-  'quad-clash',
-  'octo-scramble',
-  'mega-arena',
-]);
+export const GameIdSchema = z.enum(['mega-arena']);
 
 export const RoomCodeSchema = z
   .string()
@@ -121,32 +109,6 @@ export const PlayerPadStateSchema = z.object({
 export const PlayerSelectLoadoutSchema = z.object({
   roomCode: RoomCodeSchema,
   loadoutId: z.string().trim().min(1).max(32),
-});
-
-export const PlayerCrowdVoteSchema = z.object({
-  roomCode: RoomCodeSchema,
-  modifierId: z.enum(['double-meter', 'low-gravity', 'meteor-drop', 'hyper-heal']),
-});
-
-export const PlayerPartyActionSchema = z.object({
-  roomCode: RoomCodeSchema,
-  kind: z.enum([
-    'blitz_tap',
-    'blitz_hold_start',
-    'blitz_hold_end',
-    'blitz_choice',
-    'table_claim',
-    'table_challenge',
-    'table_pass',
-    'mole_task_complete',
-    'mole_strike',
-    'mole_sabotage',
-    'mole_report',
-    'mole_vote',
-  ]),
-  value: z.string().trim().max(40).optional(),
-  targetId: z.string().trim().max(64).optional(),
-  seq: z.number().int().min(0),
 });
 
 export const PlayerLeaveSchema = z.object({

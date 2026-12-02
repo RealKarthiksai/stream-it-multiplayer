@@ -32,36 +32,6 @@ const GAME_ACTION_PATTERNS: Partial<Record<ControllerProfile, Record<string, rea
     fire: [11],
     dash: [14, 16, 10],
   },
-  'kombat-fighter': {
-    attack: [9],
-    heavy: [24, 14, 28],
-    special: [16, 18, 22],
-    throw: [18, 22, 18],
-    block: [12],
-    jump: [8],
-    super: [28, 20, 38, 18, 45],
-  },
-  'smash-brawler': {
-    jump: [8],
-    attack: [10],
-    heavy: [26, 16, 32],
-    special: [18, 14, 18],
-    block: [12],
-    dash: [12, 14, 10],
-  },
-  'boss-raid': {
-    attack: [12],
-    special: [20, 18, 26],
-    dash: [14, 14, 10],
-    super: [32, 22, 42, 20, 50],
-  },
-  'pro-gamepad': {
-    A: [12],
-    B: [12],
-    X: [12],
-    Y: [12],
-    dpad: [7],
-  },
 };
 
 function scalePattern(pattern: readonly number[]): number[] {
