@@ -11,7 +11,7 @@ export const BUTTON_NAMES = [
 ] as const;
 export type ButtonName = (typeof BUTTON_NAMES)[number];
 
-/** Bit index of each button in the u16 mask; names match scripts/vigem_bridge.py. */
+/** Bit index of each button in the u16 mask; names match the quarantined ViGEm bridge. */
 export const BUTTON_BITS = Object.fromEntries(
   BUTTON_NAMES.map((name, bit) => [name, bit]),
 ) as Readonly<Record<ButtonName, number>>;

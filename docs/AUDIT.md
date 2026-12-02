@@ -54,7 +54,7 @@ but the deletions are uncommitted and must not be treated as final cleanup until
 
 ### 2. External game manifest
 
-`games/manifest.json` contains 21 entries:
+`labs/external-games/games/manifest.json` contains 21 entries:
 
 - 8 entries with `integration_type: external-process`
 - 13 reference-only entries
@@ -67,24 +67,24 @@ marked as built. The 8 external-process entries are the implemented integration 
 
 ### 3. External launcher and process bridge
 
-The external launcher is wired into the default runtime, not merely quarantined:
+The external launcher was previously wired into the default runtime. Task 2 moved its
+manifest, scripts, process adapters, and native bridge into `labs/external-games/`.
+That directory is excluded from the default app and desktop package:
 
-- `server/app.ts` imports `GamepadBridgeSimulation` and `getBridgeCapabilitySummary`
-- `server/app.ts` constructs bridge simulations for PC/virtual-controller rooms
-- `server/rooms/RoomManager.ts` constructs simulations
-- `server/library/ExternalProcessAdapter.ts` spawns external processes
-- `server/library/KeyboardBridge.ts` launches `scripts/keyboard_bridge.py`
-- `server/library/processTree.ts` contains a PowerShell `Add-Type` Toolhelp implementation
-- `server/bridge/WindowsGamepadBridge.ts` chooses:
+- `server/app.ts` has no imports or event handlers for the external launcher
+- `labs/external-games/server/library/ExternalProcessAdapter.ts` spawns external processes
+- `labs/external-games/server/library/KeyboardBridge.ts` launches the quarantined keyboard bridge
+- `labs/external-games/server/library/processTree.ts` contains the PowerShell `Add-Type` Toolhelp implementation
+- `labs/external-games/server/bridge/WindowsGamepadBridge.ts` chooses:
   - ViGEmBus for Windows
   - uinput for Linux
   - monitor-only for macOS
-- `scripts/vigem_bridge.py`, `scripts/uinput_bridge.py`, and `scripts/keyboard_bridge.py`
+- `labs/external-games/scripts/vigem_bridge.py`, `uinput_bridge.py`, and `keyboard_bridge.py`
   provide runtime bridges
-- `electron/main.cjs` packages `scripts/` as extra resources
-- `games/manifest.json` and `shared/library/manifest.ts` feed the library
-- `apps/host/src/components/GamepadBridgeMonitor.tsx` exposes bridge status
-- `apps/controller/src/components/GamepadBridgePad.tsx` supplies a bridge controller
+- Electron no longer packages `scripts/` as extra resources
+- `labs/external-games/games/manifest.json` and `labs/external-games/shared/library/manifest.ts` feed the library
+- `labs/external-games/apps/host/components/GamepadBridgeMonitor.tsx` contains the unsupported bridge monitor
+- `labs/external-games/apps/controller/GamepadBridgePad.tsx` contains the unsupported bridge controller
 
 ViGEmBus is not present on this machine according to the repository's own planner memory,
 and no claim about upstream retirement was verified. The local code can select ViGEmBus,
@@ -116,7 +116,7 @@ is present in a particular network.
 There are legacy and current-looking control components in the controller:
 
 - `DualSensePad.tsx`
-- `GamepadBridgePad.tsx`
+- `labs/external-games/apps/controller/GamepadBridgePad.tsx` (quarantined)
 - `VirtualJoystick.tsx`
 - `controls/ControlsSurface.tsx`
 - `KombatPad.tsx`, `SmashPad.tsx`, `RaidPad.tsx`, `MolePad.tsx`, `TablePad.tsx`,

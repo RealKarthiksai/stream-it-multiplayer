@@ -1,4 +1,4 @@
-import type { GamepadBridgeSnapshotState } from '../../../../shared/types/index.js';
+import type { GamepadBridgeSnapshotState } from '../../../shared/types.js';
 
 interface GamepadBridgeMonitorProps {
   gamepad: GamepadBridgeSnapshotState | undefined;

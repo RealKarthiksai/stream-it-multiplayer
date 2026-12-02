@@ -32,10 +32,6 @@
       {
         "from": "dist/client",
         "to": "dist/client"
-      },
-      {
-        "from": "scripts",
-        "to": "scripts"
       }
     ],
     "win": {

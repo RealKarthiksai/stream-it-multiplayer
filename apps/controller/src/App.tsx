@@ -20,7 +20,6 @@ import type {
 } from '../../../shared/types/index.js';
 import { BlitzPad } from './components/BlitzPad.js';
 import { DualSensePad } from './components/DualSensePad.js';
-import { GamepadBridgePad } from './components/GamepadBridgePad.js';
 import { KombatPad } from './components/KombatPad.js';
 import { LobbyLoadoutPicker } from './components/LobbyLoadoutPicker.js';
 import { MobileSettingsModal } from './components/MobileSettingsModal.js';
@@ -1204,12 +1203,6 @@ export function App() {
           hud={controllerHud?.raid}
           onVectorChange={handleVectorChange}
           onAction={emitAction}
-        />
-      ) : profile === 'pro-gamepad' ? (
-        <GamepadBridgePad
-          accentColor={player.colorHex}
-          disabled={!socketConnected}
-          onPadStateChange={emitPadState}
         />
       ) : (
         <>

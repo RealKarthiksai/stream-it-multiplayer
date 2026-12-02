@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buttonMask, BUTTON_BITS } from '../../shared/library/inputFrame.js';
-import { applyMapping, parseMapping, shapeAxis } from '../../shared/library/mapping.js';
+import { buttonMask, BUTTON_BITS } from '../../../shared/library/inputFrame.js';
+import { applyMapping, parseMapping, shapeAxis } from '../shared/library/mapping.js';
 
 const frame = { lx: 0, ly: 0, rx: 0, ry: 0, buttons: 0 };
 

@@ -18,7 +18,6 @@ import type {
   TransportProtocol,
 } from '../types/index.js';
 import type { CrowdModifierId } from '../game/rosters.js';
-import type { LibraryState } from '../library/state.js';
 import type { HapticCue } from '../haptics.js';
 
 export type HostRoomResponse =
@@ -155,8 +154,6 @@ export interface RtcIceCandidateInit {
 
 export interface ServerToClientEvents extends PartyServerToClientEvents {
   'room:updated': (room: RoomPublicState) => void;
-  /** To the host of the room the library game runs in; idle with lastExit set = back to the shell. */
-  'library:state': (state: LibraryState) => void;
   'game:state': (snapshot: GameSnapshot) => void;
   'controller:hud': (hud: ControllerHudPayload) => void;
   'controller:ability-state': (payload: ControllerAbilityStatePayload) => void;
@@ -239,15 +236,6 @@ export interface ClientToServerEvents extends PartyClientToServerEvents {
   'host:select_game': (
     payload: { roomCode: string; hostToken: string; gameId: GameId; allowBench?: boolean },
     callback: (res: HostActionResponse) => void
-  ) => void;
-  /** Host computer only. Paths and arguments come from the host's games/local.json, never from here. */
-  'host:library_launch': (
-    payload: { roomCode: string; hostToken: string; libraryId: string },
-    callback: (res: BasicAckResponse) => void
-  ) => void;
-  'host:library_stop': (
-    payload: { roomCode: string; hostToken: string },
-    callback: (res: BasicAckResponse) => void
   ) => void;
   'console:navigate': (
     payload: { roomCode: string; dir: ConsoleNavDirection },

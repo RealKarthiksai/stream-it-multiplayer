@@ -5,4 +5,5 @@ logs/
 .env
 *.log
 games/local.json
+labs/external-games/games/local.json
 `n.worktrees/

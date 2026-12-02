@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseManifest } from '../../shared/library/manifest.js';
+import { parseManifest } from '../shared/library/manifest.js';
 
-const raw: unknown = JSON.parse(readFileSync(resolve(process.cwd(), 'games/manifest.json'), 'utf8'));
+const raw: unknown = JSON.parse(
+  readFileSync(resolve(process.cwd(), 'labs/external-games/games/manifest.json'), 'utf8')
+);
 
-describe('games/manifest.json', () => {
+describe('labs/external-games/games/manifest.json', () => {
   const manifest = parseManifest(raw);
 
   it('parses, with unique ids', () => {

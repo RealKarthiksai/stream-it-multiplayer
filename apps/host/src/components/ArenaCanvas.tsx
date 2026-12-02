@@ -13,7 +13,6 @@ import { MoleScene } from '../game/MoleScene.js';
 import { RaidScene } from '../game/RaidScene.js';
 import { SmashScene } from '../game/SmashScene.js';
 import { TableScene } from '../game/TableScene.js';
-import { GamepadBridgeMonitor } from './GamepadBridgeMonitor.js';
 
 interface ArenaCanvasProps {
   snapshot: GameSnapshot | null;
@@ -56,7 +55,6 @@ export function ArenaCanvas({ snapshot, modeKind }: ArenaCanvasProps) {
   const gameRef = useRef<Phaser.Game | null>(null);
 
   useEffect(() => {
-    if (effectiveMode === 'gamepad') return;
     if (!containerRef.current) return;
 
     const scene = createSceneForMode(effectiveMode);
@@ -85,14 +83,8 @@ export function ArenaCanvas({ snapshot, modeKind }: ArenaCanvasProps) {
   }, [effectiveMode]);
 
   useEffect(() => {
-    if (snapshot && sceneRef.current && effectiveMode !== 'gamepad') {
-      sceneRef.current.applySnapshot(snapshot);
-    }
+    if (snapshot && sceneRef.current) sceneRef.current.applySnapshot(snapshot);
   }, [snapshot, effectiveMode]);
-
-  if (effectiveMode === 'gamepad') {
-    return <GamepadBridgeMonitor gamepad={snapshot?.gamepad} />;
-  }
 
   return <div ref={containerRef} className="arena-mount" data-testid="phaser-arena" />;
 }

@@ -1,28 +1,31 @@
 # TASK: Integrate an open-source game library into Pulse Arena, with a phone haptics system and per-game optimization
 
+> Status: external-game code is retained for isolated research under `labs/external-games/`.
+> It is excluded from default runtime and desktop builds and is not supported as a product path.
+
 ## Context
 Pulse Arena is a local Wi-Fi party console. A laptop or big screen is the host display. Players' phone browsers are zero-install controllers. The stack is React/TypeScript for the host and controller apps, Socket.IO on port 3000 (50Hz input), Phaser 3 for the 35Hz arena modes, a Windows ViGEmBus/vgamepad bridge for external games, and a shared/ package for types and layouts.
 
 Goal: add a library of third-party open-source games, launched from a console-style shell, played with phone controllers on ONE shared screen (no permanent split-screen), with per-game controller layouts, haptics, and performance tuning.
 
 ## Ground rules
-- Verify before building. For every repo, clone it, confirm it builds, and record language, engine, license, last commit date, max players, input methods, and camera model in `games/manifest.json`. If a repo fails to build or is dead, mark it `reference-only` and continue. Do not stop.
-- Do not rewrite game logic unless a phase requires it. Prefer adapters over forks. If you must patch a game, keep patches as `.patch` files in `games/<id>/patches/`.
+- Verify before building. For every repo, clone it, confirm it builds, and record language, engine, license, last commit date, max players, input methods, and camera model in `labs/external-games/games/manifest.json`. If a repo fails to build or is dead, mark it `reference-only` and continue. Do not stop.
+- Do not rewrite game logic unless a phase requires it. Prefer adapters over forks. If you must patch a game, keep patches as `.patch` files in `labs/external-games/games/<id>/patches/`.
 - GPL/native games run as SEPARATE PROCESSES only. Never link them into the host bundle.
 - Make reasonable assumptions, list them at the end, and keep going. Ask nothing unless blocked.
 - Everything must work on plain LAN, with no internet.
 
 ## Phase 0: Audit and manifest
-Create `games/manifest.json` with one entry per game: `id, name, source_url, language, engine, license, integration_type, min_players, max_players, input_modes, camera_mode, controller_profile, haptic_profile, status`.
+Create `labs/external-games/games/manifest.json` with one entry per game: `id, name, source_url, language, engine, license, integration_type, min_players, max_players, input_modes, camera_mode, controller_profile, haptic_profile, status`.
 Classify each game into exactly one integration type:
 - `web-embedded`: runs in the host browser (iframe or canvas). Input injected via a virtual Gamepad API polyfill or synthetic key events.
 - `external-process`: native binary launched and supervised by the host service. Input via virtual gamepads (ViGEm on Windows, uinput on Linux) or per-player virtual keyboard clusters when the game has no gamepad support.
 - `reference-only`: not integrated. Studied for ideas, code, or netcode patterns.
 
 ## Phase 1: Game Integration Layer (shared/)
-Define a `GameAdapter` interface: `id, capabilities, launch(players), onInput(frame), onHaptic(playerId, eventId), setCamera?(state), teardown()`.
+Define a `GameAdapter` interface under `labs/external-games/shared/`: `id, capabilities, launch(players), onInput(frame), onHaptic(playerId, eventId), setCamera?(state), teardown()`.
 Define a unified input frame: `{ playerId, seq, t, axes: {lx, ly, rx, ry}, buttons: bitmask(16), gyro?: {x,y,z} }`. Pack it into a binary 12-byte payload.
-Build three adapters: `WebEmbeddedAdapter`, `ExternalProcessAdapter` (spawn, supervise, restart on crash, focus and fullscreen the window, kill on exit), and `VirtualPadAdapter` (ViGEm/uinput plus keyboard-cluster fallback with a per-game key map).
+Build three adapters under the lab directory: `WebEmbeddedAdapter`, `ExternalProcessAdapter` (spawn, supervise, restart on crash, focus and fullscreen the window, kill on exit), and `VirtualPadAdapter` (ViGEm/uinput plus keyboard-cluster fallback with a per-game key map).
 Add a per-game mapping profile (`games/<id>/mapping.json`): phone control, then virtual button or key, with deadzone and curve settings.
 
 ## Phase 2: Transport (low latency)
@@ -94,7 +97,7 @@ Build a launcher with a game library (cover art placeholders, player count filte
 - Each game: launch, 2+ players, pause, exit, and relaunch with no orphan processes.
 
 ## Deliverables
-1. `games/manifest.json` and an integration status table (working, partial, reference-only).
+1. `labs/external-games/games/manifest.json` and an integration status table (working, partial, reference-only).
 2. The adapters, controller profiles, and `HapticsService`.
 3. Per-game mapping and haptic JSON files.
 4. A `docs/INTEGRATION.md` explaining how to add a new game in under 30 minutes.

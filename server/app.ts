@@ -56,14 +56,6 @@ import {
   type TlsCertBundle,
 } from './networking/tlsCertManager.js';
 import { renderTrustSetupHtml } from './networking/trustPageHtml.js';
-import { getBridgeCapabilitySummary, normalizeBridgePlatform } from './bridge/WindowsGamepadBridge.js';
-import { GamepadBridgeSimulation, type GamepadSink } from './game/GamepadBridgeSimulation.js';
-import {
-  LibraryLaunchSchema,
-  LibraryService,
-  type HostAuth,
-  type LibraryServiceOptions,
-} from './library/LibraryService.js';
 import { SeqWidener } from './net/SeqWidener.js';
 import { WebRtcPeerManager } from './net/WebRtcPeerManager.js';
 import { registerPartyHandlers } from './party/partyHandlers.js';
@@ -110,25 +102,7 @@ export interface CreateGameServerOptions {
   /** Test-only: extra party games and a faster party clock. */
   extraPartyGames?: readonly AnyGameModule[];
   partyTimeScale?: number;
-  /** Test-only: library files, pads and keyboard dry run. */
-  library?: Partial<Pick<LibraryServiceOptions, 'resourcesDir' | 'localConfigPath' | 'createPads' | 'keyboardDryRun'>>;
 }
-
-const LIBRARY_RUNNING = { ok: false as const, error: 'Stop the library game first.' };
-const LIBRARY_LOCAL_ONLY = { ok: false as const, error: 'Open the host screen on this PC to launch games.' };
-
-/** Stands in for a pc-gamepad room's driver while a library game owns the virtual pads. */
-const parkedPads = (): GamepadSink => ({
-  start: () => undefined,
-  sendSlotState: () => undefined,
-  close: () => undefined,
-  getStatus: () => ({
-    driverStatus: 'monitor-only',
-    driverMessage: 'The controllers are in use by the library game.',
-    platform: normalizeBridgePlatform(process.platform),
-    backend: 'monitor-only',
-  }),
-});
 
 async function listenWithFallback(
   server: http.Server | https.Server,
@@ -332,7 +306,6 @@ export async function createGameServer(
       primaryIp: options.primaryIp ?? pickPrimaryLanIp(interfaces),
       activeRooms: roomManager.listRooms().length,
       packaged: process.env.PULSE_PACKAGED === '1',
-      bridge: getBridgeCapabilitySummary(),
     });
   });
 
@@ -500,42 +473,6 @@ export async function createGameServer(
 
   const rtcManager = new WebRtcPeerManager();
 
-  // A pc-gamepad room's own driver process is parked while a library game runs in that room, so a
-  // player never drives two virtual pads. It comes back when the game ends.
-  const parkedPadRooms = new Set<string>();
-  const parkRoomPads = (room: ManagedRoom) => {
-    if (!(room.simulation instanceof GamepadBridgeSimulation)) return;
-    room.simulation.close();
-    room.simulation = new GamepadBridgeSimulation(room.players, room.gameId, parkedPads());
-    parkedPadRooms.add(room.roomCode);
-  };
-  const restoreRoomPads = (roomCode: string) => {
-    if (!parkedPadRooms.delete(roomCode)) return;
-    const room = roomManager.getRoom(roomCode);
-    if (!room || !(room.simulation instanceof GamepadBridgeSimulation)) return;
-    room.simulation.close();
-    room.simulation = new GamepadBridgeSimulation(room.players, room.gameId);
-    // Otherwise the driver starts with the next match.
-    if (room.phase === 'playing') room.simulation.resetPlayerPositions();
-  };
-
-  /** Launching runs programs on this computer: only the host screen on this computer may do it. */
-  const isLibraryHost = ({ roomCode, hostToken, socketId }: HostAuth) =>
-    isLoopback(io.sockets.sockets.get(socketId)?.handshake.address) &&
-    roomManager.authorizeHost(roomCode, hostToken, socketId) !== null;
-  const library = new LibraryService({
-    resourcesDir,
-    localConfigPath: path.join(dataDir, 'games', 'local.json'),
-    ...options.library,
-    verifyHost: isLibraryHost,
-    onState: (state, roomCode) => {
-      if (state.phase === 'idle') restoreRoomPads(roomCode);
-      io.to(`room:${roomCode}:host`).emit('library:state', state);
-    },
-    onWarning: (message) => logger.log('LIBRARY_WARNING', message),
-  });
-  const libraryRunsIn = (roomCode: string) => library.getState().roomCode === roomCode;
-
   const emitRoomUpdated = (room: ManagedRoom) => {
     io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
     room.party?.syncRoster();
@@ -565,7 +502,6 @@ export async function createGameServer(
     activeMovementState.delete(playerId);
     lastLogTimeByRoom.delete(playerId);
     room.simulation.onPlayerGone?.(playerId);
-    library.playerGone(room.roomCode, playerId);
     roomManager.refreshLeader(room);
     emitRoomUpdated(room);
     if (room.phase === 'playing') emitHostSnapshot(room);
@@ -608,7 +544,6 @@ export async function createGameServer(
 
   /** Tells every phone, then empties the socket rooms. Call right before the room is deleted. */
   const announceRoomClosed = (room: ManagedRoom, reason: string) => {
-    void library.roomClosed(room.roomCode);
     const name = `room:${room.roomCode}`;
     io.to(name)
       .except(`${name}:host`)
@@ -729,8 +664,6 @@ export async function createGameServer(
 
     on('host:select_game', HostSelectGameSchema, (payload, ack) => {
       if (roomManager.getRoom(payload.roomCode)?.party?.active) return ack(PARTY_RUNNING);
-      // A new simulation would bring its own pads back next to the library game's.
-      if (libraryRunsIn(payload.roomCode)) return ack(LIBRARY_RUNNING);
       const res = roomManager.selectGame({ ...payload, hostSocketId: socket.id });
       if (!res.ok) return ack(res);
       logger.log(
@@ -740,30 +673,6 @@ export async function createGameServer(
       );
       ack(res);
       emitRoomUpdatedByCode(payload.roomCode);
-    });
-
-    on('host:library_launch', LibraryLaunchSchema, async (payload, ack) => {
-      const auth = { ...payload, socketId: socket.id };
-      const room = roomManager.getRoom(payload.roomCode);
-      if (room?.party?.active) return ack(PARTY_RUNNING);
-      // Checked before parking, so a refused request never touches the room's pads.
-      if (!room || !roomManager.authorizeHost(payload.roomCode, payload.hostToken, socket.id)) {
-        return ack({ ok: false, error: "Only this room's host can do that." });
-      }
-      if (!isLibraryHost(auth)) return ack(LIBRARY_LOCAL_ONLY);
-      if (library.getState().roomCode === null) parkRoomPads(room);
-      const players = room.players
-        .getActiveInternal()
-        .filter((p) => !p.isBot)
-        .map((p) => ({ playerId: p.id, slot: p.activeSlotIndex ?? p.slotIndex }));
-      const res = await library.launch(auth, payload.libraryId, players);
-      if (!res.ok && !libraryRunsIn(room.roomCode)) restoreRoomPads(room.roomCode);
-      logger.log('LIBRARY_LAUNCH', `Room ${room.roomCode} library ${payload.libraryId}`, res);
-      ack(res);
-    });
-
-    on('host:library_stop', HostRoomActionSchema, async (payload, ack) => {
-      ack(await library.stop({ ...payload, socketId: socket.id }));
     });
 
     on('host:add_bot', HostBotActionSchema, (payload, ack) => {
@@ -833,16 +742,13 @@ export async function createGameServer(
       if (res.ok) emitRoomUpdated(res.managed);
     });
 
-    // Each of these can rebuild the room's simulation, and with it a pad driver.
     on('console:stage_game', ConsoleStageGameSchema, ({ roomCode, gameId }, ack) => {
-      if (libraryRunsIn(roomCode)) return ack(LIBRARY_RUNNING);
       const res = roomManager.stageConsoleGame(roomCode, socket.id, gameId);
       ack(res);
       if (res.ok) emitRoomUpdated(res.managed);
     });
 
     on('console:launch_game', ConsoleLaunchGameSchema, ({ roomCode, gameId, skipSplash }, ack) => {
-      if (libraryRunsIn(roomCode)) return ack(LIBRARY_RUNNING);
       const res = roomManager.launchConsoleGame(roomCode, socket.id, { gameId, skipSplash });
       ack(res);
       if (res.ok) broadcastPhaseTransition(res.managed);
@@ -864,7 +770,6 @@ export async function createGameServer(
     });
 
     on('console:rematch', ConsoleRematchSchema, ({ roomCode }, ack) => {
-      if (libraryRunsIn(roomCode)) return ack(LIBRARY_RUNNING);
       const res = roomManager.rematchConsoleGame(roomCode, socket.id);
       ack(res);
       if (res.ok) broadcastPhaseTransition(res.managed);
@@ -926,7 +831,6 @@ export async function createGameServer(
       if (joinRes.replacedSocketId) detachFromRoom(joinRes.replacedSocketId, room.roomCode);
       if (joinRes.isReconnect) {
         room.simulation.onPlayerGone?.(joinRes.player.id);
-        library.playerGone(room.roomCode, joinRes.player.id);
       }
 
       roomManager.bindPlayerSocket(socket.id, room.roomCode);
@@ -1020,14 +924,6 @@ export async function createGameServer(
       const room = roomManager.getRoom(payload.roomCode);
       const player = room?.players.getPlayerBySocket(socket.id);
       if (!room || !player) return;
-      // Socket.IO, JSON packets and binary frames all end here; a library game takes them all.
-      if (libraryRunsIn(room.roomCode)) {
-        // Same ordering rule as the simulations; the stored seq is also the binary frames' floor.
-        if (payload.seq < player.lastInputSeq) return;
-        player.lastInputSeq = payload.seq;
-        library.handlePadState(room.roomCode, player.id, payload);
-        return;
-      }
       // A release sent while paused is never repeated, so dropping it would leave the pad held.
       const released =
         !payload.lx &&
@@ -1204,7 +1100,6 @@ export async function createGameServer(
         if (!disconnected) return;
         activeMovementState.set(disconnected.id, false);
         room.simulation.onPlayerGone?.(disconnected.id);
-        library.playerGone(room.roomCode, disconnected.id);
         roomManager.refreshLeader(room);
         logger.log(
           'PLAYER_DISCONNECTED',
@@ -1464,7 +1359,6 @@ export async function createGameServer(
     close: async () => {
       closed = true;
       rtcManager.closeAll();
-      await library.close();
       if (tickHandle) {
         clearTimeout(tickHandle);
         tickHandle = null;

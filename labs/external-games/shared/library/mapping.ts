@@ -1,8 +1,13 @@
 import { z } from 'zod';
-import { BUTTON_BITS, BUTTON_NAMES, isPressed, type InputFrame } from './inputFrame.js';
+import {
+  BUTTON_BITS,
+  BUTTON_NAMES,
+  isPressed,
+  type InputFrame,
+} from '../../../../shared/library/inputFrame.js';
 
 // Second mapping layer: input frame (after the phone remap in shared/game/mappings.ts)
-// -> virtual pad buttons/axes or keyboard keys. One file per game: games/<id>/mapping.json.
+// -> virtual pad buttons/axes or keyboard keys. One file per game: labs/external-games/games/<id>/mapping.json.
 
 export const AXIS_NAMES = ['lx', 'ly', 'rx', 'ry'] as const;
 export type AxisName = (typeof AXIS_NAMES)[number];

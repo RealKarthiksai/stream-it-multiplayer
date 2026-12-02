@@ -4,7 +4,7 @@ import type {
   CameraState,
   GameAdapter,
   LaunchPlayer,
-} from '../../../../shared/library/adapter.js';
+} from '../../shared/library/adapter.js';
 import type { InputFrame } from '../../../../shared/library/inputFrame.js';
 
 // Messages to the game:   library:launch {players} | library:input {playerId, frame}

@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
-import { triggerTactile } from '../utils/tactile.js';
-import { VirtualJoystick } from './VirtualJoystick.js';
+import { triggerTactile } from '../../../../apps/controller/src/utils/tactile.js';
+import { VirtualJoystick } from '../../../../apps/controller/src/components/VirtualJoystick.js';
 
 interface GamepadBridgePadProps {
   accentColor: string;

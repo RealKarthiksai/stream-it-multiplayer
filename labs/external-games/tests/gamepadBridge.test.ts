@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   WindowsGamepadBridge,
   getBridgeCapabilitySummary,
-} from '../../server/bridge/WindowsGamepadBridge.js';
+} from '../server/bridge/WindowsGamepadBridge.js';
 
 describe('Cross-platform gamepad bridge capabilities', () => {
   it('selects ViGEmBus on win32, uinput on linux, and monitor-only on darwin', () => {

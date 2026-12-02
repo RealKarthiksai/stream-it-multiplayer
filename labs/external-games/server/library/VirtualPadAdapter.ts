@@ -1,9 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { HapticEventId } from '../../shared/haptics.js';
+import type { HapticEventId } from '../../../../shared/haptics.js';
 import type { AdapterCapabilities, GameAdapter, LaunchPlayer } from '../../shared/library/adapter.js';
-import { BUTTON_NAMES, isPressed, type InputFrame } from '../../shared/library/inputFrame.js';
+import { BUTTON_NAMES, isPressed, type InputFrame } from '../../../../shared/library/inputFrame.js';
 import { AXIS_NAMES, applyMapping, parseMapping, type Mapping } from '../../shared/library/mapping.js';
-import type { GamepadSink } from '../game/GamepadBridgeSimulation.js';
+import type { GamepadSink } from '../bridge/GamepadSink.js';
 import type { KeyboardBridge } from './KeyboardBridge.js';
 import { LibraryError } from './LibraryError.js';
 

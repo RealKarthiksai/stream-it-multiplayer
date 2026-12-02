@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { HapticEventId } from '../../shared/haptics.js';
+import type { HapticEventId } from '../../../../shared/haptics.js';
 import type { AdapterCapabilities, GameAdapter, LaunchPlayer } from '../../shared/library/adapter.js';
-import type { InputFrame } from '../../shared/library/inputFrame.js';
+import type { InputFrame } from '../../../../shared/library/inputFrame.js';
 import { hasExited, killOrphans, killTree, killTreeSync } from './processTree.js';
 import type { VirtualPadAdapter } from './VirtualPadAdapter.js';
 
