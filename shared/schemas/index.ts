@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isHapticEventId, type HapticEventId } from '../haptics.js';
 import { ROOM_CODE_LENGTH } from '../types/index.js';
 
 function sanitizeControlChars(value: string): string {
@@ -150,6 +151,24 @@ export const PlayerPartyActionSchema = z.object({
 
 export const PlayerLeaveSchema = z.object({
   roomCode: RoomCodeSchema,
+});
+
+export const PlayerPingReportSchema = z.object({
+  roomCode: RoomCodeSchema,
+  rttMs: z.number().finite().min(0).max(5000),
+});
+
+/** Server -> that player's phone only; the phone validates it before playing anything. */
+export const ControllerHapticSchema = z.object({
+  cues: z
+    .array(
+      z.object({
+        id: z.string().refine((id): id is HapticEventId => isHapticEventId(id)),
+        v: z.number().finite().min(0).max(1).optional(),
+      })
+    )
+    .min(1)
+    .max(8),
 });
 
 export const RtcOfferSchema = z.object({
