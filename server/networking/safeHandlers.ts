@@ -28,7 +28,7 @@ export type SafeOn = <E extends ClientEvent, S extends z.ZodTypeAny>(
 export function createSafeOn(
   socket: GameSocket,
   logger: ServerLogger,
-  onActivity: () => void
+  onActivity: (event: ClientEvent) => void
 ): SafeOn {
   const raw = socket as unknown as {
     on(event: string, listener: (...args: unknown[]) => void): void;
@@ -47,7 +47,7 @@ export function createSafeOn(
 
       void (async () => {
         try {
-          onActivity();
+          onActivity(event);
           const parsed = schema.safeParse(payload);
           if (!parsed.success) {
             ack({
