@@ -7,6 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   root: path.resolve(__dirname, 'apps'),
+  publicDir: path.resolve(__dirname, 'apps/controller/public'),
   plugins: [react()],
   optimizeDeps: {
     entries: [
@@ -18,7 +19,7 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     fs: {
-      allow: [path.resolve(__dirname, '..')],
+      allow: [path.resolve(__dirname, 'apps'), path.resolve(__dirname, 'shared')],
     },
   },
   build: {

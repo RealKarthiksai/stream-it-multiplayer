@@ -1,0 +1,24 @@
+# Recovery Record
+
+Date: 2026-12-02
+
+## Protected baseline
+
+- The `party-redesign` main worktree is at `4daa471dc6735d4c7eb439cd3d322fcdd7e4b6ac` (`chore: ignore isolated worktrees`).
+- The `pre-focus-2026-12` tag remains at `73db46cbe45a4afed48a447ef59ad05851ad8742`.
+- The existing recovery commit is `ec8f5320f341691b369dcd7fa500d6238f0f9d1a` (`chore: recover party redesign work for phase zero`), based on `73db46cbe45a4afed48a447ef59ad05851ad8742`. It records the recovered implementation and deleted files; its 45 changed paths are visible in `git show --stat ec8f532`.
+- The implementation worktree for this roadmap is on `phase-workspace-complete-2026-12-02`; its starting commit is `8754198182fff406c3d35962835804c65f96236e`.
+
+The recovery commit and tag predate this record. Neither was recreated or moved for this task.
+
+## Other worktree and salvage decisions
+
+- The `air-fried` worktree remains on branch `air-fried` at `cec3d1c3c0e15d6f686d9bd7ed948b3c18e0d2ee`. Its uncommitted Skirmish work remains in that worktree and was not merged into either baseline.
+- The main `party-redesign` worktree also has later uncommitted design/style changes. They remain untouched.
+- The `air-fried` worktree and its work are preserved for a separate review and explicit salvage decision; neither worktree was deleted or cleaned.
+
+## Exclusions
+
+- No secret or generated path was identified among the files recorded in `ec8f532`.
+- No `air-fried` worktree changes were included in that recovery commit; this was an intentional separation, not a deletion.
+- At the time this follow-up record was prepared, `.superpowers/` and `docs/superpowers/plans/2026-12-02-task-1-plan.md` were untracked and were not part of `ec8f532`.

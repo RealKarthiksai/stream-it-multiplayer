@@ -3,11 +3,11 @@ import type React from 'react';
 import { io, type Socket } from 'socket.io-client';
 import type {
   ClientToServerEvents,
-  ControllerHudPayload,
   PlayerActionKind,
   RtcIceCandidateInit,
   ServerToClientEvents,
 } from '../../../shared/events/index.js';
+import type { TelemetryEventInput } from '../../../shared/telemetry/events.js';
 import { BUTTON_NAMES, encodeFrame, isPressed } from '../../../shared/library/inputFrame.js';
 import { patternFor } from '../../../shared/haptics.js';
 import type {
@@ -17,7 +17,6 @@ import type {
   RoomPhase,
 } from '../../../shared/types/index.js';
 import { DualSensePad } from './components/DualSensePad.js';
-import { LobbyLoadoutPicker } from './components/LobbyLoadoutPicker.js';
 import { MobileSettingsModal } from './components/MobileSettingsModal.js';
 import { VirtualJoystick } from './components/VirtualJoystick.js';
 import { GyroControlBar } from './components/GyroControlBar.js';
@@ -37,12 +36,18 @@ import {
 import type { PadSendResult, PadState } from './utils/PadFrameSender.js';
 import { RtcInputLink } from './utils/RtcInputLink.js';
 import { ControlsSurface } from './controls/ControlsSurface.js';
-import { loadControllerProfile, isNewControlsEnabled } from './controls/profileLoader.js';
+import { loadControllerProfile } from './controls/profileLoader.js';
+import { GamepadInputSource, KeyboardInputSource, TouchInputSource, type PadIntentFrame } from './controls/InputSource.js';
 import type { AbilityStatePayload } from './controls/ActionCluster.js';
+import { recordTelemetry } from './utils/telemetry.js';
+import { ConnectionStatus } from './components/ConnectionStatus.js';
+import { connectionStateFromProbes } from '../../relay/src/signaling.js';
+import { getGuestIdentity, saveGuestProfile } from './utils/guestIdentity.js';
 
 type ControllerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 interface SavedControllerSession {
+  guestId: string;
   roomCode: string;
   name: string;
   reconnectToken: string;
@@ -56,6 +61,12 @@ function getRoomCodeFromPath(): string {
 
 function getSessionKey(roomCode: string): string {
   return `pulse-arena:player:${roomCode.toUpperCase()}`;
+}
+
+function recordControllerTelemetry(event: TelemetryEventInput): void {
+  const sharedSessionId =
+    new URLSearchParams(window.location.search).get('telemetrySessionId') ?? undefined;
+  recordTelemetry(event, sharedSessionId);
 }
 
 export function App() {
@@ -81,20 +92,28 @@ export function App() {
   const [player, setPlayer] = useState<PlayerPublicState | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [roomPhase, setRoomPhase] = useState<RoomPhase>('lobby');
-  const [controllerHud, setControllerHud] = useState<ControllerHudPayload | null>(null);
   const [abilityStates, setAbilityStates] = useState<
     Partial<Record<AbilityStatePayload['slot'], AbilityStatePayload>>
   >({});
-  const [newControlsEnabled, setNewControlsEnabled] = useState(false);
   const [padStyle, setPadStyle] = useState<'dualsense' | 'classic'>('dualsense');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [touchStickActive, setTouchStickActive] = useState(false);
+  const [rematchVoted, setRematchVoted] = useState(false);
   const [tlsInfo, setTlsInfo] = useState<TlsStatusInfo | null>(null);
   const mobileSettings = useMobileSettings();
+  const connectionState = connectionStateFromProbes({
+    checking: !socketConnected,
+    directAvailable: rtcReady,
+    relayAvailable: false,
+  });
 
   const phoneGuards = usePhoneGuards({
     active: Boolean(player && activeRoomCode),
     strictTouchLock: roomPhase === 'playing',
+    onPopStateLeave: () => {
+      const socket = socketRef.current;
+      if (socket && activeRoomCode) socket.emit('player:leave', { roomCode: activeRoomCode });
+    },
   });
 
   useEffect(() => {
@@ -109,20 +128,12 @@ export function App() {
       });
   }, []);
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    let stored: string | null = null;
-    try {
-      stored = localStorage.getItem('pulse-arena:new-controls');
-    } catch {
-      stored = null;
-    }
-    const environmentDefault = (import.meta as { env?: { VITE_NEW_CONTROLS?: string } }).env
-      ?.VITE_NEW_CONTROLS === 'true';
-    setNewControlsEnabled(isNewControlsEnabled(
-      params.get('newControls'),
-      stored,
-      Boolean(environmentDefault),
-    ));
+    if (roomPhase === 'playing') setRematchVoted(false);
+  }, [roomPhase]);
+  useEffect(() => {
+    const handlePageHide = () => recordControllerTelemetry({ type: 'session_ended' });
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
   }, []);
   const [roomGameInfo, setRoomGameInfo] = useState<{
     gameId?: GameId;
@@ -138,6 +149,10 @@ export function App() {
   const saveSession = useCallback((session: SavedControllerSession) => {
     sessionRef.current = session;
     sessionStorage.setItem(getSessionKey(session.roomCode), JSON.stringify(session));
+    saveGuestProfile({
+      nickname: session.name,
+      color: session.player.colorHex,
+    });
   }, []);
 
   const clearSession = useCallback((code: string | null) => {
@@ -149,8 +164,10 @@ export function App() {
 
   const performJoin = useCallback(
     (payload: { roomCode: string; name: string; reconnectToken?: string }) => {
+      recordControllerTelemetry({ type: 'join_started' });
       const socket = socketRef.current;
       if (!socket || !socket.connected) {
+        recordControllerTelemetry({ type: 'join_failed', reason: 'disconnected' });
         setErrorMsg('Connecting to game server...');
         return;
       }
@@ -161,6 +178,7 @@ export function App() {
       socket.emit('player:join', payload, (res) => {
         setJoining(false);
         if (!res.ok) {
+          recordControllerTelemetry({ type: 'join_failed', reason: 'unknown' });
           if (payload.reconnectToken && res.code === 'ROOM_NOT_FOUND') {
             clearSession(payload.roomCode);
           }
@@ -168,7 +186,10 @@ export function App() {
           return;
         }
 
+        recordControllerTelemetry({ type: 'join_succeeded' });
+        recordControllerTelemetry({ type: 'controller_ready' });
         const nextSession: SavedControllerSession = {
+          guestId: getGuestIdentity().guestId,
           roomCode: res.roomCode,
           name: res.player.name,
           reconnectToken: res.reconnectToken,
@@ -259,9 +280,6 @@ export function App() {
       }
     });
 
-    socket.on('controller:hud', (hud) => {
-      setControllerHud(hud);
-    });
     socket.on('controller:haptic', ({ cues }) => {
       for (const cue of cues) {
         const pattern = patternFor(cue.id, cue.v);
@@ -276,9 +294,6 @@ export function App() {
 
     socket.on('player:phase', ({ phase }) => {
       setRoomPhase(phase);
-      if (phase === 'lobby') {
-        setControllerHud(null);
-      }
     });
 
     socket.on('room:closed', ({ roomCode: closedCode, reason }) => {
@@ -497,7 +512,10 @@ export function App() {
   }, [emitAction]);
 
   const gyro = useGyroMotion({
-    disabled: !socketConnected || roomPhase !== 'playing' || !player?.alive,
+    disabled:
+      !socketConnected ||
+      roomPhase !== 'playing' ||
+      !player?.alive,
     touchStickActive,
     onVectorChange: handleVectorChange,
     onShakeAction: handleShakeAction,
@@ -540,10 +558,31 @@ export function App() {
   );
 
   const emitPadState = usePadSender({
-    enabled: false,
+    enabled:
+      socketConnected &&
+      Boolean(activeRoomCode) &&
+      roomPhase === 'playing',
     channelOpen: rtcReady,
     send: sendPad,
   });
+
+  useEffect(() => {
+    if (roomPhase !== 'playing') return;
+    const keyboardSource = new KeyboardInputSource((frame) => {
+      handleVectorChange(frame.lx, frame.ly);
+    });
+    const gamepadSource = new GamepadInputSource((frame) => {
+      const buttonRecord = Object.fromEntries(
+        BUTTON_NAMES.map((name, index) => [name, ((frame.buttons >> index) & 1) === 1])
+      );
+      emitPadState(frame.lx, frame.ly, buttonRecord, frame.rx, frame.ry);
+    });
+    gamepadSource.start();
+    return () => {
+      keyboardSource.stop();
+      gamepadSource.stop();
+    };
+  }, [emitPadState, handleVectorChange, roomPhase]);
 
   const handleSelectLoadout = useCallback(
     (loadoutId: string) => {
@@ -582,7 +621,6 @@ export function App() {
       stopFireHold();
       return;
     }
-    const profile = roomGameInfo?.controllerProfile ?? 'arena-shooter';
     const pressedDirs = new Set<string>();
     const syncKeyboardVector = () => {
       let dx = 0;
@@ -628,7 +666,7 @@ export function App() {
       window.removeEventListener('keyup', onKeyUp);
       stopFireHold();
     };
-  }, [emitAction, handleVectorChange, roomGameInfo?.controllerProfile, roomPhase, stopFireHold]);
+  }, [emitAction, handleVectorChange, roomPhase, stopFireHold]);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -669,6 +707,7 @@ export function App() {
             <PocketEraLogo size={26} />
             <div className="ctrl-brand">PULSE ARENA</div>
           </div>
+          <ConnectionStatus state={connectionState} />
           <div className="status-pill" data-testid="controller-conn-status">
             <span className={`dot ${socketConnected ? '' : 'offline'}`} />
             <span>{socketConnected ? 'ONLINE' : 'SYNCING'}</span>
@@ -822,12 +861,20 @@ export function App() {
                 : 'PAIRED — WAITING FOR HOST TO START MATCH...'}
             </p>
 
-            {roomGameInfo?.gameId && (
-              <LobbyLoadoutPicker
-                gameId={roomGameInfo.gameId}
-                selectedLoadoutId={player.loadoutId}
-                onSelectLoadout={handleSelectLoadout}
-              />
+            {roomPhase === 'ended' && (
+              <button
+                type="button"
+                className="pa-btn pa-btn-tangerine"
+                data-testid="controller-rematch-vote"
+                disabled={rematchVoted}
+                onClick={() => {
+                  if (rematchVoted) return;
+                  setRematchVoted(true);
+                  recordControllerTelemetry({ type: 'rematch_clicked' });
+                }}
+              >
+                {rematchVoted ? 'REMATCH VOTE CAST' : 'VOTE REMATCH'}
+              </button>
             )}
 
             {typeof window !== 'undefined' &&
@@ -867,7 +914,7 @@ export function App() {
     );
   }
 
-  // Screen 3: Active Multi-Profile Phone Controller
+  // Screen 3: Active phone controller
   const profile: ControllerProfile = roomGameInfo?.controllerProfile ?? 'arena-shooter';
   const hpHearts = Array.from({ length: Math.max(1, player.maxHp) }, (_, i) => i < player.hp);
   const ammoSlots = Array.from({ length: Math.max(1, player.maxAmmo) }, (_, i) => i < player.ammo);
@@ -880,26 +927,24 @@ export function App() {
       data-pad-style={padStyle}
     >
       {padStyle !== 'dualsense' && <DoodleCursor />}
-      {newControlsEnabled && (
-        <ControlsSurface
-          profile={loadControllerProfile(profile)}
-          disabled={!socketConnected || !player.alive}
-          mirror={mobileSettings.settings.leftHanded}
-          sizeSetting={mobileSettings.settings.buttonScale}
-          abilityStates={abilityStates}
-          hp={player.hp}
-          meter={player.maxAmmo > 0 ? Math.round((player.ammo / player.maxAmmo) * 100) : undefined}
-          ammo={player.ammo}
-          onVectorChange={handleVectorChange}
-          onSlotDown={(slot) => {
-            if (slot === 'main') emitAction('fire');
-            else if (slot === 's1') emitAction('dash');
-          }}
-          onSlotUp={() => {}}
-          onGesture={() => emitAction('dash')}
-          onPause={() => setErrorMsg('Pause is controlled by the host')}
-        />
-      )}
+      <ControlsSurface
+        profile={loadControllerProfile(profile)}
+        disabled={!socketConnected || !player.alive}
+        mirror={mobileSettings.settings.leftHanded}
+        sizeSetting={mobileSettings.settings.buttonScale}
+        abilityStates={abilityStates}
+        hp={player.hp}
+        meter={player.maxAmmo > 0 ? Math.round((player.ammo / player.maxAmmo) * 100) : undefined}
+        ammo={player.ammo}
+        onVectorChange={handleVectorChange}
+        onSlotDown={(slot) => {
+          if (slot === 'main') emitAction('fire');
+          else if (slot === 's1') emitAction('dash');
+        }}
+        onSlotUp={() => {}}
+        onGesture={() => emitAction('dash')}
+        onPause={() => setErrorMsg('Pause is controlled by the host')}
+      />
       <div className="player-hud-bar">
         <div className="player-id-cluster">
           <span
@@ -1007,16 +1052,16 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
       />
 
-      {!newControlsEnabled && padStyle === 'classic' && (
-        <GyroControlBar
-          gyro={gyro}
-          tlsInfo={tlsInfo}
-          roomCode={activeRoomCode}
-          disabled={!socketConnected || !player.alive}
-        />
-      )}
+      {padStyle === 'classic' && (
+          <GyroControlBar
+            gyro={gyro}
+            tlsInfo={tlsInfo}
+            roomCode={activeRoomCode}
+            disabled={!socketConnected || !player.alive}
+          />
+        )}
 
-      {!newControlsEnabled && (padStyle === 'dualsense' ? (
+      {padStyle === 'dualsense' ? (
         <div className="ds-stage-wrap">
           {!player.alive && (
             <div className="respawn-banner ds-respawn-float" data-testid="controller-respawn-banner">
@@ -1024,7 +1069,6 @@ export function App() {
             </div>
           )}
           <DualSensePad
-            profile={profile}
             playerId={player.id}
             accentColor={player.colorHex}
             loadoutId={player.loadoutId}
@@ -1033,7 +1077,6 @@ export function App() {
             maxHp={player.maxHp}
             ammo={player.ammo}
             maxAmmo={player.maxAmmo}
-            hud={controllerHud}
             settings={mobileSettings.settings}
             transportLabel={roomGameInfo?.gameName?.toUpperCase() ?? (rtcReady ? 'UDP' : 'TCP')}
             onVectorChange={handleVectorChange}
@@ -1101,7 +1144,7 @@ export function App() {
             </div>
           </div>
         </>
-      ))}
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-// Haptic cue table (docs/GAME_LIBRARY_SPEC.md phases 4-5) and the single rate/priority gate.
+// Haptic cue table (docs/archive/GAME_LIBRARY_SPEC.md phases 4-5) and the single rate/priority gate.
 // Patterns are ms, alternating vibrate/pause, starting with a vibrate segment.
 
 export type HapticPriority = 0 | 1 | 2 | 3 | 4;

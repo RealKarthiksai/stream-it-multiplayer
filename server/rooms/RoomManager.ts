@@ -32,6 +32,7 @@ import {
   pickPrimaryLanIp,
 } from '../networking/networkDiscovery.js';
 import { PlayerRegistry } from '../players/PlayerRegistry.js';
+import type { RoomStore } from './RoomStore.js';
 
 const HOST_GONE_LIMIT_MS = 30 * 60_000;
 const IDLE_LIMIT_MS = 6 * 60 * 60_000;
@@ -45,6 +46,7 @@ function getCatalogForCategory(category: ConsoleCategory) {
 
 export interface ManagedRoom {
   roomCode: string;
+  telemetrySessionId: string;
   gameId: GameId;
   maxPlayers: number;
   consoleMode: boolean;
@@ -77,18 +79,21 @@ export class RoomManager {
   private readonly httpsPort: number | null;
   private readonly defaultProtocol: TransportProtocol;
   private readonly explicitPrimaryIp?: string;
+  private readonly roomStore?: RoomStore;
 
   constructor(options: {
     port: number;
     httpsPort?: number | null;
     defaultProtocol?: TransportProtocol;
     primaryIp?: string;
+    roomStore?: RoomStore;
   }) {
     this.port = options.port;
     this.httpsPort = options.httpsPort ?? null;
     this.defaultProtocol =
       options.defaultProtocol === 'https' && this.httpsPort !== null ? 'https' : 'http';
     this.explicitPrimaryIp = options.primaryIp;
+    this.roomStore = options.roomStore;
   }
 
   private generateUniqueRoomCode(): string {
@@ -131,7 +136,13 @@ export class RoomManager {
     const protocol: TransportProtocol = useHttps ? 'https' : 'http';
     const activePort = useHttps ? this.httpsPort! : this.port;
     room.protocol = protocol;
-    room.joinUrl = buildJoinUrl(room.selectedHostIp, activePort, room.roomCode, protocol);
+    room.joinUrl = buildJoinUrl(
+      room.selectedHostIp,
+      activePort,
+      room.roomCode,
+      protocol,
+      room.telemetrySessionId
+    );
     room.qrDataUrl = await generateJoinQrDataUrl(room.joinUrl);
     room.trustUrl =
       this.httpsPort !== null ? buildTrustUrl(room.selectedHostIp, this.port, room.roomCode) : null;
@@ -228,6 +239,7 @@ export class RoomManager {
 
     const managed: ManagedRoom = {
       roomCode,
+      telemetrySessionId: crypto.randomUUID(),
       gameId: game.id,
       maxPlayers: game.maxPlayers,
       consoleMode,
@@ -262,6 +274,12 @@ export class RoomManager {
     await this.refreshRoomQr(managed);
     this.rooms.set(roomCode, managed);
     this.roomCodeBySocket.set(params.hostSocketId, roomCode);
+    this.roomStore?.create({
+      roomCode,
+      lastActivityAt: Date.now(),
+      phase: managed.phase,
+      gameId: managed.gameId,
+    });
 
     return {
       room: this.toPublicState(managed),
@@ -901,5 +919,6 @@ export class RoomManager {
       this.roomCodeBySocket.delete(player.socketId);
     }
     this.rooms.delete(normalized);
+    this.roomStore?.delete(normalized);
   }
 }

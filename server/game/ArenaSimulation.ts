@@ -8,15 +8,19 @@ import {
   PLAYER_SPEED,
   type ArenaObstacle,
   type GameId,
-  type MapId,
   type ProjectilePublicState,
   type RoomPhase,
-  type RoundResult,
-  type WeaponDef,
-  type WeaponId,
 } from '../../shared/types/index.js';
 import type { PlayerActionKind } from '../../shared/events/index.js';
-import { getArenaObstaclesForMap, getModeRules, type GameModeRules, getWeaponDef } from '../../shared/game/layouts.js';
+import {
+  getArenaObstaclesForMap,
+  getModeRules,
+  getWeaponDef,
+  type GameModeRules,
+  type MapId,
+  type WeaponDef,
+  type WeaponId,
+} from '../../shared/game/layouts.js';
 import { getSpawnPoint } from '../../shared/game/spawns.js';
 import type { InternalPlayer, PlayerRegistry } from '../players/PlayerRegistry.js';
 import {
@@ -25,17 +29,21 @@ import {
   type GameSimulation,
   type SimulationStepResult,
 } from './types.js';
+import {
+  computeComebackBonus,
+  createInitialPracticeRound,
+  createRecapHook,
+  getRoundArcState,
+} from '../../shared/game/rematchLoop.js';
 
 export { getSpawnPoint };
 export type { SimulationStepResult };
-export type { RoundResult };
 
 interface InternalProjectile extends ProjectilePublicState {
   ttlMs: number;
   ageMs: number;
   initialBounces: number;
   ownerId: string;
-  damage: number;
 }
 
 export class ArenaSimulation implements GameSimulation {
@@ -56,6 +64,8 @@ export class ArenaSimulation implements GameSimulation {
   private roundActive = true;
   /** Per-player weapon loadout (WeaponId). Defaults to 'standard'. */
   private playerWeapons = new Map<string, WeaponId>();
+  private mixedSkillCatchUp = true;
+  private practiceRoundActive = false;
 
   constructor(registry: PlayerRegistry, gameId: GameId = 'mega-arena') {
     this.registry = registry;
@@ -151,6 +161,57 @@ export class ArenaSimulation implements GameSimulation {
     return this.roundsToWin;
   }
 
+  getRoundArc(): ReturnType<typeof getRoundArcState> {
+    return getRoundArcState(this.elapsedMatchMs);
+  }
+
+  setMixedSkillCatchUp(enabled: boolean): void {
+    this.mixedSkillCatchUp = enabled;
+  }
+
+  getComebackBonus(playerId: string): number {
+    if (!this.mixedSkillCatchUp) return 0;
+    const player = this.registry.getInternalById(playerId);
+    if (!player) return 0;
+    const leaderScore = Math.max(
+      0,
+      ...this.registry.getActiveInternal().map((candidate) => candidate.score)
+    );
+    return computeComebackBonus(player.score, leaderScore);
+  }
+
+  startInitialPracticeRound(): { practice: true; botGuided: true; durationTargetSeconds: number } {
+    this.practiceRoundActive = true;
+    if (!this.registry.getActiveInternal().some((player) => player.isBot)) {
+      this.registry.addBot();
+    }
+    this.resetPlayerPositions();
+    return createInitialPracticeRound();
+  }
+
+  isPracticeRoundActive(): boolean {
+    return this.practiceRoundActive;
+  }
+
+  getRecapHook(): {
+    decisiveMoment: string;
+    mvpId: string | null;
+    highlights: readonly string[];
+  } | null {
+    if (!this.winnerId) return null;
+    const winner = this.registry.getInternalById(this.winnerId);
+    const mvp = [...this.registry.getActiveInternal()].sort(
+      (left, right) => right.score - left.score
+    )[0];
+    return createRecapHook({
+      decisiveMoment: `${winner?.name ?? 'Player'} won the decisive round`,
+      mvpId: mvp?.id ?? null,
+      highlights: mvp
+        ? [`${mvp.name} led with ${mvp.score} points`]
+        : [],
+    });
+  }
+
   isRoundActive(): boolean {
     return this.roundActive;
   }
@@ -205,7 +266,6 @@ export class ArenaSimulation implements GameSimulation {
         initialBounces: weapon.bounces,
         ttlMs: rules.projectileTtlMs,
         ageMs: 0,
-        damage: weapon.damage,
       };
 
       for (const obs of this.obstacles) {
@@ -262,11 +322,7 @@ export class ArenaSimulation implements GameSimulation {
   }
 
   private awardRoundWin(winnerId: string | null): boolean {
-    if (!winnerId) {
-      this.currentRound += 1;
-      this.roundActive = true;
-      return false;
-    }
+    if (!winnerId) return false;
     const current = this.roundWins.get(winnerId) ?? 0;
     this.roundWins.set(winnerId, current + 1);
 
@@ -582,7 +638,7 @@ export class ArenaSimulation implements GameSimulation {
           const dy = target.y - proj.y;
           if (dx * dx + dy * dy <= hitR * hitR) {
             destroyed = true;
-            target.hp = Math.max(0, target.hp - proj.damage);
+            target.hp = Math.max(0, target.hp - 1);
             combatChanged = true;
 
             if (target.hp <= 0) {

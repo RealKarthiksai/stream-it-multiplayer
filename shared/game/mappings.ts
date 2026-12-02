@@ -117,7 +117,7 @@ export function applyPresetToMapping(
   presetId: string
 ): ControllerMappingConfig {
   const preset =
-    PROFILE_SPECS[profile].presets.find((p) => p.id === presetId) ??
+    PROFILE_SPECS[profile].presets.find((candidate) => candidate.id === presetId) ??
     PROFILE_SPECS[profile].presets[0]!;
   return {
     gameId,
@@ -145,11 +145,7 @@ export function swapButtonSlots(
     ...config,
     presetId: 'custom',
     presetName: 'Custom',
-    bindings: {
-      ...config.bindings,
-      [slotA]: valB,
-      [slotB]: valA,
-    },
+    bindings: { ...config.bindings, [slotA]: valB, [slotB]: valA },
   };
 }
 
@@ -157,17 +153,15 @@ export function getActionDisplay(
   profile: ControllerProfile,
   action: string
 ): { label: string; short: string } {
-  const found = PROFILE_SPECS[profile].actions.find((a) => a.action === action);
-  if (found) return { label: found.label, short: found.short };
-  return { label: action.toUpperCase(), short: action.slice(0, 4).toUpperCase() };
+  const found = PROFILE_SPECS[profile].actions.find((candidate) => candidate.action === action);
+  return found
+    ? { label: found.label, short: found.short }
+    : { label: action.toUpperCase(), short: action.slice(0, 4).toUpperCase() };
 }
 
 export function formatMappingSummary(config: ControllerMappingConfig): string {
   const spec = PROFILE_SPECS[config.profile];
   const prefix = config.leftHanded ? 'LH • ' : '';
-  if (spec.slots.length === 0) {
-    return `${prefix}${config.presetName}`;
-  }
   const preview = spec.slots
     .slice(0, 3)
     .map((slot) => {

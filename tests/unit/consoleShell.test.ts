@@ -8,7 +8,7 @@ import {
 import { RoomManager } from '../../server/rooms/RoomManager.js';
 
 describe('Console Shell Registry, Slots, Leader & Mappings', () => {
-  it('supports sitting on bench and reclaiming an active seat in consoleMode', async () => {
+  it('keeps players seated when staging the supported arena in consoleMode', async () => {
     const manager = new RoomManager({ port: 3000, primaryIp: '192.168.1.50' });
     const created = await manager.createRoom({
       hostSocketId: 'host_1',
@@ -24,24 +24,12 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
     expect(p1.ok && p2.ok && p3.ok).toBe(true);
     roomManagerRefreshLeader(manager, code);
 
-    // Charlie sits on Bench while keeping stable console slotIndex === 2
-    const sat = manager.handleSlotAction(code, 's3', { action: 'bench' });
-    expect(sat.ok).toBe(true);
-    if (!sat.ok) return;
+    const staged = manager.stageConsoleGame(code, 'host_1', 'mega-arena');
+    expect(staged.ok).toBe(true);
+    if (!staged.ok) return;
 
-    const seatedPlayers = sat.room.players.filter((p) => p.seated);
-    const benchPlayers = sat.room.players.filter((p) => !p.seated);
-    expect(seatedPlayers).toHaveLength(2);
-    expect(benchPlayers).toHaveLength(1);
-    expect(benchPlayers[0]!.name).toBe('Charlie');
-    expect(benchPlayers[0]!.activeSlotIndex).toBeNull();
-    expect(benchPlayers[0]!.slotIndex).toBe(2);
-
-    // Charlie reclaims active seat 2 cleanly
-    const rejoined = manager.handleSlotAction(code, 's3', { action: 'claim', targetSlotIndex: 2 });
-    expect(rejoined.ok).toBe(true);
-    if (!rejoined.ok) return;
-    expect(rejoined.room.players.every((p) => p.seated && p.activeSlotIndex !== null)).toBe(true);
+    expect(staged.room.players.filter((p) => p.seated)).toHaveLength(3);
+    expect(staged.room.players.every((p) => p.activeSlotIndex !== null)).toBe(true);
   });
 
   it('allows explicit Sit on Bench in 16P games without running out of bench indices', async () => {
@@ -57,7 +45,7 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
     const j1 = room.players.joinPlayer({ socketId: 's1', name: 'One' });
     const j2 = room.players.joinPlayer({ socketId: 's2', name: 'Two' });
     expect(j1.ok && j2.ok).toBe(true);
-    room.players.setLoadout(j1.ok ? j1.player.id : '', 'heavy');
+    room.players.setLoadout(j1.ok ? j1.player.id : '', 'rapid');
     manager.refreshLeader(room);
 
     // Explicitly move One to bench even in a 16P game
@@ -73,14 +61,14 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
       benchRes.room.players.find((p) => p.name === 'Two')!.id
     );
 
-    // Re-staging respects manualBench until One claims a slot again
+    // Switching games respects manualBench until One claims a slot again
     const switched = manager.stageConsoleGame(code, 'host_1', 'mega-arena');
     expect(switched.ok).toBe(true);
     if (!switched.ok) return;
     expect(switched.room.players.find((p) => p.name === 'One')!.seated).toBe(false);
   });
 
-  it('enforces leader vs open couch navigation permissions and preserves weapon loadouts', async () => {
+  it('enforces couch navigation permissions and preserves the arena loadout', async () => {
     const manager = new RoomManager({ port: 3000, primaryIp: '192.168.1.50' });
     const created = await manager.createRoom({
       hostSocketId: 'host_1',
@@ -96,12 +84,11 @@ describe('Console Shell Registry, Slots, Leader & Mappings', () => {
     if (!p1.ok || !p2.ok) return;
     manager.refreshLeader(room);
 
-    // Pick Sniper weapon loadout in Mega Arena and verify preserved across stage
-    room.players.setLoadout(p1.player.id, 'sniper');
-    const restaged = manager.stageConsoleGame(code, 's1', 'mega-arena');
-    expect(restaged.ok).toBe(true);
-    if (restaged.ok) {
-      expect(restaged.room.players.find((p) => p.id === p1.player.id)!.loadoutId).toBe('sniper');
+    room.players.setLoadout(p1.player.id, 'rapid');
+    const staged = manager.stageConsoleGame(code, 's1', 'mega-arena');
+    expect(staged.ok).toBe(true);
+    if (staged.ok) {
+      expect(staged.room.players.find((p) => p.id === p1.player.id)!.loadoutId).toBe('rapid');
     }
 
     // GuestP2 cannot navigate menus while policy === 'leader'

@@ -111,32 +111,6 @@ export const PlayerSelectLoadoutSchema = z.object({
   loadoutId: z.string().trim().min(1).max(32),
 });
 
-export const PlayerCrowdVoteSchema = z.object({
-  roomCode: RoomCodeSchema,
-  modifierId: z.enum(['double-meter', 'low-gravity', 'meteor-drop', 'hyper-heal']),
-});
-
-export const PlayerPartyActionSchema = z.object({
-  roomCode: RoomCodeSchema,
-  kind: z.enum([
-    'blitz_tap',
-    'blitz_hold_start',
-    'blitz_hold_end',
-    'blitz_choice',
-    'table_claim',
-    'table_challenge',
-    'table_pass',
-    'mole_task_complete',
-    'mole_strike',
-    'mole_sabotage',
-    'mole_report',
-    'mole_vote',
-  ]),
-  value: z.string().trim().max(40).optional(),
-  targetId: z.string().trim().max(64).optional(),
-  seq: z.number().int().min(0),
-});
-
 export const PlayerLeaveSchema = z.object({
   roomCode: RoomCodeSchema,
 });

@@ -37,6 +37,10 @@ import { ConsoleOverlay } from './components/ConsoleOverlay.js';
 import { LandingHero } from './components/LandingHero.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import { ModeTacticalMap, PocketEraLogo } from './components/Doodles.js';
+import { recordTelemetry } from './utils/telemetry.js';
+import { ConnectionDoctor } from './components/ConnectionDoctor.js';
+import { connectionStateFromProbes } from '../../relay/src/signaling.js';
+import { SessionRecap } from './components/SessionRecap.js';
 
 type HostSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 type HostView = 'console' | 'landing' | 'games' | 'room';
@@ -62,10 +66,23 @@ const MODE_SPEC_META: Record<
 
 const PING_STALE_MS = 5_000;
 
+function getTelemetrySessionId(joinUrl: string | null): string | undefined {
+  if (!joinUrl) return undefined;
+  try {
+    return new URL(joinUrl).searchParams.get('telemetrySessionId') ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function App() {
   const socketRef = useRef<HostSocket | null>(null);
   const hostTokenRef = useRef<string | null>(null);
   const confettiFiredRef = useRef<string | null>(null);
+  const lastQrShownRoomRef = useRef<string | null>(null);
+  const lastTelemetryPhaseRef = useRef<string | null>(null);
+  const matchStartedAtRef = useRef<number | null>(null);
+  const telemetrySessionIdRef = useRef<string | undefined>(undefined);
 
   const [socketConnected, setSocketConnected] = useState(false);
   const [view, setView] = useState<HostView>(() => {
@@ -74,7 +91,7 @@ export function App() {
     return 'console';
   });
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
-  const [selectedGameId, setSelectedGameId] = useState<GameId>('mega-arena');
+  const [selectedGameId, setSelectedGameId] = useState<GameId>(DEFAULT_GAME_ID);
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [pingByPlayer, setPingByPlayer] = useState<Record<string, number>>({});
@@ -84,16 +101,13 @@ export function App() {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
+  const [rematchCountdown, setRematchCountdown] = useState<number | null>(null);
   const [tlsStatus, setTlsStatus] = useState<{
     httpsEnabled: boolean;
     httpPort: number;
     httpsPort: number | null;
     caFingerprint256: string | null;
   } | null>(null);
-  const [showTrustQr, setShowTrustQr] = useState(false);
-  const [trustQrData, setTrustQrData] = useState<{ trustUrl: string; qrDataUrl: string } | null>(
-    null
-  );
 
   const toggleSound = useCallback(() => {
     setSoundMuted((prev) => {
@@ -165,6 +179,8 @@ export function App() {
             return;
           }
           hostTokenRef.current = res.hostToken;
+          telemetrySessionIdRef.current = getTelemetrySessionId(res.room.joinUrl);
+          recordTelemetry({ type: 'room_created' }, telemetrySessionIdRef.current);
           sessionStorage.setItem(
             HOST_SESSION_KEY,
             JSON.stringify({ roomCode: res.room.roomCode, hostToken: res.hostToken })
@@ -221,7 +237,7 @@ export function App() {
     const autoProvisionConsoleRoom = () => {
       socket.emit(
         'host:create_room',
-        { gameId: 'mega-arena', consoleMode: true },
+        { gameId: DEFAULT_GAME_ID, consoleMode: true },
         (res) => {
           if (!res.ok) {
             setErrorMsg(res.error);
@@ -305,6 +321,40 @@ export function App() {
   const phase = room?.phase ?? 'lobby';
 
   useEffect(() => {
+    if (!room?.qrDataUrl || lastQrShownRoomRef.current === room.roomCode) return;
+    lastQrShownRoomRef.current = room.roomCode;
+    telemetrySessionIdRef.current =
+      getTelemetrySessionId(room.joinUrl) ?? telemetrySessionIdRef.current;
+    recordTelemetry({ type: 'qr_shown' }, telemetrySessionIdRef.current);
+  }, [room?.qrDataUrl, room?.roomCode]);
+
+  useEffect(() => {
+    const previousPhase = lastTelemetryPhaseRef.current;
+    if (phase === 'playing' && previousPhase !== 'playing') {
+      matchStartedAtRef.current = Date.now();
+      recordTelemetry({ type: 'match_started' }, telemetrySessionIdRef.current);
+    } else if (phase === 'ended' && previousPhase === 'playing') {
+      const durationMs = Math.max(0, Date.now() - (matchStartedAtRef.current ?? Date.now()));
+      recordTelemetry({
+        type: 'match_ended',
+        durationMs,
+        playerCount: room?.connectedCount ?? room?.players.length ?? 0,
+      }, telemetrySessionIdRef.current);
+      matchStartedAtRef.current = null;
+    } else if (phase === 'lobby') {
+      matchStartedAtRef.current = null;
+    }
+    lastTelemetryPhaseRef.current = phase;
+  }, [phase, room]);
+
+  useEffect(() => {
+    const handlePageHide = () =>
+      recordTelemetry({ type: 'session_ended' }, telemetrySessionIdRef.current);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, []);
+
+  useEffect(() => {
     const key = room ? `${room.roomCode}:${phase}:${snapshot?.tick ?? 0}` : null;
     if (phase === 'ended' && key && confettiFiredRef.current !== `${room?.roomCode}:ended`) {
       confettiFiredRef.current = `${room?.roomCode}:ended`;
@@ -340,6 +390,12 @@ export function App() {
           setErrorMsg(res.error);
         } else {
           setRoom(res.room);
+          if (event === 'host:restart_game') {
+            recordTelemetry({ type: 'rematch_clicked' }, telemetrySessionIdRef.current);
+            matchStartedAtRef.current = Date.now();
+            lastTelemetryPhaseRef.current = 'playing';
+            recordTelemetry({ type: 'match_started' }, telemetrySessionIdRef.current);
+          }
           if (res.room.phase === 'lobby') {
             setShowQrModal(false);
           }
@@ -350,19 +406,17 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!showTrustQr || !room?.selectedHostIp || !tlsStatus?.httpsEnabled) return;
-    const url = `/api/tls/trust-qr?ip=${encodeURIComponent(room.selectedHostIp)}&room=${encodeURIComponent(room.roomCode)}`;
-    fetch(url)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { ok?: boolean; trustUrl?: string; qrDataUrl?: string } | null) => {
-        if (data?.ok && data.trustUrl && data.qrDataUrl) {
-          setTrustQrData({ trustUrl: data.trustUrl, qrDataUrl: data.qrDataUrl });
-        }
-      })
-      .catch(() => {
-        // Ignore transient QR fetch error
-      });
-  }, [room?.roomCode, room?.selectedHostIp, showTrustQr, tlsStatus?.httpsEnabled]);
+    if (rematchCountdown === null) return;
+    if (rematchCountdown <= 1) {
+      setRematchCountdown(null);
+      sendHostCommand('host:restart_game');
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setRematchCountdown((current) => current === null ? null : current - 1);
+    }, 1000);
+    return () => window.clearTimeout(timeout);
+  }, [rematchCountdown, sendHostCommand]);
 
   const handleSelectIp = useCallback(
     (ip: string) => {
@@ -598,6 +652,11 @@ export function App() {
   }, [consoleState.quickMenuOpen, handleConsoleNav, handleConsoleQuickMenu, phase, room, view]);
 
   const maxPlayers = room?.maxPlayers ?? MAX_PLAYERS;
+  const connectionDoctorState = connectionStateFromProbes({
+    checking: !socketConnected,
+    directAvailable: socketConnected && Boolean(room?.joinUrl),
+    relayAvailable: false,
+  });
 
   const slots = useMemo(() => {
     const bySlot = new Map(
@@ -791,10 +850,10 @@ export function App() {
                   <button
                     type="button"
                     className="pa-btn pa-btn-glass"
-                    onClick={() => sendHostCommand('host:restart_game')}
+                    onClick={() => setRematchCountdown(5)}
                     data-testid="restart-game-btn"
                   >
-                    REMATCH
+                    {rematchCountdown === null ? 'REMATCH' : `REMATCH IN ${rematchCountdown}`}
                   </button>
                   {phase === 'playing' && (
                     <button
@@ -965,6 +1024,7 @@ export function App() {
         <main className="lobby-stage">
           {/* LEFT: CERAMIC QR PASS & NETWORK BRIDGE */}
           <section className="pa-glass-panel qr-panel" aria-label="Room QR Code and Network Setup">
+            <ConnectionDoctor state={connectionDoctorState} />
             <div className="pa-room-head">
               <div>
                 <div className="pa-room-sub">
@@ -1083,43 +1143,8 @@ export function App() {
                     >
                       {room?.protocol === 'https' ? 'USE HTTP' : 'USE HTTPS'}
                     </button>
-                    <button
-                      type="button"
-                      className="pa-btn pa-btn-glass pa-btn-xs"
-                      onClick={() => setShowTrustQr((prev) => !prev)}
-                      data-testid="toggle-trust-qr-btn"
-                    >
-                      {showTrustQr ? 'HIDE CERT' : 'CERT QR'}
-                    </button>
                   </div>
                 </div>
-
-                {showTrustQr && (
-                  <div className="pa-tls-qr-card" data-testid="host-trust-qr-card">
-                    {trustQrData ? (
-                      <>
-                        <img
-                          src={trustQrData.qrDataUrl}
-                          alt="Scan to install local Root CA certificate on your phone"
-                        />
-                        <div className="pa-tls-meta">
-                          Scan this first to trust Local CA for Safari/Chrome HTTPS + Gyro:
-                          <br />
-                          <strong>{trustQrData.trustUrl}</strong>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="pa-tls-meta">Generating Local CA trust QR...</div>
-                    )}
-                    <a
-                      href="/api/tls/ca.crt"
-                      download="pulse-arena-local-ca.crt"
-                      className="pa-btn pa-btn-glass pa-btn-xs"
-                    >
-                      DOWNLOAD CA.CRT
-                    </a>
-                  </div>
-                )}
               </div>
             )}
 
@@ -1128,11 +1153,7 @@ export function App() {
               <ul>
                 <li>Ensure phone &amp; laptop share the same Wi-Fi (disable VPN / mobile data).</li>
                 <li>Pick your Wi-Fi IPv4 adapter above if a virtual adapter appears.</li>
-                <li>
-                  For <strong>Gyro &amp; Motion</strong> on iOS/Android, keep{' '}
-                  <strong>HTTPS</strong> active and scan <strong>CERT QR</strong> once to trust the
-                  local CA (or tap Advanced → Proceed on Chrome).
-                </li>
+                <li>Offline LAN uses HTTP and does not require a public HTTPS certificate.</li>
                 <li>
                   Allow TCP ports {room?.httpPort ?? window.location.port ?? '3000'}
                   {tlsStatus?.httpsPort ? ` & ${tlsStatus.httpsPort}` : ''} in Windows Firewall.
@@ -1278,7 +1299,6 @@ export function App() {
           <div className="arena-canvas-frame">
             <ArenaCanvas
               snapshot={snapshot}
-              modeKind={room?.modeKind ?? getGameDefinition(selectedGameId).modeKind}
             />
 
             {phase === 'ended' && (
@@ -1316,13 +1336,21 @@ export function App() {
                         </div>
                       ))}
                   </div>
+                  <SessionRecap
+                    roomCode={room?.roomCode ?? ''}
+                    roomLink={typeof window !== 'undefined' ? window.location.href : undefined}
+                    matches={1}
+                    mvpName={snapshot?.winnerName ?? undefined}
+                    players={snapshot?.players ?? room?.players ?? []}
+                    onPlayAgain={() => setRematchCountdown(5)}
+                  />
                   <div className="ended-actions">
                     <button
                       type="button"
                       className="pa-btn pa-btn-tangerine"
-                      onClick={() => sendHostCommand('host:restart_game')}
+                      onClick={() => setRematchCountdown(5)}
                     >
-                      PLAY AGAIN
+                      {rematchCountdown === null ? 'PLAY AGAIN' : `REMATCH IN ${rematchCountdown}`}
                     </button>
                     <button
                       type="button"

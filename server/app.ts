@@ -3,7 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express, { type Express, type RequestHandler } from 'express';
+import express, { type Express } from 'express';
 import { Server as SocketIOServer } from 'socket.io';
 import type { ViteDevServer } from 'vite';
 import type { ClientToServerEvents, ServerToClientEvents } from '../shared/events/index.js';
@@ -24,7 +24,6 @@ import {
   HostSelectIpSchema,
   HostSetProtocolSchema,
   PlayerActionSchema,
-  PlayerCrowdVoteSchema,
   PlayerInputSchema,
   PlayerJoinSchema,
   PlayerLeaveSchema,
@@ -48,22 +47,20 @@ import {
 } from './networking/networkDiscovery.js';
 import { describeError } from './networking/describeError.js';
 import { ServerLogger } from './networking/logger.js';
-import { createSafeOn } from './networking/safeHandlers.js';
 import {
   LocalTlsCertManager,
   getDefaultCertDir,
   type TlsCertBundle,
 } from './networking/tlsCertManager.js';
 import { renderTrustSetupHtml } from './networking/trustPageHtml.js';
-import { getBridgeCapabilitySummary } from './bridge/WindowsGamepadBridge.js';
-import {
-  LibraryLaunchSchema,
-  LibraryService,
-  type HostAuth,
-  type LibraryServiceOptions,
-} from './library/LibraryService.js';
 import { SeqWidener } from './net/SeqWidener.js';
 import { WebRtcPeerManager } from './net/WebRtcPeerManager.js';
+import { createTelemetryRouter } from './telemetry/createTelemetryRouter.js';
+import { TelemetryStore } from './telemetry/TelemetryStore.js';
+import { attachSignaling } from './signaling/attachSignaling.js';
+import { listenWithFallback as listenHttpWithFallback, loopbackOnly } from './http/createHttpServer.js';
+import { SqliteRoomStore } from './rooms/SqliteRoomStore.js';
+import { SessionManager } from './sessions/SessionManager.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(
@@ -76,15 +73,6 @@ const SEAT_GRACE_IDLE_MS = 90_000;
 const SEAT_GRACE_IN_PLAY_MS = 180_000;
 const ROOM_SWEEP_MS = 60_000;
 const MAX_PACKET_BYTES = 131_072;
-
-function isLoopback(address: string | undefined): boolean {
-  return /^(::1|(::ffff:)?127(\.\d{1,3}){3})$/.test(address ?? '');
-}
-
-const loopbackOnly: RequestHandler = (req, res, next) => {
-  if (isLoopback(req.socket.remoteAddress)) next();
-  else res.status(403).json({ error: 'Only available on the host computer' });
-};
 
 export interface CreateGameServerOptions {
   port?: number;
@@ -101,47 +89,6 @@ export interface CreateGameServerOptions {
   serveStatic?: boolean;
   silentLogs?: boolean;
   logFilePath?: string | null;
-  /** Test-only: library files, pads and keyboard dry run. */
-  library?: Partial<Pick<LibraryServiceOptions, 'resourcesDir' | 'localConfigPath' | 'createPads' | 'keyboardDryRun'>>;
-}
-
-const LIBRARY_RUNNING = { ok: false as const, error: 'Stop the library game first.' };
-const LIBRARY_LOCAL_ONLY = { ok: false as const, error: 'Open the host screen on this PC to launch games.' };
-
-async function listenWithFallback(
-  server: http.Server | https.Server,
-  requestedPort: number,
-  host: string,
-  allowFallback: boolean
-): Promise<number> {
-  const maxAttempts = allowFallback && requestedPort > 0 ? 20 : 1;
-  let candidate = requestedPort;
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const onError = (err: NodeJS.ErrnoException) => {
-          server.off('error', onError);
-          reject(err);
-        };
-        server.once('error', onError);
-        server.listen(candidate, host, () => {
-          server.off('error', onError);
-          resolve();
-        });
-      });
-      const boundAddress = server.address();
-      return typeof boundAddress === 'object' && boundAddress ? boundAddress.port : candidate;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'EADDRINUSE' && attempt + 1 < maxAttempts) {
-        candidate += 1;
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw new Error(`Unable to bind port starting from ${requestedPort}`);
 }
 
 export interface RunningGameServer {
@@ -154,6 +101,7 @@ export interface RunningGameServer {
   certBundle: TlsCertBundle | null;
   host: string;
   roomManager: RoomManager;
+  sessionManager: SessionManager;
   logger: ServerLogger;
   close: () => Promise<void>;
 }
@@ -181,6 +129,11 @@ export async function createGameServer(
 
   const app = express();
   app.use(express.json());
+  app.use(
+    createTelemetryRouter(
+      new TelemetryStore(path.join(dataDir, 'telemetry', 'events.jsonl'))
+    )
+  );
 
   const httpServer = http.createServer(app);
   httpServer.on('connection', (tcpSocket) => {
@@ -196,7 +149,7 @@ export async function createGameServer(
     maxHttpBufferSize: MAX_PACKET_BYTES,
   });
 
-  await listenWithFallback(
+  await listenHttpWithFallback(
     httpServer,
     requestedPort,
     host,
@@ -264,7 +217,7 @@ export async function createGameServer(
       });
 
       const requestedHttpsPort = options.httpsPort ?? Number(process.env.HTTPS_PORT || 3443);
-      actualHttpsPort = await listenWithFallback(
+      actualHttpsPort = await listenHttpWithFallback(
         httpsServer,
         requestedHttpsPort,
         host,
@@ -286,11 +239,14 @@ export async function createGameServer(
     }
   }
 
+  const roomStore = new SqliteRoomStore(path.join(dataDir, 'rooms'));
+  const sessionManager = new SessionManager();
   const roomManager = new RoomManager({
     port: actualPort,
     httpsPort: actualHttpsPort,
     defaultProtocol: options.defaultProtocol ?? (actualHttpsPort !== null ? 'https' : 'http'),
     primaryIp: options.primaryIp,
+    roomStore,
   });
 
   const activeMovementState = new Map<string, boolean>();
@@ -309,8 +265,17 @@ export async function createGameServer(
       primaryIp: options.primaryIp ?? pickPrimaryLanIp(interfaces),
       activeRooms: roomManager.listRooms().length,
       packaged: process.env.PULSE_PACKAGED === '1',
-      bridge: getBridgeCapabilitySummary(),
     });
+  });
+
+  app.post('/api/guest/forget', loopbackOnly, (req, res) => {
+    const guestId = typeof req.body?.guestId === 'string' ? req.body.guestId : '';
+    if (!guestId || guestId.length > 128) {
+      res.status(400).json({ ok: false, error: 'Invalid guestId' });
+      return;
+    }
+    sessionManager.forgetGuest(guestId);
+    res.json({ ok: true });
   });
 
   app.get('/api/network-interfaces', (req, res) => {
@@ -477,22 +442,6 @@ export async function createGameServer(
 
   const rtcManager = new WebRtcPeerManager();
 
-  /** Launching runs programs on this computer: only the host screen on this computer may do it. */
-  const isLibraryHost = ({ roomCode, hostToken, socketId }: HostAuth) =>
-    isLoopback(io.sockets.sockets.get(socketId)?.handshake.address) &&
-    roomManager.authorizeHost(roomCode, hostToken, socketId) !== null;
-  const library = new LibraryService({
-    resourcesDir,
-    localConfigPath: path.join(dataDir, 'games', 'local.json'),
-    ...options.library,
-    verifyHost: isLibraryHost,
-    onState: (state, roomCode) => {
-      io.to(`room:${roomCode}:host`).emit('library:state', state);
-    },
-    onWarning: (message) => logger.log('LIBRARY_WARNING', message),
-  });
-  const libraryRunsIn = (roomCode: string) => library.getState().roomCode === roomCode;
-
   const emitRoomUpdated = (room: ManagedRoom) => {
     io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
   };
@@ -521,7 +470,6 @@ export async function createGameServer(
     activeMovementState.delete(playerId);
     lastLogTimeByRoom.delete(playerId);
     room.simulation.onPlayerGone?.(playerId);
-    library.playerGone(room.roomCode, playerId);
     roomManager.refreshLeader(room);
     emitRoomUpdated(room);
     if (room.phase === 'playing') emitHostSnapshot(room);
@@ -563,7 +511,6 @@ export async function createGameServer(
 
   /** Tells every phone, then empties the socket rooms. Call right before the room is deleted. */
   const announceRoomClosed = (room: ManagedRoom, reason: string) => {
-    void library.roomClosed(room.roomCode);
     const name = `room:${room.roomCode}`;
     io.to(name)
       .except(`${name}:host`)
@@ -572,11 +519,16 @@ export async function createGameServer(
   };
 
   io.on('connection', (socket) => {
-    const on = createSafeOn(socket, logger, (event) => {
-      // Phones send these unattended; they must not keep an abandoned room open.
-      if (event === 'player:ping_report') return;
-      const room = roomManager.getRoomBySocket(socket.id);
-      if (room) room.lastActivityAt = performance.now();
+    const on = attachSignaling({
+      socket,
+      logger,
+      maxPayloadBytes: MAX_PACKET_BYTES,
+      onActivity: (event) => {
+        // Phones send these unattended; they must not keep an abandoned room open.
+        if (event === 'player:ping_report') return;
+        const room = roomManager.getRoomBySocket(socket.id);
+        if (room) room.lastActivityAt = performance.now();
+      },
     });
 
     /** A socket holds one role in one room; taking a new one gives up the old one. */
@@ -670,8 +622,6 @@ export async function createGameServer(
     });
 
     on('host:select_game', HostSelectGameSchema, (payload, ack) => {
-      // A new simulation would bring its own pads back next to the library game's.
-      if (libraryRunsIn(payload.roomCode)) return ack(LIBRARY_RUNNING);
       const res = roomManager.selectGame({ ...payload, hostSocketId: socket.id });
       if (!res.ok) return ack(res);
       logger.log(
@@ -681,27 +631,6 @@ export async function createGameServer(
       );
       ack(res);
       emitRoomUpdatedByCode(payload.roomCode);
-    });
-
-    on('host:library_launch', LibraryLaunchSchema, async (payload, ack) => {
-      const auth = { ...payload, socketId: socket.id };
-      const room = roomManager.getRoom(payload.roomCode);
-      // Checked before parking, so a refused request never touches the room's pads.
-      if (!room || !roomManager.authorizeHost(payload.roomCode, payload.hostToken, socket.id)) {
-        return ack({ ok: false, error: "Only this room's host can do that." });
-      }
-      if (!isLibraryHost(auth)) return ack(LIBRARY_LOCAL_ONLY);
-      const players = room.players
-        .getActiveInternal()
-        .filter((p) => !p.isBot)
-        .map((p) => ({ playerId: p.id, slot: p.activeSlotIndex ?? p.slotIndex }));
-      const res = await library.launch(auth, payload.libraryId, players);
-      logger.log('LIBRARY_LAUNCH', `Room ${room.roomCode} library ${payload.libraryId}`, res);
-      ack(res);
-    });
-
-    on('host:library_stop', HostRoomActionSchema, async (payload, ack) => {
-      ack(await library.stop({ ...payload, socketId: socket.id }));
     });
 
     on('host:add_bot', HostBotActionSchema, (payload, ack) => {
@@ -723,7 +652,6 @@ export async function createGameServer(
         phase: managed.phase,
       });
       emitHostSnapshot(managed);
-      emitControllerHud(managed);
     };
 
     const handlePhaseCommand = (
@@ -770,16 +698,13 @@ export async function createGameServer(
       if (res.ok) emitRoomUpdated(res.managed);
     });
 
-    // Each of these can rebuild the room's simulation, and with it a pad driver.
     on('console:stage_game', ConsoleStageGameSchema, ({ roomCode, gameId }, ack) => {
-      if (libraryRunsIn(roomCode)) return ack(LIBRARY_RUNNING);
       const res = roomManager.stageConsoleGame(roomCode, socket.id, gameId);
       ack(res);
       if (res.ok) emitRoomUpdated(res.managed);
     });
 
     on('console:launch_game', ConsoleLaunchGameSchema, ({ roomCode, gameId, skipSplash }, ack) => {
-      if (libraryRunsIn(roomCode)) return ack(LIBRARY_RUNNING);
       const res = roomManager.launchConsoleGame(roomCode, socket.id, { gameId, skipSplash });
       ack(res);
       if (res.ok) broadcastPhaseTransition(res.managed);
@@ -801,7 +726,6 @@ export async function createGameServer(
     });
 
     on('console:rematch', ConsoleRematchSchema, ({ roomCode }, ack) => {
-      if (libraryRunsIn(roomCode)) return ack(LIBRARY_RUNNING);
       const res = roomManager.rematchConsoleGame(roomCode, socket.id);
       ack(res);
       if (res.ok) broadcastPhaseTransition(res.managed);
@@ -858,12 +782,16 @@ export async function createGameServer(
         });
         return ack(joinRes);
       }
+      sessionManager.issueReconnectToken({
+        roomCode,
+        reconnectToken: joinRes.reconnectToken,
+        playerId: joinRes.player.id,
+      });
 
       leaveCurrentRoom({ roomCode: room.roomCode, as: 'player' });
       if (joinRes.replacedSocketId) detachFromRoom(joinRes.replacedSocketId, room.roomCode);
       if (joinRes.isReconnect) {
         room.simulation.onPlayerGone?.(joinRes.player.id);
-        library.playerGone(room.roomCode, joinRes.player.id);
       }
 
       roomManager.bindPlayerSocket(socket.id, room.roomCode);
@@ -956,14 +884,6 @@ export async function createGameServer(
       const room = roomManager.getRoom(payload.roomCode);
       const player = room?.players.getPlayerBySocket(socket.id);
       if (!room || !player) return;
-      // Socket.IO, JSON packets and binary frames all end here; a library game takes them all.
-      if (libraryRunsIn(room.roomCode)) {
-        // Same ordering rule as the simulations; the stored seq is also the binary frames' floor.
-        if (payload.seq < player.lastInputSeq) return;
-        player.lastInputSeq = payload.seq;
-        library.handlePadState(room.roomCode, player.id, payload);
-        return;
-      }
       // A release sent while paused is never repeated, so dropping it would leave the pad held.
       const released =
         !payload.lx &&
@@ -1090,17 +1010,6 @@ export async function createGameServer(
       ack({ ok: true });
     });
 
-    on('player:crowd_vote', PlayerCrowdVoteSchema, ({ roomCode, modifierId }, ack) => {
-      const room = roomManager.getRoom(roomCode);
-      if (!room || room.phase !== 'playing') {
-        return ack({ ok: false, error: 'Match is not live' });
-      }
-      const player = room.players.getPlayerBySocket(socket.id);
-      if (!player) return ack({ ok: false, error: 'Player not found' });
-      const ok = room.simulation.castCrowdVote?.(player.id, modifierId) ?? false;
-      ack(ok ? { ok: true } : { ok: false, error: 'Already voted or active fighter' });
-    });
-
     on('player:leave', PlayerLeaveSchema, ({ roomCode }, ack) => {
       rtcManager.closePeer(socket.id);
       const room = roomManager.getRoom(roomCode);
@@ -1125,7 +1034,6 @@ export async function createGameServer(
         if (!disconnected) return;
         activeMovementState.set(disconnected.id, false);
         room.simulation.onPlayerGone?.(disconnected.id);
-        library.playerGone(room.roomCode, disconnected.id);
         roomManager.refreshLeader(room);
         logger.log(
           'PLAYER_DISCONNECTED',
@@ -1250,38 +1158,11 @@ export async function createGameServer(
       }
 
       io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
-      if (room.simulation.getTick() % 8 === 0 || stepRes.combatChanged || stepRes.matchEnded) {
-        emitControllerHud(room);
-      }
     }
 
     lastTickTime = nowPerf;
     scheduleNextTick();
   };
-
-  function emitControllerHud(room: ReturnType<typeof roomManager.getRoom>): void {
-    if (!room) return;
-    if (room.simulation.getPrivateControllerHud) {
-      for (const p of room.players.getAllInternal()) {
-        if (!p.connected || p.isBot) continue;
-        const sock = io.sockets.sockets.get(p.socketId);
-        if (!sock) continue;
-        const payload = room.simulation.getPrivateControllerHud(room.roomCode, p.id);
-        if (payload) {
-          sock.emit('controller:hud', {
-            roomCode: room.roomCode,
-            gameId: room.gameId,
-            ...payload,
-          });
-          const slots = ['main', 's1', 's2', 's3', 's4'] as const;
-          for (const slot of slots) {
-            sock.emit('controller:ability-state', { slot, state: 'ready', pct: 1 });
-          }
-        }
-      }
-      return;
-    }
-  }
 
   scheduleNextTick();
 
@@ -1304,11 +1185,11 @@ export async function createGameServer(
     certBundle,
     host,
     roomManager,
+    sessionManager,
     logger,
     close: async () => {
       closed = true;
       rtcManager.closeAll();
-      await library.close();
       if (tickHandle) {
         clearTimeout(tickHandle);
         tickHandle = null;
@@ -1316,6 +1197,8 @@ export async function createGameServer(
       for (const room of roomManager.listRooms()) {
         room.simulation.close?.();
       }
+      sessionManager.expire();
+      roomStore.close();
       if (viteDevServer) {
         await viteDevServer.close();
       }

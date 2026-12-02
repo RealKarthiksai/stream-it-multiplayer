@@ -4,17 +4,14 @@ import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
   type GameSnapshot,
-  type ModeKind,
 } from '../../../../shared/types/index.js';
 import { ArenaScene } from '../game/ArenaScene.js';
 
 interface ArenaCanvasProps {
   snapshot: GameSnapshot | null;
-  modeKind: ModeKind;
 }
 
-export function ArenaCanvas({ snapshot, modeKind }: ArenaCanvasProps) {
-  const effectiveMode = snapshot?.modeKind ?? modeKind;
+export function ArenaCanvas({ snapshot }: ArenaCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<ArenaScene | null>(null);
   const gameRef = useRef<Phaser.Game | null>(null);
@@ -45,13 +42,11 @@ export function ArenaCanvas({ snapshot, modeKind }: ArenaCanvasProps) {
       game.destroy(true);
       gameRef.current = null;
     };
-  }, [effectiveMode]);
+  }, []);
 
   useEffect(() => {
-    if (snapshot && sceneRef.current) {
-      sceneRef.current.applySnapshot(snapshot);
-    }
-  }, [snapshot, effectiveMode]);
+    if (snapshot && sceneRef.current) sceneRef.current.applySnapshot(snapshot);
+  }, [snapshot]);
 
   return <div ref={containerRef} className="arena-mount" data-testid="phaser-arena" />;
 }

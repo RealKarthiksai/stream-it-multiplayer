@@ -16,6 +16,34 @@ export interface PhoneGuardsState {
   toggleLockdown: (orientation?: 'landscape' | 'any') => Promise<void>;
 }
 
+export function getEdgeClearance(): number {
+  return 24;
+}
+
+export function isPortraitOrientation(width: number, height: number): boolean {
+  return height >= width;
+}
+
+interface HistoryGuardTarget {
+  pushState?: (data: unknown, unused: string, url?: string | URL | null) => void;
+  addEventListener: (type: string, listener: EventListener) => void;
+  removeEventListener: (type: string, listener: EventListener) => void;
+  state?: unknown;
+}
+
+export function installHistoryGuard(
+  target: HistoryGuardTarget,
+  onLeave: () => void,
+): () => void {
+  try {
+    const url = typeof window !== 'undefined' ? window.location.href : undefined;
+    target.pushState?.({ pulseArenaGuard: true }, '', url);
+  } catch {}
+  const guard = (_event: Event) => onLeave();
+  target.addEventListener('popstate', guard);
+  return () => target.removeEventListener('popstate', guard);
+}
+
 /**
  * Mitigates mobile controller quirks:
  * - Screen Wake Lock (`navigator.wakeLock`) with auto re-acquire on tab resume
@@ -25,8 +53,9 @@ export interface PhoneGuardsState {
 export function usePhoneGuards(options: {
   active: boolean;
   strictTouchLock: boolean;
+  onPopStateLeave?: () => void;
 }): PhoneGuardsState {
-  const { active, strictTouchLock } = options;
+  const { active, strictTouchLock, onPopStateLeave } = options;
 
   const wakeSentinelRef = useRef<WakeLockSentinel | null>(null);
   const [wakeLockActive, setWakeLockActive] = useState(false);
@@ -103,6 +132,11 @@ export function usePhoneGuards(options: {
     mq.addEventListener('change', sync);
     return () => mq.removeEventListener('change', sync);
   }, []);
+
+  useEffect(() => {
+    if (!active || !onPopStateLeave || typeof window === 'undefined') return;
+    return installHistoryGuard(window.history as unknown as HistoryGuardTarget, onPopStateLeave);
+  }, [active, onPopStateLeave]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;

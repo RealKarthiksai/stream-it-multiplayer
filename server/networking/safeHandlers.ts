@@ -21,6 +21,21 @@ export type SafeOn = <E extends ClientEvent, S extends z.ZodTypeAny>(
   handler: Handler<E, S>
 ) => void;
 
+export interface SafeOnOptions {
+  maxPayloadBytes?: number;
+  maxEventsPerSecond?: number;
+}
+
+const dropCounts = new WeakMap<object, number>();
+
+export function getProtocolDropCount(socket: object): number {
+  return dropCounts.get(socket) ?? 0;
+}
+
+function recordDrop(socket: object): void {
+  dropCounts.set(socket, (dropCounts.get(socket) ?? 0) + 1);
+}
+
 /**
  * The only way handlers are attached. Phones are untrusted: a missing payload, a missing ack or
  * a throwing handler must never reach the process. Payload contents are never logged.
@@ -28,16 +43,45 @@ export type SafeOn = <E extends ClientEvent, S extends z.ZodTypeAny>(
 export function createSafeOn(
   socket: GameSocket,
   logger: ServerLogger,
-  onActivity: (event: ClientEvent) => void
+  onActivity: (event: ClientEvent) => void,
+  options: SafeOnOptions = {}
 ): SafeOn {
   const raw = socket as unknown as {
     on(event: string, listener: (...args: unknown[]) => void): void;
   };
+  const maxPayloadBytes = options.maxPayloadBytes ?? 131_072;
+  let eventWindowStart = Date.now();
+  let eventWindowCount = 0;
+  const maxEventsPerSecond = options.maxEventsPerSecond ?? 240;
   return (event, schema, handler) => {
     raw.on(event, (...args) => {
       const last = args[args.length - 1];
       const reply = typeof last === 'function' ? (last as (res: unknown) => void) : null;
       const payload = args[0] === last && reply ? {} : args[0] ?? {};
+      let payloadBytes = 0;
+      try {
+        payloadBytes = Buffer.byteLength(JSON.stringify(payload), 'utf8');
+      } catch {
+        recordDrop(socket);
+        reply?.({ ok: false, code: 'INVALID_INPUT', error: 'Invalid request' });
+        return;
+      }
+      if (payloadBytes > maxPayloadBytes) {
+        recordDrop(socket);
+        reply?.({ ok: false, code: 'INVALID_INPUT', error: 'Request is too large' });
+        return;
+      }
+      const now = Date.now();
+      if (now - eventWindowStart >= 1000) {
+        eventWindowStart = now;
+        eventWindowCount = 0;
+      }
+      eventWindowCount++;
+      if (eventWindowCount > maxEventsPerSecond) {
+        recordDrop(socket);
+        reply?.({ ok: false, code: 'RATE_LIMITED', error: 'Too many requests' });
+        return;
+      }
       let acked = false;
       const ack = (res: unknown) => {
         if (acked) return;
@@ -50,6 +94,7 @@ export function createSafeOn(
           onActivity(event);
           const parsed = schema.safeParse(payload);
           if (!parsed.success) {
+            recordDrop(socket);
             ack({
               ok: false,
               code: 'INVALID_INPUT',

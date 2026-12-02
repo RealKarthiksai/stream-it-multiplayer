@@ -17,7 +17,8 @@ import {
 import { canPressAbility, hitTestButton, shouldSwitchButton, type HitButtonPosition } from './hitTest.js';
 import { classifyGesture, directionFromFlick, shouldArmCharge } from './gestures.js';
 import { applyStickResponse } from './stickMath.js';
-import { triggerTactile } from '../utils/tactile.js';
+import { triggerTactile } from './tactile.js';
+import { TouchInputSource } from './InputSource.js';
 
 type PointerKind = 'stick' | 'button';
 
@@ -65,6 +66,9 @@ export function ControlsSurface({
   const knobRef = useRef<HTMLDivElement>(null);
   const stickOriginRef = useRef({ x: 0, y: 0 });
   const pointersRef = useRef<Map<number, ActivePointer>>(new Map());
+  const touchInputSourceRef = useRef(
+    new TouchInputSource((frame) => onVectorChange(frame.lx, frame.ly))
+  );
   const [portrait, setPortrait] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(() => {
     try {
@@ -120,7 +124,7 @@ export function ControlsSurface({
       if (active.slot) onSlotUp(active.slot);
     }
     pointersRef.current.clear();
-    onVectorChange(0, 0);
+    touchInputSourceRef.current.release();
     onGesture(0);
     if (knobRef.current) knobRef.current.style.transform = 'translate(-50%, -50%)';
   }, [onGesture, onSlotUp, onVectorChange]);
@@ -241,7 +245,13 @@ export function ControlsSurface({
         1,
         profile.stick.snap8,
       );
-      onVectorChange(normalized.lx, normalized.ly);
+      touchInputSourceRef.current.emitIntent({
+        lx: normalized.lx,
+        ly: normalized.ly,
+        rx: 0,
+        ry: 0,
+        buttons: 0,
+      });
       return;
     }
 
@@ -279,7 +289,7 @@ export function ControlsSurface({
       onSlotUp(active.slot!);
     }
     if (active.kind === 'stick') {
-      onVectorChange(0, 0);
+      touchInputSourceRef.current.release();
       if (knobRef.current) knobRef.current.style.transform = 'translate(-50%, -50%)';
       if (baseRef.current) baseRef.current.classList.remove('active');
     }
@@ -292,7 +302,7 @@ export function ControlsSurface({
     clearCharge(active);
     if (active.slot) onSlotUp(active.slot);
     if (active.kind === 'stick') {
-      onVectorChange(0, 0);
+      touchInputSourceRef.current.release();
       if (knobRef.current) knobRef.current.style.transform = 'translate(-50%, -50%)';
       if (baseRef.current) baseRef.current.classList.remove('active');
     }

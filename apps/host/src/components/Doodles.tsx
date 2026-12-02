@@ -50,56 +50,40 @@ export function ModeTacticalMap({
       <line x1="600" y1="36" x2="600" y2={ARENA_HEIGHT - 36} stroke="rgba(255, 255, 255, 0.06)" strokeWidth="4" strokeDasharray="20 14" />
       <line x1="36" y1="360" x2={ARENA_WIDTH - 36} y2="360" stroke="rgba(255, 255, 255, 0.06)" strokeWidth="4" strokeDasharray="20 14" />
       <circle cx="600" cy="360" r="190" fill="none" stroke="rgba(129, 140, 248, 0.22)" strokeWidth="4" />
-
-      {gameId === 'mega-arena' && (
-        <rect
-          x="130"
-          y="130"
-          width={ARENA_WIDTH - 260}
-          height={ARENA_HEIGHT - 260}
-          rx="12"
-          fill="rgba(255, 92, 53, 0.08)"
-          stroke="#FF5C35"
-          strokeWidth="6"
-          strokeDasharray="24 14"
-        />
-      )}
-
+      <rect
+        x="130"
+        y="130"
+        width={ARENA_WIDTH - 260}
+        height={ARENA_HEIGHT - 260}
+        rx="12"
+        fill="rgba(255, 92, 53, 0.08)"
+        stroke="#FF5C35"
+        strokeWidth="6"
+        strokeDasharray="24 14"
+      />
       {obstacles.map((obs, idx) => (
-        <g key={idx}>
-          <rect
-            x={obs.x}
-            y={obs.y}
-            width={obs.w}
-            height={obs.h}
-            rx="8"
-            fill="#1B2236"
-            stroke={accentColor}
-            strokeWidth="5"
-          />
-        </g>
+        <rect
+          key={idx}
+          x={obs.x}
+          y={obs.y}
+          width={obs.w}
+          height={obs.h}
+          rx="8"
+          fill="#1B2236"
+          stroke={accentColor}
+          strokeWidth="5"
+        />
       ))}
-
-      {spawns.map((sp, idx) => (
-        <g key={idx}>
-          <circle
-            cx={sp.x}
-            cy={sp.y}
-            r="34"
-            fill="none"
-            stroke={idx % 2 === 0 ? accentColor : '#FFFFFF'}
-            strokeWidth="3"
-            opacity="0.3"
-          />
-          <circle
-            cx={sp.x}
-            cy={sp.y}
-            r="20"
-            fill={idx % 2 === 0 ? accentColor : '#FFFFFF'}
-            stroke="#090C14"
-            strokeWidth="4"
-          />
-        </g>
+      {spawns.map((spawn, idx) => (
+        <circle
+          key={idx}
+          cx={spawn.x}
+          cy={spawn.y}
+          r="20"
+          fill={idx % 2 === 0 ? accentColor : '#FFFFFF'}
+          stroke="#090C14"
+          strokeWidth="4"
+        />
       ))}
     </svg>
   );
@@ -120,12 +104,8 @@ export function SpatialGridHorizon() {
           <stop offset="100%" stopColor="rgba(34, 211, 238, 0.25)" />
         </linearGradient>
       </defs>
-
-      {/* Concentric Orbital Rings */}
       <circle cx="1140" cy="430" r="320" fill="none" stroke="rgba(255,255,255,0.045)" strokeWidth="1.5" />
       <circle cx="1140" cy="430" r="460" fill="none" stroke="rgba(34,211,238,0.06)" strokeWidth="1.5" strokeDasharray="10 14" />
-
-      {/* Perspective Acoustic/Spatial Horizon Mesh */}
       <g stroke="url(#paPerspectiveFade)" strokeWidth="1">
         <line x1="800" y1="540" x2="-120" y2="900" />
         <line x1="800" y1="540" x2="240" y2="900" />

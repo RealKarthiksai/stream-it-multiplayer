@@ -69,10 +69,9 @@ export type JoinPlayerResult =
       error: string;
     };
 
-function defaultLoadoutForGame(gameId: GameId, _slotIndex: number): string {
-  if (gameId === 'mega-arena') {
-    return 'standard';
-  }
+function defaultLoadoutForGame(gameId: GameId, slotIndex: number): string {
+  void gameId;
+  void slotIndex;
   return 'default';
 }
 

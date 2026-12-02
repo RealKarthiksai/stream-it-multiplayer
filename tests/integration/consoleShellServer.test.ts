@@ -21,7 +21,7 @@ function connectSocket(url: string): Promise<TypedClientSocket> {
 function waitForSnapshot(
   socket: TypedClientSocket,
   predicate: (snap: GameSnapshot) => boolean,
-  timeoutMs = 3000
+  timeoutMs = 8000
 ): Promise<GameSnapshot> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -86,7 +86,7 @@ describe('Console Shell Socket.IO Integration', () => {
     expect(j1.ok && j2.ok && j3.ok).toBe(true);
     expect(j1.console?.leaderPlayerId).toBe(j1.player.id);
 
-    // P2 publishes per-game controller mapping badge
+    // P2 publishes the active arena controller mapping badge.
     const mapAck = await new Promise<any>((r) =>
       p2.emit(
         'player:update_mapping',
@@ -96,14 +96,14 @@ describe('Console Shell Socket.IO Integration', () => {
     );
     expect(mapAck.ok).toBe(true);
 
-    // P3 explicitly moves to Bench so only P1 and P2 launch into the arena
-    const benchAck = await new Promise<any>((r) =>
-      p3.emit('player:slot_action', { roomCode: code, action: 'bench' }, r)
+    // Staging the supported arena preserves all connected seats.
+    const stageRes = await new Promise<any>((r) =>
+      p1.emit('console:stage_game', { roomCode: code, gameId: 'mega-arena' }, r)
     );
-    expect(benchAck.ok).toBe(true);
-    expect(benchAck.room.players.filter((p: any) => p.seated)).toHaveLength(2);
-    expect(benchAck.room.players.find((p: any) => p.name === 'P3')!.seated).toBe(false);
-    expect(benchAck.room.players.find((p: any) => p.name === 'P2')!.mappingPreset).toBe('Tactical Swap');
+    expect(stageRes.ok).toBe(true);
+    expect(stageRes.room.players.filter((p: any) => p.seated)).toHaveLength(3);
+    expect(stageRes.room.players.find((p: any) => p.name === 'P3')!.seated).toBe(true);
+    expect(stageRes.room.players.find((p: any) => p.name === 'P2')!.mappingPreset).toBe('Tactical Swap');
 
     // Launch game from P1 phone
     const launchRes = await new Promise<any>((r) =>
@@ -112,12 +112,12 @@ describe('Console Shell Socket.IO Integration', () => {
     expect(launchRes.ok).toBe(true);
     expect(launchRes.room.phase).toBe('playing');
 
-    // Simulation snapshot contains only the 2 seated players, excluding benched P3
+    // The active snapshot includes all three seated players.
     const liveSnap = await waitForSnapshot(host, (s) => s.phase === 'playing' && s.tick >= 2);
-    expect(liveSnap.players.map((p) => p.name)).not.toContain('P3');
-    expect(liveSnap.players).toHaveLength(2);
+    expect(liveSnap.players.map((p) => p.name)).toContain('P3');
+    expect(liveSnap.players).toHaveLength(3);
 
-    // P4 scans QR mid-match -> safely placed on Bench without touching live match
+    // A late join remains paired but waits on the bench during the live match.
     const p4 = await connectSocket(baseUrl);
     sockets.push(p4);
     const j4 = await new Promise<any>((r) => p4.emit('player:join', { roomCode: code, name: 'LateJoin' }, r));

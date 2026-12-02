@@ -13,8 +13,6 @@ import type {
   RoomPublicState,
   TransportProtocol,
 } from '../types/index.js';
-import type { CrowdModifierId } from '../game/rosters.js';
-import type { LibraryState } from '../library/state.js';
 import type { HapticCue } from '../haptics.js';
 
 export type HostRoomResponse =
@@ -58,11 +56,6 @@ export interface ControllerAbilityStatePayload {
   label?: string;
 }
 
-export interface ControllerHudPayload {
-  roomCode: string;
-  gameId: GameId;
-}
-
 export interface RtcIceCandidateInit {
   candidate: string;
   sdpMid?: string | null;
@@ -71,10 +64,7 @@ export interface RtcIceCandidateInit {
 
 export interface ServerToClientEvents {
   'room:updated': (room: RoomPublicState) => void;
-  /** To the host of the room the library game runs in; idle with lastExit set = back to the shell. */
-  'library:state': (state: LibraryState) => void;
   'game:state': (snapshot: GameSnapshot) => void;
-  'controller:hud': (hud: ControllerHudPayload) => void;
   'controller:ability-state': (payload: ControllerAbilityStatePayload) => void;
   /** To one player's socket only; never broadcast. */
   'controller:haptic': (payload: { cues: HapticCue[] }) => void;
@@ -105,20 +95,6 @@ export type PlayerActionKind =
   | 'fatality_up'
   | 'fatality_down'
   | 'fatality_exec';
-
-export type PartyActionKind =
-  | 'blitz_tap'
-  | 'blitz_hold_start'
-  | 'blitz_hold_end'
-  | 'blitz_choice'
-  | 'table_claim'
-  | 'table_challenge'
-  | 'table_pass'
-  | 'mole_task_complete'
-  | 'mole_strike'
-  | 'mole_sabotage'
-  | 'mole_report'
-  | 'mole_vote';
 
 export type ConsoleNavDirection = 'left' | 'right' | 'up' | 'down' | 'confirm' | 'back';
 
@@ -155,15 +131,6 @@ export interface ClientToServerEvents {
   'host:select_game': (
     payload: { roomCode: string; hostToken: string; gameId: GameId; allowBench?: boolean },
     callback: (res: HostActionResponse) => void
-  ) => void;
-  /** Host computer only. Paths and arguments come from the host's games/local.json, never from here. */
-  'host:library_launch': (
-    payload: { roomCode: string; hostToken: string; libraryId: string },
-    callback: (res: BasicAckResponse) => void
-  ) => void;
-  'host:library_stop': (
-    payload: { roomCode: string; hostToken: string },
-    callback: (res: BasicAckResponse) => void
   ) => void;
   'console:navigate': (
     payload: { roomCode: string; dir: ConsoleNavDirection },
@@ -271,20 +238,6 @@ export interface ClientToServerEvents {
   }) => void;
   'player:select_loadout': (
     payload: { roomCode: string; loadoutId: string },
-    callback?: (res: BasicAckResponse) => void
-  ) => void;
-  'player:crowd_vote': (
-    payload: { roomCode: string; modifierId: CrowdModifierId },
-    callback?: (res: BasicAckResponse) => void
-  ) => void;
-  'player:party_action': (
-    payload: {
-      roomCode: string;
-      kind: PartyActionKind;
-      value?: string;
-      targetId?: string;
-      seq: number;
-    },
     callback?: (res: BasicAckResponse) => void
   ) => void;
   'player:leave': (

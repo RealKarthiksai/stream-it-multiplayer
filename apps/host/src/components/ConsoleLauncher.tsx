@@ -36,8 +36,6 @@ interface ConsoleLauncherProps {
     caFingerprint256: string | null;
   } | null;
   copiedUrl: boolean;
-  showTrustQr: boolean;
-  trustQrData: { trustUrl: string; qrDataUrl: string } | null;
   onSetScreen: (screen: ConsoleScreen) => void;
   onSetCategory: (category: ConsoleCategory) => void;
   onFocusGame: (gameId: GameId) => void;
@@ -52,7 +50,6 @@ interface ConsoleLauncherProps {
   onRefreshIps: () => void;
   onSelectIp: (ip: string) => void;
   onSetProtocol: (protocol: TransportProtocol) => void;
-  onToggleTrustQr: () => void;
 }
 
 const CATEGORY_TABS: ReadonlyArray<{ id: ConsoleCategory; label: string }> = [
@@ -71,8 +68,6 @@ export function ConsoleLauncher({
   onCustomIpChange,
   tlsStatus,
   copiedUrl,
-  showTrustQr,
-  trustQrData,
   onSetScreen,
   onSetCategory,
   onFocusGame,
@@ -87,7 +82,6 @@ export function ConsoleLauncher({
   onRefreshIps,
   onSelectIp,
   onSetProtocol,
-  onToggleTrustQr,
 }: ConsoleLauncherProps) {
   const focusedGame: GameDefinition = getGameDefinition(consoleState.focusedGameId);
   const focusedMeta = modeMeta[focusedGame.id];
@@ -470,23 +464,8 @@ export function ConsoleLauncher({
                       >
                         {room?.protocol === 'https' ? 'USE HTTP' : 'USE HTTPS'}
                       </button>
-                      <button
-                        type="button"
-                        className="pa-btn pa-btn-glass pa-btn-xs"
-                        onClick={onToggleTrustQr}
-                      >
-                        {showTrustQr ? 'HIDE CERT' : 'CERT QR'}
-                      </button>
                     </div>
                   </div>
-                  {showTrustQr && trustQrData && (
-                    <div className="pa-tls-qr-card">
-                      <img src={trustQrData.qrDataUrl} alt="Local CA certificate QR" />
-                      <div className="pa-tls-meta">
-                        Scan on iOS/Android for trusted HTTPS Gyro: <strong>{trustQrData.trustUrl}</strong>
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
             </div>

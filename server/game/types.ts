@@ -1,8 +1,4 @@
-import type {
-  ControllerHudPayload,
-  PartyActionKind,
-  PlayerActionKind,
-} from '../../shared/events/index.js';
+import type { PlayerActionKind } from '../../shared/events/index.js';
 import type {
   ArenaObstacle,
   GameId,
@@ -31,14 +27,6 @@ export interface GameSimulation {
     receivedAt?: number
   ): boolean;
   triggerAction(playerId: string, action: PlayerActionKind, seq: number): boolean;
-  handlePartyAction?(
-    playerId: string,
-    payload: { kind: PartyActionKind; value?: string; targetId?: string; seq: number }
-  ): boolean;
-  getPrivateControllerHud?(
-    roomCode: string,
-    playerId: string
-  ): Partial<ControllerHudPayload> | null;
   applyPadState?(
     playerId: string,
     pad: {
