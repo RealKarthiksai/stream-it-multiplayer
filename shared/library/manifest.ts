@@ -17,6 +17,19 @@ export const BUILD_STATUSES = ['not-attempted', 'built', 'failed'] as const;
 const nullableText = z.string().min(1).nullable();
 const nullablePlayers = z.number().int().min(1).max(16).nullable();
 
+/** A pinned release archive for `npm run games:fetch`; the hash is checked before extraction. */
+export const ManifestDownloadSchema = z
+  .object({
+    url: z.string().url().startsWith('https://'),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    size_bytes: z.number().int().positive(),
+    archive: z.literal('zip'),
+    /** File name of the game executable inside the archive; the fetch script searches for it. */
+    exe_name: z.string().regex(/^[\w.-]+$/),
+  })
+  .strict();
+export type ManifestDownload = z.output<typeof ManifestDownloadSchema>;
+
 export const ManifestGameSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
@@ -39,6 +52,7 @@ export const ManifestGameSchema = z
     integration_status: z.enum(INTEGRATION_STATUSES),
     build_status: z.enum(BUILD_STATUSES),
     status_note: z.string().min(1),
+    download: ManifestDownloadSchema.nullable().default(null),
     /** field name -> source of the value (gh, readme, spec, reported, brief) */
     verified: z.record(z.string(), z.string().min(1)),
   })

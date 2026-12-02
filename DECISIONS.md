@@ -10,9 +10,13 @@ Historical alternatives are retained under [`docs/archive/`](docs/archive/README
    remote-connection path must not remove the offline/local network fallback.
 2. **Ship one enabled candidate.** `mega-arena` is the only mode in
    `shared/config/modes.ts`. It is the current candidate, not a measured winner.
-3. **Keep third-party native games out of the default runtime.** Launcher bridges,
-   manifests, and related code live in `labs/external-games/` and are unsupported
-   as a default product path.
+3. **Free open-source party games run through the launcher (2026-12-02, replaces the
+   quarantine).** Only free, redistributable games for one shared screen: no paid games,
+   clones, fan-IP games or tower defense. The phone is a virtual pad (ControlsSurface,
+   `pro-gamepad` profile). The current list is Pixel Wheels only. Downloads are pinned by
+   sha256, fetched by `npm run games:fetch` into gitignored `games/downloads/`, and
+   launching is allowed only from the host screen on the host PC. `PULSE_EXTERNAL_GAMES=0`
+   switches the launcher off.
 4. **Treat remote transport as an adapter boundary.** Direct/WebRTC, relay, and
    TURN-oriented contracts can be tested locally, but provider deployment and
    public reachability are not assumed. No credentials or paid infrastructure are

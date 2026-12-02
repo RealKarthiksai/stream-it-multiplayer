@@ -1,4 +1,4 @@
-import type { GamepadBridgeBackend, GamepadBridgePlatform } from '../../shared/types.js';
+import type { GamepadBridgeBackend, GamepadBridgePlatform } from '../../shared/types/index.js';
 
 export interface GamepadSink {
   start(): void;

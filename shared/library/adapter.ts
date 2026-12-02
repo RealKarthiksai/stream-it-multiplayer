@@ -1,5 +1,5 @@
-import type { HapticEventId } from '../../../../shared/haptics.js';
-import type { InputFrame } from '../../../../shared/library/inputFrame.js';
+import type { HapticEventId } from '../haptics.js';
+import type { InputFrame } from './inputFrame.js';
 
 export interface AdapterCapabilities {
   /** Hard cap for this adapter (native games: 4, XInput limit). */

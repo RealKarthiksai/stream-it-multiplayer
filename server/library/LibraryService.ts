@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { HapticEventId } from '../../../../shared/haptics.js';
+import type { HapticEventId } from '../../shared/haptics.js';
 import type { LaunchPlayer } from '../../shared/library/adapter.js';
-import { BUTTON_NAMES, buttonMask } from '../../../../shared/library/inputFrame.js';
+import { BUTTON_NAMES, buttonMask } from '../../shared/library/inputFrame.js';
 import { parseManifest, type Manifest, type ManifestGame } from '../../shared/library/manifest.js';
 import { parseMapping, type Mapping } from '../../shared/library/mapping.js';
 import type { LibraryExitReason, LibraryState } from '../../shared/library/state.js';
-import { HostRoomActionSchema } from '../../../../shared/schemas/index.js';
+import { HostRoomActionSchema } from '../../shared/schemas/index.js';
 import { WindowsGamepadBridge } from '../bridge/WindowsGamepadBridge.js';
 import type { GamepadSink } from '../bridge/GamepadSink.js';
 import { ExternalProcessAdapter, type ProcessSpec } from './ExternalProcessAdapter.js';
@@ -175,6 +175,10 @@ export class LibraryService {
     const { session } = this;
     if (session?.roomCode !== auth.roomCode) return { ok: false, error: 'No game is running in this room.' };
     return this.stopSession(session);
+  }
+
+  runsIn(roomCode: string): boolean {
+    return this.session?.roomCode === roomCode;
   }
 
   /** True when the room's input belongs to a library game, so no simulation may also handle it. */

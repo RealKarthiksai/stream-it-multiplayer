@@ -116,3 +116,18 @@ new breakdown line decides the next step when the user runs `npm run test:load`:
 event-loop max over 100 ms means profile it (`node --prof`); srvWait p95 under 35 ms
 with high netWait means harness contention (move the clients to a child process);
 tickInterval p95 over 40 ms means the tick loop drifts. The threshold stays at 50 ms.
+
+### P3-P8 summary and follow-ups
+
+- Rate limits are per gameplay event over a 5 s window at twice the peak legitimate rate
+  (pad_state 600, input 600, action 150, ping_report 20, rtc:ice 100), so gyro plus the
+  60 Hz pad stream on the Socket.IO fallback is never dropped and a post-stall TCP burst
+  passes; floods stay capped per socket.
+- The port-fallback test flake came from binding port 0: a parallel test's outbound
+  socket often held `port + 1`. The test now picks a free pair below the ephemeral range.
+- P5 (UI smoke tests) was skipped by the user. P6-P8 done; Pixel Wheels fetch verified
+  (sha256 OK, exe found). Manual checks are in `docs/TESTING.md`.
+- Follow-ups (non-goals here): host launcher UI for library games, relay/TURN deploy, real
+  playtests and device matrix, a 16-phone load run on the target PC, Electron packaging of
+  the bridges and `games/`, splitting RoomManager/PlayerRegistry/ArenaSimulation/ArenaScene,
+  air-fried branch, worktree cleanup.

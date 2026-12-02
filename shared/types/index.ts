@@ -24,7 +24,8 @@ export interface ConsoleState {
   bootStartedAt: number | null;
 }
 
-export type ControllerProfile = 'arena-shooter';
+/** `pro-gamepad` drives an external library game: stick plus face buttons, sent as pad state. */
+export type ControllerProfile = 'arena-shooter' | 'pro-gamepad';
 
 export interface GameDefinition {
   id: GameId;

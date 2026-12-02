@@ -213,3 +213,75 @@ Related files: `package.json`, `package-lock.json`, `apps/controller/src/styles.
 - [ ] **Design mock-ups (optional).** `design/look/*.html` used the removed display fonts
   through `/nm/@fontsource/...`. Expected: they now fall back to system fonts; they are
   reference mock-ups only and not shipped.
+
+## P7: README matches the code
+
+Related files: `README.md`, `package.json`, `server/index.ts`, `server/app.ts`,
+`server/http/routes.ts`, `server/networking/tlsCertManager.ts`.
+
+- [ ] **Quick start.** On a clean clone run the README's `npm ci`, `npm run build`,
+  `npm start`, then open `http://localhost:3000/host`.
+  Expected: the host screen loads and a room can be created.
+- [ ] **Every script exists.** For each `npm run X` in the README, run it (or check
+  `package.json`). Expected: no "Missing script" error.
+- [ ] **Environment table.** Start with `PORT=3100 HTTPS_PORT=3543 npm start`, then with
+  `DISABLE_HTTPS=1`, then `DEFAULT_PROTOCOL=http`, `PULSE_DATA_DIR=<tmp>`,
+  `PULSE_CERT_DIR=<tmp2>`, `PULSE_EXTERNAL_GAMES=0`.
+  Expected: each behaves as its README row says (ports move, no HTTPS listener, QR shows
+  `http://`, `rooms/` appears under `<tmp>`, certificates under `<tmp2>`, launcher off).
+- [ ] **Trust steps.** Follow the README's HTTPS section on one iPhone and one Android
+  phone. Expected: the steps are correct as written and `https://<LAN-IP>:3443/join/<code>`
+  opens without a warning.
+
+## P8: OSS games in the launcher (Pixel Wheels)
+
+Related files: `games/manifest.json`, `games/pixelwheels/mapping.json`,
+`games/local.example.json`, `scripts/fetch-games.ts`, `shared/library/{manifest,mapping,state}.ts`,
+`server/library/*`, `server/bridge/*`, `server/sockets/libraryHandlers.ts`,
+`server/sockets/{context,playerHandlers}.ts`, `shared/events/index.ts`,
+`apps/controller/src/hooks/{useLibraryPad,useControllerSocket}.ts`,
+`apps/controller/src/controls/profiles/pro-gamepad.json`, `scripts/vigem_bridge.py`.
+
+- [ ] **Fetch.** Run `npm run games:fetch -- pixelwheels`.
+  Expected: `sha256 OK (7a87920415d95baab9993425b80adbb1ae793c697048045d169cdee4156aadf8)`,
+  then `exe: ...\games\downloads\pixelwheels\extracted\pixelwheels-1.0.1-windows64\pixelwheels.exe`
+  and `games/local.json` holds that path. A second run prints `archive already verified`.
+  `git status` shows neither `games/downloads/` nor `games/local.json`.
+  (Checked once during implementation on this PC.)
+- [ ] **Fetch refuses bad input.** `npm run games:fetch -- nosuch` exits 1 with
+  `unknown game "nosuch"`. Edit one hex digit of the sha256 in a copy of the manifest and
+  run again: it fails with `verification failed` and leaves no `.part` file and no extract.
+- [ ] **Pads driver.** Install ViGEmBus v1.22.0 and `pip install vgamepad`.
+  Expected: after launch, `library:state` reports `pads.driverStatus: 'ready'`; without the
+  driver it reports `monitor-only` and the game still starts.
+- [ ] **Launch from the host PC.** Create a room on `http://localhost:3000/host`, join 2
+  phones, then from the host page's DevTools console send
+  `host:library_launch` with `{ roomCode, hostToken, libraryId: 'pixelwheels' }`
+  (there is no host button yet; see follow-ups).
+  Expected: ack `{ ok: true }`, Pixel Wheels opens on the shared screen, and both phones
+  switch to the gamepad layout (stick, A, B, X, Y, START).
+- [ ] **Launch refused off the host PC.** Repeat the launch from a host page opened on
+  another device over the LAN. Expected: `Open the host screen on this PC to launch games.`
+- [ ] **4-phone play.** With 4 phones joined, pick 4 players in Pixel Wheels and race.
+  Expected: each phone steers its own kart; A/B/X/Y act as Pixel Wheels' gamepad buttons;
+  stick up/down are not swapped; a fifth phone gets no pad (XInput limit 4).
+- [ ] **Stop and crash.** Send `host:library_stop`, and separately close the game window.
+  Expected: phones return to the waiting screen; no `pixelwheels`/`java` process is left
+  in Task Manager.
+- [ ] **Flag off.** Start with `PULSE_EXTERNAL_GAMES=0` and send `host:library_launch`.
+  Expected: no ack (the handler is not registered); arena play is unaffected.
+- [ ] **Arena unaffected.** With the launcher on but no game running, play Mega Arena.
+  Expected: same behaviour as before P8.
+
+## Follow-ups (not done in this brief)
+
+- [ ] Host launcher UI: a Pixel Wheels card on the host that sends `host:library_launch`
+  and shows `library:state` (the socket API exists; there is no button yet).
+- [ ] Relay/TURN deployment for phones outside the LAN.
+- [ ] Real playtests on the device matrix (iOS Safari, Android Chrome, 16 phones) and a
+  `npm run test:load` run on the target PC (p95 under 50 ms in 3 runs).
+- [ ] Split `server/rooms/RoomManager.ts`, `server/players/PlayerRegistry.ts`,
+  `server/game/ArenaSimulation.ts` and `apps/host/src/game/ArenaScene.ts` (over 500 lines).
+- [ ] Packaged (Electron) builds do not ship `games/`; the launcher there is untested.
+- [ ] Host CSS still styles the deleted console launcher components; prune like P6 did
+  for the controller. `shared/game/mappings.ts` helpers lost their last UI caller.

@@ -10,6 +10,7 @@ import type { WebRtcPeerManager } from '../net/WebRtcPeerManager.js';
 import type { SessionManager } from '../sessions/SessionManager.js';
 import { attachSignaling } from '../signaling/attachSignaling.js';
 import { emitRoomUpdated, type GameIo } from '../game/simulationLoop.js';
+import type { LibraryRuntime } from './libraryHandlers.js';
 
 /** Server-wide state and room broadcast helpers shared by every socket handler. */
 export interface ServerContext {
@@ -18,6 +19,8 @@ export interface ServerContext {
   sessionManager: SessionManager;
   logger: ServerLogger;
   rtcManager: WebRtcPeerManager;
+  /** Null when external games are switched off (PULSE_EXTERNAL_GAMES=0). */
+  library: LibraryRuntime | null;
   /** Last movement state per player, so start/stop logs fire only on change. */
   activeMovementState: Map<string, boolean>;
   lastLogTimeByRoom: Map<string, number>;
@@ -40,11 +43,12 @@ export interface ServerContextDeps {
   sessionManager: SessionManager;
   logger: ServerLogger;
   rtcManager: WebRtcPeerManager;
+  library: LibraryRuntime | null;
   ensureHttpsSanForIps: (ips: readonly string[]) => void;
 }
 
 export function createServerContext(deps: ServerContextDeps): ServerContext {
-  const { io, roomManager, logger } = deps;
+  const { io, roomManager, logger, library } = deps;
   const activeMovementState = new Map<string, boolean>();
   const lastLogTimeByRoom = new Map<string, number>();
 
@@ -83,6 +87,7 @@ export function createServerContext(deps: ServerContextDeps): ServerContext {
     activeMovementState.delete(playerId);
     lastLogTimeByRoom.delete(playerId);
     room.simulation.onPlayerGone?.(playerId);
+    library?.service.playerGone(room.roomCode, playerId);
     roomManager.refreshLeader(room);
     emitRoomUpdatedFor(room);
     if (room.phase === 'playing') emitHostSnapshot(room);
@@ -105,6 +110,7 @@ export function createServerContext(deps: ServerContextDeps): ServerContext {
   };
 
   const announceRoomClosed = (room: ManagedRoom, reason: string) => {
+    void library?.service.roomClosed(room.roomCode);
     const name = `room:${room.roomCode}`;
     io.to(name)
       .except(`${name}:host`)

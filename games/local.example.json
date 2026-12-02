@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "python": "C:\\path\\to\\venv\\Scripts\\python.exe",
+  "games": {
+    "pixelwheels": {
+      "exe": "C:\\path\\to\\anti\\games\\downloads\\pixelwheels\\extracted\\pixelwheels-1.0.1-windows64\\pixelwheels.exe",
+      "args": []
+    }
+  }
+}

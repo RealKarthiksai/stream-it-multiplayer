@@ -1,13 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseManifest } from '../shared/library/manifest.js';
+import { parseManifest } from '../../shared/library/manifest.js';
 
-const raw: unknown = JSON.parse(
-  readFileSync(resolve(process.cwd(), 'labs/external-games/games/manifest.json'), 'utf8')
-);
+const raw: unknown = JSON.parse(readFileSync(resolve(process.cwd(), 'games/manifest.json'), 'utf8'));
 
-describe('labs/external-games/games/manifest.json', () => {
+describe('games/manifest.json', () => {
   const manifest = parseManifest(raw);
 
   it('parses, with unique ids', () => {
@@ -25,8 +23,13 @@ describe('labs/external-games/games/manifest.json', () => {
 
   it('keeps reference-only games out of integration', () => {
     const refs = manifest.games.filter((g) => g.integration_type === 'reference-only');
-    expect(refs.map((g) => g.id)).toContain('alpha-squadron');
     for (const game of refs) expect(game.integration_status).toBe('reference-only');
+  });
+
+  it('pins every launchable game to a hashed download', () => {
+    const launchable = manifest.games.filter((g) => g.integration_type === 'external-process');
+    expect(launchable.map((g) => g.id)).toContain('pixelwheels');
+    for (const game of launchable) expect(game.download?.sha256, game.id).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "deadzone": 0.12,
+  "curve": "linear",
+  "axes": [
+    { "from": "lx", "to": { "axis": "lx" } },
+    { "from": "ly", "to": { "axis": "ly" } }
+  ],
+  "buttons": [
+    { "from": "A", "to": { "button": "A" } },
+    { "from": "B", "to": { "button": "B" } },
+    { "from": "X", "to": { "button": "X" } },
+    { "from": "Y", "to": { "button": "Y" } },
+    { "from": "LB", "to": { "button": "LB" } },
+    { "from": "RB", "to": { "button": "RB" } },
+    { "from": "START", "to": { "button": "START" } },
+    { "from": "BACK", "to": { "button": "BACK" } }
+  ]
+}

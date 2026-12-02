@@ -82,6 +82,22 @@ const PROFILE_SPECS: Record<ControllerProfile, ProfileMappingSpec> = {
       },
     ],
   },
+  // Library games remap in games/<id>/mapping.json; the phone passes buttons through unchanged.
+  'pro-gamepad': {
+    slots: [],
+    actions: [],
+    presets: [
+      {
+        id: 'passthrough',
+        name: 'Gamepad',
+        description: 'Buttons go to the game as A, B, X, Y and START',
+        bindings: {},
+        stickDeadzone: 0.12,
+        autoFireHold: false,
+        leftHanded: false,
+      },
+    ],
+  },
 };
 
 export function getProfileButtonSlots(profile: ControllerProfile): readonly MappingButtonSlot[] {

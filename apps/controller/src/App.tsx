@@ -12,6 +12,7 @@ import { usePadSender } from './hooks/usePadSender.js';
 import { usePhoneGuards } from './hooks/usePhoneGuards.js';
 import { recordControllerTelemetry, useControllerSocket } from './hooks/useControllerSocket.js';
 import { useRtcInput } from './hooks/useRtcInput.js';
+import { useLibraryPad } from './hooks/useLibraryPad.js';
 import { triggerTactile } from './utils/tactile.js';
 import type { PadSendResult, PadState } from './utils/PadFrameSender.js';
 import { ControlsSurface } from './controls/ControlsSurface.js';
@@ -38,6 +39,7 @@ export function App() {
     setActiveRoomCode,
     roomPhase,
     setRoomPhase,
+    libraryActive,
     abilityStates,
     tlsInfo,
     roomGameInfo,
@@ -224,10 +226,16 @@ export function App() {
     enabled:
       socketConnected &&
       Boolean(activeRoomCode) &&
-      roomPhase === 'playing',
+      (roomPhase === 'playing' || libraryActive),
     channelOpen: rtcReady,
     send: sendPad,
   });
+
+  const profile: ControllerProfile = libraryActive
+    ? 'pro-gamepad'
+    : (roomGameInfo?.controllerProfile ?? 'arena-shooter');
+  const profileData = loadControllerProfile(profile);
+  const libraryPad = useLibraryPad(libraryActive, profileData, emitPadState);
 
   useEffect(() => {
     if (roomPhase !== 'playing') return;
@@ -361,7 +369,7 @@ export function App() {
     );
   }
 
-  if (roomPhase !== 'playing') {
+  if (roomPhase !== 'playing' && !libraryActive) {
     return (
       <WaitingScreen
         activeRoomCode={activeRoomCode}
@@ -378,28 +386,31 @@ export function App() {
   }
 
   // Screen 3: Active phone controller
-  const profile: ControllerProfile = roomGameInfo?.controllerProfile ?? 'arena-shooter';
 
   return (
     <div className="controller-shell" data-screen="controller" data-profile={profile}>
       <ControlsSurface
-        profile={loadControllerProfile(profile)}
-        disabled={!socketConnected || !player.alive}
+        profile={profileData}
+        disabled={!socketConnected || (!libraryActive && !player.alive)}
         mirror={mobileSettings.settings.leftHanded}
         sizeSetting={mobileSettings.settings.buttonScale}
         abilityStates={abilityStates}
         hp={player.hp}
         meter={player.maxAmmo > 0 ? Math.round((player.ammo / player.maxAmmo) * 100) : undefined}
         ammo={player.ammo}
-        onVectorChange={handleVectorChange}
+        onVectorChange={libraryActive ? libraryPad.onStick : handleVectorChange}
         onSlotDown={(slot) => {
-          if (slot === 'main') beginFireHold();
+          if (libraryActive) libraryPad.onButton(slot, true);
+          else if (slot === 'main') beginFireHold();
           else if (slot === 's1') emitAction('dash');
         }}
         onSlotUp={(slot) => {
-          if (slot === 'main') stopFireHold();
+          if (libraryActive) libraryPad.onButton(slot, false);
+          else if (slot === 'main') stopFireHold();
         }}
-        onGesture={() => emitAction('dash')}
+        onGesture={() => {
+          if (!libraryActive) emitAction('dash');
+        }}
         onPause={() => setErrorMsg('Pause is controlled by the host')}
       />
       <div className="player-hud-bar">

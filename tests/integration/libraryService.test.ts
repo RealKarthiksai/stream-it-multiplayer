@@ -4,23 +4,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveSameOrigin } from '../apps/host/WebEmbeddedAdapter.js';
-import { WindowsGamepadBridge } from '../server/bridge/WindowsGamepadBridge.js';
-import type { GamepadSink } from '../server/bridge/GamepadSink.js';
-import { ROOM_CODE_LENGTH } from '../../../shared/types/index.js';
-import { KeyboardBridge } from '../server/library/KeyboardBridge.js';
-import { LibraryLaunchSchema, LibraryService } from '../server/library/LibraryService.js';
-import type { LibraryState } from '../shared/library/state.js';
-import { killTree, orphansOf } from '../server/library/processTree.js';
-import { alivePids, killRuns, readRuns } from './fixtures/fakeGameRuns.js';
+import { resolveSameOrigin } from '../../apps/host/src/library/WebEmbeddedAdapter.js';
+import { WindowsGamepadBridge } from '../../server/bridge/WindowsGamepadBridge.js';
+import type { GamepadSink } from '../../server/bridge/GamepadSink.js';
+import { ROOM_CODE_LENGTH } from '../../shared/types/index.js';
+import { KeyboardBridge } from '../../server/library/KeyboardBridge.js';
+import { LibraryLaunchSchema, LibraryService } from '../../server/library/LibraryService.js';
+import type { LibraryState } from '../../shared/library/state.js';
+import { killTree, orphansOf } from '../../server/library/processTree.js';
+import { alivePids, killRuns, readRuns } from '../fixtures/fakeGameRuns.js';
 
-vi.mock('../server/library/processTree.js', async (importActual) => {
-  const actual = await importActual<typeof import('../server/library/processTree.js')>();
+vi.mock('../../server/library/processTree.js', async (importActual) => {
+  const actual = await importActual<typeof import('../../server/library/processTree.js')>();
   return { ...actual, killTree: vi.fn(actual.killTree) };
 });
 
-const FIXTURE = path.resolve('labs/external-games/tests/fixtures/fakeGame.mjs');
-const SCRIPTS = path.resolve('labs/external-games/scripts');
+const FIXTURE = path.resolve('tests/fixtures/fakeGame.mjs');
+const SCRIPTS = path.resolve('scripts');
 const PYTHON = (process.platform === 'win32' ? ['py', 'python'] : ['python3']).find(
   (command) => spawnSync(command, ['--version']).status === 0
 );
@@ -85,7 +85,8 @@ describe('library service with a fake native game', () => {
     for (const script of ['keyboard_bridge.py', 'keyboard_keys.json']) {
       fs.copyFileSync(path.join(SCRIPTS, script), path.join(root, 'scripts', script));
     }
-    writeGames('manifest.json', fs.readFileSync('labs/external-games/games/manifest.json', 'utf8'));
+    // A fixed fixture: the shipped manifest changes with the product's game list.
+    writeGames('manifest.json', fs.readFileSync('tests/fixtures/libraryManifest.json', 'utf8'));
     local({ exe: process.execPath, args: [FIXTURE, control], cwd: root });
 
     pads = [];
@@ -287,7 +288,7 @@ describe('library service with a fake native game', () => {
 });
 
 it.skipIf(!PYTHON)('keyboard bridge logic holds against a mock desktop', { timeout: SLOW }, async () => {
-  const script = path.resolve('labs/external-games/tests/fixtures/keyboard_bridge_test.py');
+  const script = path.resolve('tests/fixtures/keyboard_bridge_test.py');
   const { stderr } = await promisify(execFile)(PYTHON!, [script], { windowsHide: true });
   expect(stderr).toMatch(/\nOK/);
 });

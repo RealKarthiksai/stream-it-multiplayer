@@ -1,4 +1,4 @@
-import type { GamepadBridgeBackend, GamepadBridgePlatform } from '../types.js';
+import type { GamepadBridgeBackend, GamepadBridgePlatform } from '../types/index.js';
 
 // What the host sees of the running library game (server -> host `library:state`).
 

@@ -15,7 +15,8 @@
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
-    "test:load": "tsx tests/load/load-16-clients.ts"
+    "test:load": "tsx tests/load/load-16-clients.ts",
+    "games:fetch": "tsx scripts/fetch-games.ts"
   },
   "build": {
     "appId": "app.pulsearena.desktop",
@@ -32,6 +33,10 @@
       {
         "from": "dist/client",
         "to": "dist/client"
+      },
+      {
+        "from": "scripts",
+        "to": "scripts"
       }
     ],
     "win": {

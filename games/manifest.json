@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "id": "pixelwheels",
+      "name": "Pixel Wheels",
+      "source_url": "https://github.com/agateau/pixelwheels",
+      "language": "Java",
+      "engine": "libGDX",
+      "license": "GPL-3.0-or-later / Apache-2.0 code, CC BY-SA 4.0 assets",
+      "last_activity": "2026",
+      "integration_type": "external-process",
+      "min_players": 1,
+      "max_players": 4,
+      "input_modes": ["gamepad", "keyboard"],
+      "camera_mode": "one shared zooming camera",
+      "controller_profile": "pro-gamepad",
+      "haptic_profile": null,
+      "status": "release-binary-available",
+      "integration_status": "partial",
+      "build_status": "not-attempted",
+      "status_note": "Release 1.0.1 pixelwheels-1.0.1-windows64.zip, fetched with npm run games:fetch -- pixelwheels. Four phones drive four virtual X360 pads (ViGEmBus + vgamepad). Not yet played on this machine.",
+      "download": {
+        "url": "https://github.com/agateau/pixelwheels/releases/download/1.0.1/pixelwheels-1.0.1-windows64.zip",
+        "sha256": "7a87920415d95baab9993425b80adbb1ae793c697048045d169cdee4156aadf8",
+        "size_bytes": 79262554,
+        "archive": "zip",
+        "exe_name": "pixelwheels.exe"
+      },
+      "verified": {
+        "source_url": "gh 2026-12-03",
+        "license": "repo README and LICENSE files",
+        "last_activity": "gh 2026-12-03",
+        "max_players": "brief (MAX_PLAYERS=4)",
+        "camera_mode": "brief",
+        "download": "gh release asset digest 2026-12-03"
+      }
+    }
+  ]
+}

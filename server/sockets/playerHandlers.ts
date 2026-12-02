@@ -99,6 +99,7 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
     if (joinRes.replacedSocketId) server.detachFromRoom(joinRes.replacedSocketId, room.roomCode);
     if (joinRes.isReconnect) {
       room.simulation.onPlayerGone?.(joinRes.player.id);
+      server.library?.service.playerGone(room.roomCode, joinRes.player.id);
     }
 
     roomManager.bindPlayerSocket(socket.id, room.roomCode);
@@ -176,6 +177,15 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
     const room = roomManager.getRoom(payload.roomCode);
     const player = room?.players.getPlayerBySocket(socket.id);
     if (!room || !player) return;
+    // Socket.IO and binary frames both end here; a running library game takes all of them.
+    if (server.library?.service.runsIn(room.roomCode)) {
+      // The stored seq is also the binary frames' floor, so reordered packets never go backwards.
+      if (payload.seq < player.lastInputSeq) return;
+      player.lastInputSeq = payload.seq;
+      const { roomCode: _code, ...pad } = payload;
+      server.library.service.handlePadState(room.roomCode, player.id, pad);
+      return;
+    }
     // A release sent while paused is never repeated, so dropping it would leave the pad held.
     const released =
       !payload.lx &&

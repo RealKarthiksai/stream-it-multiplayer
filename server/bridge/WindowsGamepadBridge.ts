@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { GamepadBridgeBackend, GamepadBridgePlatform } from '../../shared/types.js';
+import type { GamepadBridgeBackend, GamepadBridgePlatform } from '../../shared/types/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 

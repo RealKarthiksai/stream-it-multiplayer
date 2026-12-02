@@ -14,6 +14,7 @@ import type {
   TransportProtocol,
 } from '../types/index.js';
 import type { HapticCue } from '../haptics.js';
+import type { LibraryState } from '../library/state.js';
 
 export type HostRoomResponse =
   | { ok: true; room: RoomPublicState; hostToken: string }
@@ -74,6 +75,8 @@ export interface ServerToClientEvents {
     player?: PlayerPublicState;
   }) => void;
   'room:closed': (payload: { roomCode: string; reason: string }) => void;
+  /** To everyone in the room the library game runs in; phones switch to the pad while it runs. */
+  'library:state': (state: LibraryState) => void;
   'player:ping_report': (payload: { playerId: string; rttMs: number }) => void;
   'rtc:answer': (payload: { sdp: string; type: 'answer' }) => void;
   'rtc:ice': (payload: { candidate: RtcIceCandidateInit | null }) => void;
@@ -209,6 +212,15 @@ export interface ClientToServerEvents {
   'host:back_to_lobby': (
     payload: { roomCode: string; hostToken: string },
     callback: (res: HostActionResponse) => void
+  ) => void;
+  /** Host computer only. Paths and arguments come from the host's games/local.json, never from here. */
+  'host:library_launch': (
+    payload: { roomCode: string; hostToken: string; libraryId: string },
+    callback: (res: BasicAckResponse) => void
+  ) => void;
+  'host:library_stop': (
+    payload: { roomCode: string; hostToken: string },
+    callback: (res: BasicAckResponse) => void
   ) => void;
   'player:join': (
     payload: { roomCode: string; name: string; reconnectToken?: string },

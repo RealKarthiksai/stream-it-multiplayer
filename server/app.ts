@@ -25,6 +25,11 @@ import { registerHostHandlers } from './sockets/hostHandlers.js';
 import { registerConsoleHandlers } from './sockets/consoleHandlers.js';
 import { registerDisconnectHandler, registerPlayerHandlers } from './sockets/playerHandlers.js';
 import { registerRtcHandlers } from './sockets/rtcHandlers.js';
+import {
+  createLibraryRuntime,
+  registerLibraryHandlers,
+  type LibraryTestOptions,
+} from './sockets/libraryHandlers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(
@@ -49,6 +54,10 @@ export interface CreateGameServerOptions {
   serveStatic?: boolean;
   silentLogs?: boolean;
   logFilePath?: string | null;
+  /** External games launcher (games/manifest.json). Default: on unless PULSE_EXTERNAL_GAMES=0. */
+  enableExternalGames?: boolean;
+  /** Test-only: library files, pads and keyboard dry run. */
+  library?: LibraryTestOptions;
 }
 
 export interface RunningGameServer {
@@ -163,7 +172,12 @@ export async function createGameServer(
   });
 
   const rtcManager = new WebRtcPeerManager();
+  const library =
+    (options.enableExternalGames ?? process.env.PULSE_EXTERNAL_GAMES !== '0')
+      ? createLibraryRuntime({ io, roomManager, logger, resourcesDir, dataDir, overrides: options.library })
+      : null;
   const ctx = createServerContext({
+    library,
     io,
     roomManager,
     sessionManager,
@@ -178,6 +192,7 @@ export async function createGameServer(
     registerConsoleHandlers(sc);
     const inputHandlers = registerPlayerHandlers(sc);
     registerRtcHandlers(sc, inputHandlers);
+    if (library) registerLibraryHandlers(sc, library);
     registerDisconnectHandler(sc);
   });
 
@@ -206,6 +221,7 @@ export async function createGameServer(
     logger,
     close: async () => {
       simulationLoop.stop();
+      await library?.service.close();
       rtcManager.closeAll();
       for (const room of roomManager.listRooms()) {
         room.simulation.close?.();

@@ -5,7 +5,7 @@ logs/
 .env
 *.log
 games/local.json
-labs/external-games/games/local.json
+games/downloads/
 data/telemetry/
 .worktrees/
 rooms/

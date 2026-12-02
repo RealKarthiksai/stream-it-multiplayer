@@ -1,13 +1,14 @@
 # External games laboratory
 
-This directory contains experimental external-game manifests, native process
-launchers, and controller bridges. It is not part of the default Pulse Arena
-runtime or packaged builds and is unsupported for normal gameplay.
-The default Vite dev server only serves `apps/` and `shared/` sources.
+The launcher, bridges, manifest and their tests moved back into the main tree
+(`server/library`, `server/bridge`, `shared/library`, `games/`, `scripts/`); see
+DECISIONS.md item 3.
 
-Machine-specific launch settings belong in `games/local.json` here; that file
-is ignored by Git.
+What is left here is UI that is not wired into the apps:
 
-The code is retained for isolated research only. Do not copy its launch or
-process-management paths into the default app without a separate review and
-explicit product decision.
+- `apps/controller/GamepadBridgePad.tsx`: the old phone pad for native games. Phones now use
+  ControlsSurface with the `pro-gamepad` profile instead.
+- `apps/host/components/GamepadBridgeMonitor.tsx`: a host view of the virtual pads. A host
+  launcher UI for library games is a follow-up.
+
+These files are not compiled or tested.

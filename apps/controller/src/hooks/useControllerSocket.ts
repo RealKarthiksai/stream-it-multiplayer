@@ -66,6 +66,8 @@ export function useControllerSocket() {
   const [player, setPlayer] = useState<PlayerPublicState | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [roomPhase, setRoomPhase] = useState<RoomPhase>('lobby');
+  /** True while the host runs an external library game; the phone becomes its gamepad. */
+  const [libraryActive, setLibraryActive] = useState(false);
   const [abilityStates, setAbilityStates] = useState<
     Partial<Record<AbilityStatePayload['slot'], AbilityStatePayload>>
   >({});
@@ -237,7 +239,12 @@ export function useControllerSocket() {
       setRoomPhase(phase);
     });
 
+    socket.on('library:state', (state) => {
+      setLibraryActive(state.phase !== 'idle');
+    });
+
     socket.on('room:closed', ({ roomCode: closedCode, reason }) => {
+      setLibraryActive(false);
       clearSession(closedCode);
       activeVectorRef.current = { dx: 0, dy: 0 };
       setPlayer(null);
@@ -299,6 +306,7 @@ export function useControllerSocket() {
     setActiveRoomCode,
     roomPhase,
     setRoomPhase,
+    libraryActive,
     abilityStates,
     tlsInfo,
     roomGameInfo,

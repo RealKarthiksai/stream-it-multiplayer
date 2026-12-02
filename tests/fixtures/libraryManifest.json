@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "source_url": "https://github.com/TheXTech/TheXTech",
+      "language": "C++",
+      "engine": null,
+      "license": "GPL-3.0",
+      "last_activity": "2026",
+      "min_players": null,
+      "max_players": null,
+      "input_modes": null,
+      "camera_mode": null,
+      "controller_profile": "platformer",
+      "haptic_profile": null,
+      "integration_status": "partial",
+      "build_status": "not-attempted",
+      "verified": {
+        "status": "gh",
+        "license": "gh 2026-12-02",
+        "language": "gh 2026-12-02",
+        "controller_profile": "spec",
+        "source_url": "gh 2026-12-02",
+        "last_activity": "gh 2026-12-02"
+      },
+      "integration_type": "external-process",
+      "id": "thextech",
+      "name": "TheXTech",
+      "status": "release-binary-available",
+      "status_note": "Release v1.7.4.1 thextech-plain-runtime-v1.7.4.1-win64.7z; the user supplies game assets. Never fetch the super-mario-bros-x-* asset. Player count and shared-camera setting not verified."
+    },
+    {
+      "source_url": "https://github.com/STJr/Kart-Public",
+      "language": "C/C++",
+      "engine": null,
+      "license": "GPL-2.0",
+      "last_activity": "2022",
+      "min_players": null,
+      "max_players": null,
+      "input_modes": null,
+      "camera_mode": null,
+      "controller_profile": "kart",
+      "haptic_profile": null,
+      "integration_status": "partial",
+      "build_status": "not-attempted",
+      "verified": {
+        "source_url": "gh",
+        "license": "gh",
+        "last_activity": "gh",
+        "status": "gh",
+        "language": "spec",
+        "controller_profile": "spec"
+      },
+      "integration_type": "external-process",
+      "id": "srb2kart",
+      "name": "SRB2Kart",
+      "status": "release-binary-available",
+      "status_note": "Upstream STJr/Kart-Public, v1.6 (2022) srb2kart-v16-Installer.exe. Saturn v10.1 64bit zip is an optional add-on build. Player count and camera mode not verified."
+    },
+    {
+      "source_url": "https://github.com/Aa-Aanegola/Alpha-Squadron",
+      "language": "JavaScript",
+      "engine": "three.js",
+      "license": null,
+      "last_activity": null,
+      "min_players": null,
+      "max_players": null,
+      "input_modes": null,
+      "camera_mode": null,
+      "controller_profile": null,
+      "haptic_profile": null,
+      "integration_status": "reference-only",
+      "build_status": "not-attempted",
+      "verified": {
+        "source_url": "gh",
+        "language": "spec",
+        "engine": "spec"
+      },
+      "id": "alpha-squadron",
+      "name": "Alpha Squadron",
+      "integration_type": "reference-only",
+      "status": "reference-only",
+      "status_note": "Aa-Aanegola/Alpha-Squadron: no license and Star Wars-derived per its README, so it is not extended or embedded. No source reuse."
+    }
+  ]
+}
