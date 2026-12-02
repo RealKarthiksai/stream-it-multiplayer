@@ -14,7 +14,13 @@ Mega Arena; public networking and real-device acceptance are not claimed.
 
 ## Local development
 
-Requirements: Node.js 20+ and npm.
+Requirements: Node.js 22.13+ and npm (`server/rooms/SqliteRoomStore.ts` uses
+`node:sqlite`, which is available without an experimental flag starting in Node 22.13).
+
+> **Current verification blocker:** `npm run build` fails because both app
+> stylesheets import the missing `shared/design/pocket-era.css`. The development
+> server command below has not been verified to render the UI while that import is
+> unresolved. See the [Task 9 report](.superpowers/sdd/task-9-report.md).
 
 ```sh
 npm ci

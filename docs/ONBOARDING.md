@@ -2,7 +2,8 @@
 
 ## Requirements
 
-- Node.js 20 or newer and npm.
+- Node.js 22.13 or newer and npm. The SQLite room store imports `node:sqlite`;
+  Node 22.13 is the first 22.x release where it does not require an experimental flag.
 - For a phone session, a laptop and phones that can reach the same local network,
   unless a deployed remote relay is provided separately.
 
@@ -12,6 +13,12 @@
 npm ci
 npm run dev
 ```
+
+> **Current verification blocker:** the production build fails because the host and
+> controller stylesheets import the missing `shared/design/pocket-era.css`. The
+> development server has not been verified to render the UI with that import
+> unresolved. Treat the application UI as unverified until the stylesheet path is
+> fixed.
 
 Open the host URL printed by the server. Create a room and use its join link or QR
 code on a phone. Keep the host process running for the whole session.

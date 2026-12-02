@@ -38,6 +38,31 @@ The failing application checks are pre-existing repository blockers and are not 
 by the documentation moves or workflow; CI is configured to expose them rather than
 mask them. The task's expected all-green gate is therefore not met.
 
+## Review follow-up
+
+- Updated CI and onboarding requirements to Node 22.13+, because the SQLite store uses
+  `node:sqlite` and 22.13 is the first 22.x release that needs no experimental flag.
+  Node 22 satisfies Task 9's Node 20+ requirement.
+- Prominently documented that `npm run build` is blocked by the unresolved stylesheet
+  import and that the dev UI has not been verified under that condition.
+- Addressed both Important findings from the final review; no Critical or Minor findings
+  were reported. Per the review procedure, no second review was dispatched.
+- Reran `npm run test` after the review fixes; the baseline result remains 131 passed /
+  4 failed across 41 files.
+
+## Review dispositions
+
+- Physical-device/PWA/haptics and public relay/TURN/venue/business evidence remain
+  unverified; no external execution was in scope.
+- The reviewer said the existing checks were not rerun; they were run in this task,
+  including the full suite before and after the documentation/workflow fix pass.
+- Archive safety was checked through Git's preserved rename records; no worktree cleanup
+  occurred.
+- Updated Markdown links were scanned and CI YAML parsed successfully. Optional lint is
+  intentionally a no-op because the package has no lint script.
+- Security/performance and general style were not reviewed beyond the small archive-path
+  comment update; the task introduced no new app runtime or data-processing code.
+
 ## Preserved work
 
 The existing untracked `docs/superpowers/plans/2026-12-02-task-1-plan.md` was left
