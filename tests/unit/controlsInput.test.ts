@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canPressAbility, hitTestButton, shouldSwitchButton } from '../../apps/controller/src/controls/hitTest.js';
-import { classifyGesture, directionFromFlick } from '../../apps/controller/src/controls/gestures.js';
+import { classifyGesture, directionFromFlick, shouldArmCharge } from '../../apps/controller/src/controls/gestures.js';
 import { applyStickResponse } from '../../apps/controller/src/controls/stickMath.js';
 
 describe('controller hit testing', () => {
@@ -8,6 +8,7 @@ describe('controller hit testing', () => {
     expect(canPressAbility('cooldown')).toBe(false);
     expect(canPressAbility('locked')).toBe(false);
     expect(canPressAbility('disabled')).toBe(false);
+    expect(canPressAbility('charging')).toBe(false);
     expect(canPressAbility('ready')).toBe(true);
   });
   it('uses nearest center when hit areas overlap', () => {
@@ -29,6 +30,11 @@ describe('controller hit testing', () => {
 });
 
 describe('controller gestures', () => {
+  it('arms charge only for the main slot', () => {
+    expect(shouldArmCharge('main')).toBe(true);
+    expect(shouldArmCharge('s1')).toBe(false);
+  });
+
   it('classifies tap, charge hold, and flick', () => {
     expect(classifyGesture(120, 8, 250)).toBe('tap');
     expect(classifyGesture(260, 8, 250)).toBe('charge');

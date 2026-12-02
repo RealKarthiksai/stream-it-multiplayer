@@ -15,7 +15,7 @@ import {
   type SafeInsets,
 } from './geometry.js';
 import { canPressAbility, hitTestButton, shouldSwitchButton, type HitButtonPosition } from './hitTest.js';
-import { classifyGesture, directionFromFlick } from './gestures.js';
+import { classifyGesture, directionFromFlick, shouldArmCharge } from './gestures.js';
 import { applyStickResponse } from './stickMath.js';
 import { triggerTactile } from '../utils/tactile.js';
 
@@ -125,6 +125,23 @@ export function ControlsSurface({
     if (knobRef.current) knobRef.current.style.transform = 'translate(-50%, -50%)';
   }, [onGesture, onSlotUp, onVectorChange]);
 
+  const clearCharge = (active: ActivePointer) => {
+    if (active.chargeTimer) {
+      window.clearTimeout(active.chargeTimer);
+      active.chargeTimer = undefined;
+    }
+  };
+
+  const armCharge = (active: ActivePointer) => {
+    clearCharge(active);
+    if (active.slot && shouldArmCharge(active.slot)) {
+      active.chargeTimer = window.setTimeout(() => {
+        onGesture(9);
+        triggerTactile('medium');
+      }, 250);
+    }
+  };
+
   const buttonPositions = (): HitButtonPosition[] => profile.slots.map((slot) => {
     const position = layout.positions[slot.slot];
     return { slot: slot.slot, x: position.x, y: position.y, radius: position.radius };
@@ -193,12 +210,7 @@ export function ControlsSurface({
       startTime,
       moved: 0,
     };
-    if (slot === 'main') {
-      active.chargeTimer = window.setTimeout(() => {
-        onGesture(9);
-        triggerTactile('medium');
-      }, 250);
-    }
+    armCharge(active);
     pointersRef.current.set(event.pointerId, active);
     onSlotDown(active.slot!);
     triggerTactile('light');
@@ -241,7 +253,10 @@ export function ControlsSurface({
       if (!shouldSwitchButton(activePosition, { x, y }, activePosition.radius, hysteresis)) return;
       onSlotUp(active.slot!);
       active.slot = slot as ActivePointer['slot'];
-      if (active.slot) onSlotDown(active.slot);
+      if (active.slot) {
+        onSlotDown(active.slot);
+        armCharge(active);
+      }
     }
   };
 
@@ -271,6 +286,19 @@ export function ControlsSurface({
     pointersRef.current.delete(event.pointerId);
   };
 
+  const handlePointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const active = pointersRef.current.get(event.pointerId);
+    if (!active) return;
+    clearCharge(active);
+    if (active.slot) onSlotUp(active.slot);
+    if (active.kind === 'stick') {
+      onVectorChange(0, 0);
+      if (knobRef.current) knobRef.current.style.transform = 'translate(-50%, -50%)';
+      if (baseRef.current) baseRef.current.classList.remove('active');
+    }
+    pointersRef.current.delete(event.pointerId);
+  };
+
   const dismissOnboarding = () => {
     try { localStorage.setItem(`pulse-arena:guide:${profile.id}`, 'seen'); } catch {}
     setShowOnboarding(false);
@@ -286,8 +314,8 @@ export function ControlsSurface({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onLostPointerCapture={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onLostPointerCapture={handlePointerCancel}
       onContextMenu={(event) => event.preventDefault()}
     >
       {portrait && <RotateOverlay />}

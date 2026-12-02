@@ -37,5 +37,5 @@ export function shouldSwitchButton(
 }
 
 export function canPressAbility(state: string): boolean {
-  return state !== 'cooldown' && state !== 'locked' && state !== 'disabled';
+  return state !== 'cooldown' && state !== 'charging' && state !== 'locked' && state !== 'disabled';
 }

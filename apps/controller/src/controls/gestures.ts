@@ -20,3 +20,7 @@ export function directionFromFlick(dx: number, dy: number): number {
   if (dx < 0 && dy === 0) return 7;
   return 8;
 }
+
+export function shouldArmCharge(slot: string): boolean {
+  return slot === 'main';
+}
