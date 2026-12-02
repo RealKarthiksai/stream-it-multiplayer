@@ -7,10 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { ControllerProfile, WeaponId } from '../../../../shared/types/index.js';
-import type {
-  ControllerHudPayload,
-  PlayerActionKind,
-} from '../../../../shared/events/index.js';
+import type { PlayerActionKind } from '../../../../shared/events/index.js';
 import { getWeaponDef } from '../../../../shared/game/layouts.js';
 import type { MobileControlSettings } from '../hooks/useMobileSettings.js';
 import {
@@ -29,7 +26,6 @@ interface DualSensePadProps {
   maxHp?: number;
   ammo?: number;
   maxAmmo?: number;
-  hud?: ControllerHudPayload | null;
   settings: MobileControlSettings;
   transportLabel?: string;
   onVectorChange: (lx: number, ly: number) => void;
@@ -289,7 +285,6 @@ export function DualSensePad({
   maxHp,
   ammo,
   maxAmmo,
-  hud,
   settings,
   transportLabel,
   onVectorChange,

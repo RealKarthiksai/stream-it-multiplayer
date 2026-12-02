@@ -1069,6 +1069,7 @@ export function App() {
             </div>
           )}
           <DualSensePad
+            profile={profile}
             playerId={player.id}
             accentColor={player.colorHex}
             loadoutId={player.loadoutId}
