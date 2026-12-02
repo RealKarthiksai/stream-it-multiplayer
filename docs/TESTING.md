@@ -139,3 +139,42 @@ Related files: `server/security/tokens.ts`, `server/security/originPolicy.ts`,
 - [ ] **Host reclaim.** Reload the host page during a lobby.
   Expected: the host reclaims the same room (the token compare is now constant-time).
   A `host:reclaim_room` with a wrong `hostToken` is refused.
+
+## P4: God-file split and legacy controller removal
+
+Related files: `server/app.ts` (composition only), `server/http/{routes,httpsSetup}.ts`,
+`server/sockets/{context,hostHandlers,consoleHandlers,playerHandlers,rtcHandlers}.ts`,
+`server/game/simulationLoop.ts`, `apps/host/src/App.tsx`,
+`apps/host/src/hooks/useHostSocket.ts`, `apps/host/src/components/{HostHeader,LobbyPanel,PlayerRoster}.tsx`,
+`apps/controller/src/App.tsx`, `apps/controller/src/hooks/{useControllerSocket,useRtcInput}.ts`,
+`apps/controller/src/components/{JoinScreen,WaitingScreen}.tsx`,
+`apps/controller/src/controls/{ControlsSurface.tsx,profileLoader.ts}`.
+
+- [ ] **Gate.** Run `npm run typecheck && npm test && npm run build && npx tsx scripts/check-file-size.ts`.
+  Expected: all exit 0; vitest reports 143 tests (the `isNewControlsEnabled` flag test
+  was removed with the flag). `server/app.ts` and both `App.tsx` files no longer appear
+  in the check-file-size warnings. Known flake: `multiplayerServer.test.ts > falls back to
+  the next free port` sometimes fails when a parallel test holds `port + 1`; rerun.
+- [ ] **Server routes unchanged.** `/host`, `/join/<code>`, `/trust`, `/api/tls/status`,
+  `/api/tls/ca.crt` and (loopback) `/api/health` all respond as before.
+- [ ] **Host screens.** Open `/host`: header nav (CONSOLE HOME, ALL CARDS, ARENA, STAGE),
+  SFX toggle, QR toggle, NEW, START, REMATCH, PAUSE and HOME behave as before. Lobby: room
+  code, COPY URL, QR, adapter picker + REFRESH, manual IP, HTTPS/HTTP toggle. Roster:
+  +AI BOT / -BOT, seat bays with ping, START MATCH. Arena: player strip, canvas, end card.
+  Expected: no console errors and no visual change from before the split.
+- [ ] **Host keyboard.** In the console view use arrows, Enter and Escape (and Escape in
+  play to open the quick menu). Expected: same navigation as before.
+- [ ] **Host reload.** Reload `/host` mid-lobby. Expected: the same room is reclaimed.
+- [ ] **Phone join and waiting.** Join from a phone. Expected: join screen (no doodle
+  cursor), then the waiting screen with your color badge, name and LEAVE ROOM. After a
+  match ends, VOTE REMATCH works once.
+- [ ] **ControlsSurface pad (only pad now).** Start a match.
+  Expected: only the ControlsSurface pad shows (no DualSense pad, no classic joystick, no
+  TOUCH/CLASSIC toggle). Stick moves the player. Holding the main button fires
+  repeatedly (every 240 ms) until release; the s1 button dashes; a flick gesture dashes.
+  Buttons give haptic feedback. SETTINGS, GYRO (on HTTPS), LOCK and LEAVE work.
+  When eliminated, the respawn banner shows.
+- [ ] **Phone keyboard/gamepad.** On a desktop browser as controller: WASD/arrows move,
+  Space/J fires, Shift/K dashes; a connected gamepad drives the pad.
+- [ ] **WebRTC path.** The HUD shows `UDP <n>ms` once the data channel opens, and the host
+  roster shows the phone's ping in the lobby.
