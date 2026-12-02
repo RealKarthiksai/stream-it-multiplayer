@@ -808,7 +808,7 @@ export function DualSensePad({
               {...bindBtn('A', 'A', 'special', 'special')}
             >
               <PsGlyph shape="cross" />
-              <span>{fighterDef.moves.specialName.split(' ')[0] ?? 'SPECIAL'}</span>
+              <span>{fighterDef.moves.neutralSpecial.split(' ')[0] ?? 'SPECIAL'}</span>
             </button>
           </div>
         </div>
