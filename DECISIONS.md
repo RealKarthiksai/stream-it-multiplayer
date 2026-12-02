@@ -32,6 +32,14 @@ Historical alternatives are retained under [`docs/archive/`](docs/archive/README
    are not converted into success claims by adding CI configuration; baseline
    failures must be fixed before CI is green.
 
+## Current gate (2026-12-02)
+
+The workspace-complete gate is **blocked** by the current typecheck, test,
+load-test, and build failures documented in [the gate report](docs/GATE-REPORT.md).
+The metrics fixture demonstrates local calculations only; no external usage,
+device, deployment, crew-replay, venue, streamer, or pricing result was observed.
+Those criteria remain **unverified/not-run**, not passed.
+
 ## Deliberately not decided
 
 - A public relay/TURN provider, deployment region, or operating budget.
