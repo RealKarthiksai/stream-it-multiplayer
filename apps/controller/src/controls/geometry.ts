@@ -116,9 +116,11 @@ export function validateActionLayout(
 
   for (let i = 0; i < slots.length; i++) {
     for (let j = i + 1; j < slots.length; j++) {
-      if (slots[i].slot === 'main' || slots[j].slot === 'main') continue;
-      const distance = Math.hypot(slots[i].x - slots[j].x, slots[i].y - slots[j].y);
-      const gap = distance - slots[i].radius - slots[j].radius;
+      const first = slots[i]!;
+      const second = slots[j]!;
+      if (first.slot === 'main' || second.slot === 'main') continue;
+      const distance = Math.hypot(first.x - second.x, first.y - second.y);
+      const gap = distance - first.radius - second.radius;
       minArcGap = Math.min(minArcGap, gap);
       if (gap < 12) valid = false;
     }

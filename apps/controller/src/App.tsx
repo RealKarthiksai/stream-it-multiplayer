@@ -9,6 +9,7 @@ import type {
   RtcIceCandidateInit,
   ServerToClientEvents,
 } from '../../../shared/events/index.js';
+import { BUTTON_NAMES, encodeFrame, isPressed } from '../../../shared/library/inputFrame.js';
 import type { CrowdModifierId } from '../../../shared/game/rosters.js';
 import type {
   ControllerProfile,
@@ -27,6 +28,7 @@ import { TablePad } from './components/TablePad.js';
 import { VirtualJoystick } from './components/VirtualJoystick.js';
 import { GyroControlBar } from './components/GyroControlBar.js';
 import { useGyroMotion, type TlsStatusInfo } from './hooks/useGyroMotion.js';
+import { usePadSender } from './hooks/usePadSender.js';
 import { usePhoneGuards } from './hooks/usePhoneGuards.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import { BorderBeam } from '../../shared/ui/ViralPrimitives.js';
@@ -36,6 +38,11 @@ import {
   setTactileAudioEnabled,
   triggerTactile,
 } from './utils/tactile.js';
+import type { PadSendResult, PadState } from './utils/PadFrameSender.js';
+import { RtcInputLink } from './utils/RtcInputLink.js';
+import { ControlsSurface } from './controls/ControlsSurface.js';
+import { loadControllerProfile, isNewControlsEnabled } from './controls/profileLoader.js';
+import type { AbilityStatePayload } from './controls/ActionCluster.js';
 
 type ControllerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -59,7 +66,6 @@ export function App() {
   const initialRoomCode = getRoomCodeFromPath();
 
   const socketRef = useRef<ControllerSocket | null>(null);
-  const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const seqRef = useRef(0);
   const actionSeqRef = useRef(0);
@@ -80,6 +86,10 @@ export function App() {
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [roomPhase, setRoomPhase] = useState<RoomPhase>('lobby');
   const [controllerHud, setControllerHud] = useState<ControllerHudPayload | null>(null);
+  const [abilityStates, setAbilityStates] = useState<
+    Partial<Record<AbilityStatePayload['slot'], AbilityStatePayload>>
+  >({});
+  const [newControlsEnabled, setNewControlsEnabled] = useState(false);
   const [clickSfxOn, setClickSfxOn] = useState(true);
   const [touchStickActive, setTouchStickActive] = useState(false);
   const [tlsInfo, setTlsInfo] = useState<TlsStatusInfo | null>(null);
@@ -99,6 +109,22 @@ export function App() {
       .catch(() => {
         // Ignore offline TLS status lookup errors
       });
+  }, []);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem('pulse-arena:new-controls');
+    } catch {
+      stored = null;
+    }
+    const environmentDefault = (import.meta as { env?: { VITE_NEW_CONTROLS?: string } }).env
+      ?.VITE_NEW_CONTROLS === 'true';
+    setNewControlsEnabled(isNewControlsEnabled(
+      params.get('newControls'),
+      stored,
+      Boolean(environmentDefault),
+    ));
   }, []);
   const [roomGameInfo, setRoomGameInfo] = useState<{
     gameId?: GameId;
@@ -234,6 +260,9 @@ export function App() {
     socket.on('controller:hud', (hud) => {
       setControllerHud(hud);
     });
+    socket.on('controller:ability-state', (payload: AbilityStatePayload) => {
+      setAbilityStates((current) => ({ ...current, [payload.slot]: payload }));
+    });
 
     socket.on('player:phase', ({ phase }) => {
       setRoomPhase(phase);
@@ -286,10 +315,13 @@ export function App() {
       });
   }, [initialRoomCode, player]);
 
+  // Every room update replaces the player object; only a new identity needs a new channel.
+  const playerId = player?.id;
+
   // Establish unordered, no-retransmit WebRTC DataChannel for low-latency input
   useEffect(() => {
     const socket = socketRef.current;
-    if (!socket || !socketConnected || !player || !activeRoomCode) {
+    if (!socket || !socketConnected || !playerId || !activeRoomCode) {
       setRtcReady(false);
       return;
     }
@@ -297,111 +329,48 @@ export function App() {
       return;
     }
 
-    let cancelled = false;
-    const pc = new RTCPeerConnection({ iceServers: [] });
-    pcRef.current = pc;
-
-    const dc = pc.createDataChannel('input', {
-      ordered: false,
-      maxRetransmits: 0,
-    });
-    dcRef.current = dc;
-
-    dc.onopen = () => {
-      if (!cancelled) setRtcReady(true);
-    };
-    dc.onmessage = (event) => {
-      if (cancelled || typeof event.data !== 'string') return;
-      try {
-        const msg = JSON.parse(event.data) as { t?: string; ts?: number };
-        if (msg.t === 'k' && typeof msg.ts === 'number') {
-          setRtcRttMs(Math.max(0, Math.round(performance.now() - msg.ts)));
+    const link = new RtcInputLink({
+      createPeer: () => new RTCPeerConnection({ iceServers: [] }),
+      sendOffer: (sdp) => {
+        socket.emit('rtc:offer', { roomCode: activeRoomCode, sdp, type: 'offer' });
+      },
+      sendCandidate: (candidate) => {
+        socket.emit('rtc:ice', { roomCode: activeRoomCode, candidate });
+      },
+      onChannel: (channel) => {
+        dcRef.current = channel;
+        setRtcReady(channel !== null);
+        if (!channel) setRtcRttMs(null);
+      },
+      onMessage: (text) => {
+        try {
+          const msg = JSON.parse(text) as { t?: string; ts?: number };
+          if (msg.t === 'k' && typeof msg.ts === 'number') {
+            const rttMs = Math.max(0, Math.round(performance.now() - msg.ts));
+            setRtcRttMs(rttMs);
+            socket.emit('player:ping_report', {
+              roomCode: activeRoomCode,
+              rttMs: Math.min(5000, rttMs),
+            });
+          }
+        } catch {
+          // Ignore non-JSON datagrams
         }
-      } catch {
-        // Ignore non-JSON datagrams
-      }
-    };
-    dc.onclose = () => {
-      if (!cancelled) {
-        setRtcReady(false);
-        setRtcRttMs(null);
-      }
-    };
-    dc.onerror = () => {
-      if (!cancelled) {
-        setRtcReady(false);
-        setRtcRttMs(null);
-      }
-    };
-
-    pc.onicecandidate = (event) => {
-      if (cancelled || !event.candidate) return;
-      socket.emit('rtc:ice', {
-        roomCode: activeRoomCode,
-        candidate: {
-          candidate: event.candidate.candidate,
-          sdpMid: event.candidate.sdpMid ?? null,
-          sdpMLineIndex: event.candidate.sdpMLineIndex ?? null,
-        },
-      });
-    };
-
-    const handleAnswer = async ({ sdp }: { sdp: string }) => {
-      if (cancelled) return;
-      try {
-        await pc.setRemoteDescription({ type: 'answer', sdp });
-      } catch {
-        // Fallback to Socket.IO remains active
-      }
-    };
-
-    const handleRemoteIce = async ({ candidate }: { candidate: RTCIceCandidateInit | null }) => {
-      if (cancelled || !candidate) return;
-      try {
-        await pc.addIceCandidate(candidate);
-      } catch {
-        // Ignore stale ICE candidates
-      }
-    };
-
+      },
+    });
+    const handleAnswer = ({ sdp }: { sdp: string }) => void link.acceptAnswer(sdp);
+    const handleRemoteIce = ({ candidate }: { candidate: RtcIceCandidateInit | null }) =>
+      void link.acceptCandidate(candidate);
     socket.on('rtc:answer', handleAnswer);
     socket.on('rtc:ice', handleRemoteIce);
-
-    (async () => {
-      try {
-        const offer = await pc.createOffer();
-        if (cancelled) return;
-        await pc.setLocalDescription(offer);
-        if (cancelled || !offer.sdp) return;
-        socket.emit('rtc:offer', {
-          roomCode: activeRoomCode,
-          sdp: offer.sdp,
-          type: 'offer',
-        });
-      } catch {
-        // Fallback to Socket.IO remains active
-      }
-    })();
+    link.start();
 
     return () => {
-      cancelled = true;
-      setRtcReady(false);
       socket.off('rtc:answer', handleAnswer);
       socket.off('rtc:ice', handleRemoteIce);
-      try {
-        dc.close();
-      } catch {
-        // ignore
-      }
-      try {
-        pc.close();
-      } catch {
-        // ignore
-      }
-      if (dcRef.current === dc) dcRef.current = null;
-      if (pcRef.current === pc) pcRef.current = null;
+      link.stop();
     };
-  }, [activeRoomCode, player, socketConnected]);
+  }, [activeRoomCode, playerId, socketConnected]);
 
   const sendRtcPacket = useCallback((packet: unknown): boolean => {
     const dc = dcRef.current;
@@ -459,9 +428,9 @@ export function App() {
     return () => clearInterval(handle);
   }, [emitInput, player, roomPhase]);
 
-  // Mitigate mobile Wi-Fi power-save sleep & measure live UDP RTT while playing
+  // Mitigate mobile Wi-Fi power-save sleep & measure live UDP RTT (the host lobby shows it)
   useEffect(() => {
-    if (!player || roomPhase !== 'playing' || !rtcReady) return;
+    if (!playerId || !rtcReady) return;
     const ping = () => {
       if (document.visibilityState === 'visible') {
         sendRtcPacket({ t: 'k', ts: performance.now() });
@@ -470,7 +439,7 @@ export function App() {
     ping();
     const handle = setInterval(ping, 1500);
     return () => clearInterval(handle);
-  }, [player, roomPhase, rtcReady, sendRtcPacket]);
+  }, [playerId, rtcReady, sendRtcPacket]);
 
   const handleVectorChange = useCallback(
     (dx: number, dy: number) => {
@@ -555,38 +524,49 @@ export function App() {
     [activeRoomCode, roomPhase]
   );
 
-  const emitPadState = useCallback(
-    (lx: number, ly: number, buttons: Record<string, boolean>) => {
-      if (!activeRoomCode || roomPhase !== 'playing') return;
+  const slotIndex = player?.slotIndex ?? 0;
+  const sendPad = useCallback(
+    ({ lx, ly, buttons }: PadState): PadSendResult => {
+      if (!activeRoomCode) return 'dropped';
       seqRef.current += 1;
+      const seq = seqRef.current;
 
-      if (
-        sendRtcPacket({
-          t: 'p',
-          roomCode: activeRoomCode,
-          lx,
-          ly,
-          buttons,
-          seq: seqRef.current,
-          sentAt: Date.now(),
-        })
-      ) {
-        return;
+      const dc = dcRef.current;
+      if (dc?.readyState === 'open') {
+        try {
+          const t = performance.now();
+          const frame = encodeFrame({ slot: slotIndex, seq, t, lx, ly, rx: 0, ry: 0, buttons });
+          dc.send(frame as Uint8Array<ArrayBuffer>);
+          return 'lossy';
+        } catch {
+          // Channel closed under us: use Socket.IO below
+        }
       }
 
       const socket = socketRef.current;
-      if (!socket || !socket.connected) return;
+      if (!socket || !socket.connected) return 'dropped';
       socket.emit('player:pad_state', {
         roomCode: activeRoomCode,
         lx,
         ly,
-        buttons,
-        seq: seqRef.current,
+        buttons: Object.fromEntries(BUTTON_NAMES.map((name) => [name, isPressed(buttons, name)])),
+        seq,
         sentAt: Date.now(),
       });
+      return 'reliable';
     },
-    [activeRoomCode, roomPhase, sendRtcPacket]
+    [activeRoomCode, slotIndex]
   );
+
+  const emitPadState = usePadSender({
+    enabled:
+      socketConnected &&
+      Boolean(activeRoomCode) &&
+      roomPhase === 'playing' &&
+      roomGameInfo?.controllerProfile === 'pro-gamepad',
+    channelOpen: rtcReady,
+    send: sendPad,
+  });
 
   const handleSelectLoadout = useCallback(
     (loadoutId: string) => {
@@ -948,6 +928,48 @@ export function App() {
   return (
     <div className="controller-shell" data-screen="controller" data-profile={profile}>
       <DoodleCursor />
+      {newControlsEnabled && (
+        <ControlsSurface
+          profile={loadControllerProfile(profile)}
+          disabled={!socketConnected || !player.alive}
+          mirror={player.loadoutId?.toLowerCase().includes('left') ?? false}
+          sizeSetting={1}
+          abilityStates={abilityStates}
+          hp={player.hp}
+          meter={player.maxAmmo > 0 ? Math.round((player.ammo / player.maxAmmo) * 100) : undefined}
+          ammo={profile === 'arena-shooter' ? player.ammo : undefined}
+          onVectorChange={handleVectorChange}
+          onSlotDown={(slot) => {
+            if (slot === 'main') emitAction(profile === 'arena-shooter' ? 'fire' : 'attack');
+            else if (slot === 's1') emitAction(profile === 'smash-brawler' ? 'jump' : 'dash');
+            else if (slot === 's2') emitAction(profile === 'kombat-fighter' || profile === 'smash-brawler' ? 'block' : 'special');
+            else if (slot === 's3') emitAction('special');
+            else if (slot === 's4') emitAction('super');
+          }}
+          onSlotUp={(slot) => {
+            if (slot === 's2' && (profile === 'kombat-fighter' || profile === 'smash-brawler')) {
+              emitAction('block_release');
+            }
+          }}
+          onGesture={(gesture) => {
+            if (gesture === 9) emitAction('heavy');
+            if (gesture >= 1 && gesture <= 8) {
+              const directionActions: readonly PlayerActionKind[] = [
+                'fatality_up',
+                'fatality_right',
+                'fatality_down',
+                'fatality_left',
+                'fatality_down',
+                'fatality_left',
+                'fatality_left',
+                'fatality_up',
+              ];
+              emitAction(directionActions[gesture - 1] ?? 'fatality_up');
+            }
+          }}
+          onPause={() => setErrorMsg('Pause is controlled by the host')}
+        />
+      )}
       <div className="player-hud-bar">
         <div className="player-id-cluster">
           <span
