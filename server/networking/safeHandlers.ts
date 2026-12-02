@@ -1,6 +1,7 @@
 import type { Socket } from 'socket.io';
 import type { z } from 'zod';
 import type { ClientToServerEvents, ServerToClientEvents } from '../../shared/events/index.js';
+import { RateLimiter } from '../security/RateLimiter.js';
 import { describeError } from './describeError.js';
 import type { ServerLogger } from './logger.js';
 
@@ -23,7 +24,7 @@ export type SafeOn = <E extends ClientEvent, S extends z.ZodTypeAny>(
 
 export interface SafeOnOptions {
   maxPayloadBytes?: number;
-  maxEventsPerSecond?: number;
+  rateLimits?: SocketRateLimits;
 }
 
 const dropCounts = new WeakMap<object, number>();
@@ -34,6 +35,42 @@ export function getProtocolDropCount(socket: object): number {
 
 function recordDrop(socket: object): void {
   dropCounts.set(socket, (dropCounts.get(socket) ?? 0) + 1);
+}
+
+/** High-rate gameplay traffic; the WebRTC data channel shares this budget via 'player:pad_state'. */
+const INPUT_EVENTS: ReadonlySet<ClientEvent> = new Set<ClientEvent>([
+  'player:input',
+  'player:pad_state',
+  'player:action',
+  'player:ping_report',
+  'rtc:ice',
+]);
+/** Events that allocate rooms or seats; a tight cap stops room and seat flooding. */
+const SESSION_EVENTS: ReadonlySet<ClientEvent> = new Set<ClientEvent>([
+  'host:create_room',
+  'host:reclaim_room',
+  'player:join',
+]);
+const LIMITER_KEY = 'socket';
+
+export interface SocketRateLimits {
+  /** False (and a recorded protocol drop) when the socket is over budget for this event. */
+  allow(event: ClientEvent, now?: number): boolean;
+}
+
+/** One set of limiters per socket, so a noisy phone only throttles itself. */
+export function createSocketRateLimits(socket: object): SocketRateLimits {
+  const input = new RateLimiter(120, 1_000);
+  const session = new RateLimiter(5, 10_000);
+  const other = new RateLimiter(20, 1_000);
+  return {
+    allow(event, now = Date.now()) {
+      const limiter = INPUT_EVENTS.has(event) ? input : SESSION_EVENTS.has(event) ? session : other;
+      if (limiter.check(LIMITER_KEY, now).allowed) return true;
+      recordDrop(socket);
+      return false;
+    },
+  };
 }
 
 /**
@@ -50,9 +87,7 @@ export function createSafeOn(
     on(event: string, listener: (...args: unknown[]) => void): void;
   };
   const maxPayloadBytes = options.maxPayloadBytes ?? 131_072;
-  let eventWindowStart = Date.now();
-  let eventWindowCount = 0;
-  const maxEventsPerSecond = options.maxEventsPerSecond ?? 240;
+  const rateLimits = options.rateLimits ?? createSocketRateLimits(socket);
   return (event, schema, handler) => {
     raw.on(event, (...args) => {
       const last = args[args.length - 1];
@@ -71,14 +106,7 @@ export function createSafeOn(
         reply?.({ ok: false, code: 'INVALID_INPUT', error: 'Request is too large' });
         return;
       }
-      const now = Date.now();
-      if (now - eventWindowStart >= 1000) {
-        eventWindowStart = now;
-        eventWindowCount = 0;
-      }
-      eventWindowCount++;
-      if (eventWindowCount > maxEventsPerSecond) {
-        recordDrop(socket);
+      if (!rateLimits.allow(event)) {
         reply?.({ ok: false, code: 'RATE_LIMITED', error: 'Too many requests' });
         return;
       }

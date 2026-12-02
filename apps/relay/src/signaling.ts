@@ -1,6 +1,7 @@
 import type { RelayMessage, RelayTransport } from '../../../shared/relay/protocol.js';
 import { parseRelayMessage, RelayRoomCodeSchema } from '../../../shared/relay/protocol.js';
 import type { RelayRoomStore } from './rooms.js';
+import { tokensEqual } from '../../../server/security/tokens.js';
 
 export interface SignalingProbeInput {
   directAvailable: boolean;
@@ -57,7 +58,7 @@ export function hostConnect(
   if (!code.success || !token) return { ok: false, reason: 'invalid_payload' };
   const room = registry.getRoom(code.data);
   if (!room) return { ok: false, reason: 'room_not_found' };
-  if (room.hostToken !== token) return { ok: false, reason: 'invalid_token' };
+  if (room.hostToken === null || !tokensEqual(room.hostToken, token)) return { ok: false, reason: 'invalid_token' };
   return { ok: true, roomCode: code.data };
 }
 

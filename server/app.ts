@@ -61,6 +61,9 @@ import { attachSignaling } from './signaling/attachSignaling.js';
 import { listenWithFallback as listenHttpWithFallback, loopbackOnly } from './http/createHttpServer.js';
 import { SqliteRoomStore } from './rooms/SqliteRoomStore.js';
 import { SessionManager } from './sessions/SessionManager.js';
+import { createSocketRateLimits } from './networking/safeHandlers.js';
+import { createOriginGuard, parseAllowedOrigins } from './security/originPolicy.js';
+import { tokensEqual } from './security/tokens.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(
@@ -141,7 +144,7 @@ export async function createGameServer(
   });
 
   const io = new SocketIOServer<ClientToServerEvents, ServerToClientEvents>(httpServer, {
-    cors: { origin: '*' },
+    allowRequest: createOriginGuard(parseAllowedOrigins(process.env.PULSE_ALLOWED_ORIGINS)),
     transports: ['websocket', 'polling'],
     perMessageDeflate: false,
     pingInterval: 5000,
@@ -196,7 +199,11 @@ export async function createGameServer(
         ...initialInterfaces.map((item) => item.address),
         ...(options.primaryIp ? [options.primaryIp] : []),
       ];
-      certManager = new LocalTlsCertManager(options.certDir ?? getDefaultCertDir(dataDir));
+      certManager = new LocalTlsCertManager(
+        options.certDir ?? getDefaultCertDir(),
+        undefined,
+        (code, message) => logger.log(code, message)
+      );
       const initialCerts = certManager.ensureCerts(initialIps);
       certBundle = initialCerts.bundle;
 
@@ -530,10 +537,12 @@ export async function createGameServer(
   };
 
   io.on('connection', (socket) => {
+    const rateLimits = createSocketRateLimits(socket);
     const on = attachSignaling({
       socket,
       logger,
       maxPayloadBytes: MAX_PACKET_BYTES,
+      rateLimits,
       onActivity: (event) => {
         // Phones send these unattended; they must not keep an abandoned room open.
         if (event === 'player:ping_report') return;
@@ -592,7 +601,7 @@ export async function createGameServer(
 
     on('host:reclaim_room', HostRoomActionSchema, async (payload, ack) => {
       const target = roomManager.getRoom(payload.roomCode);
-      if (target && target.hostToken === payload.hostToken) {
+      if (target && tokensEqual(target.hostToken, payload.hostToken)) {
         leaveCurrentRoom({ roomCode: target.roomCode, as: 'host' });
       }
       const res = roomManager.reclaimHost({
@@ -951,12 +960,15 @@ export async function createGameServer(
             if (socket.connected) socket.emit('rtc:ice', { candidate });
           },
           onPacket: (packet) => {
+            // The data channel bypasses createSafeOn, so it draws from the same input budget.
+            if (!rateLimits.allow('player:pad_state')) return;
             room.lastActivityAt = performance.now();
             if (packet.t === 'i') handlePlayerInput(packet);
             else if (packet.t === 'p') handlePlayerPadState(packet);
             else if (packet.t === 'a') handlePlayerAction(packet);
           },
           onFrame: ({ seq: rawSeq, lx, ly, rx, ry, buttons }) => {
+            if (!rateLimits.allow('player:pad_state')) return;
             // The frame's slot byte is client-supplied; only the socket decides who is playing.
             const sender = roomManager.getRoom(roomCode)?.players.getPlayerBySocket(socket.id);
             if (!sender) return;

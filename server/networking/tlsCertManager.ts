@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 
 export interface TlsCertBundle {
@@ -27,6 +28,38 @@ export interface EnsureTlsResult {
 const CA_VALID_DAYS = 3650;
 const LEAF_VALID_DAYS = 825;
 const RENEW_MARGIN_MS = 7 * 24 * 60 * 60 * 1000;
+/** Marker in the CA subject; a CA without it predates the name constraints and is replaced. */
+const CA_LAN_ONLY_MARKER = 'LAN-only';
+
+/** Private and loopback IPv4 ranges the CA may sign for, as [network, mask] pairs. */
+const PERMITTED_IPV4_RANGES: ReadonlyArray<readonly [string, string]> = [
+  ['10.0.0.0', '255.0.0.0'],
+  ['172.16.0.0', '255.240.0.0'],
+  ['192.168.0.0', '255.255.0.0'],
+  ['169.254.0.0', '255.255.0.0'],
+  ['127.0.0.0', '255.0.0.0'],
+];
+
+function ipv4ToInt(ip: string): number {
+  return ip.split('.').reduce((acc, octet) => ((acc << 8) | Number(octet)) >>> 0, 0);
+}
+
+const PERMITTED_IPV4_MASKS = PERMITTED_IPV4_RANGES.map(
+  ([network, mask]) => [ipv4ToInt(network), ipv4ToInt(mask)] as const
+);
+
+function isPermittedLanIpv4(ip: string): boolean {
+  if (!net.isIPv4(ip)) return false;
+  const value = ipv4ToInt(ip);
+  return PERMITTED_IPV4_MASKS.some(([network, mask]) => ((value & mask) >>> 0) === network);
+}
+
+const CA_NAME_CONSTRAINTS = [
+  'critical',
+  ...PERMITTED_IPV4_RANGES.map(([network, mask]) => `permitted;IP:${network}/${mask}`),
+  'permitted;DNS:localhost',
+  'permitted;DNS:local',
+].join(', ');
 
 function resolveOpenSslBinary(): string {
   const candidates = [
@@ -54,15 +87,22 @@ function resolveOpenSslBinary(): string {
   );
 }
 
+/** IPv6 and public addresses are dropped: they would violate the CA's IP name constraints. */
 function normalizeSanIps(ips: readonly string[]): string[] {
-  const set = new Set<string>(['127.0.0.1', '::1']);
+  const set = new Set<string>(['127.0.0.1']);
   for (const raw of ips) {
     const trimmed = raw.trim();
-    if (trimmed && net.isIP(trimmed) !== 0 && trimmed !== '0.0.0.0' && trimmed !== '::') {
-      set.add(trimmed);
-    }
+    if (isPermittedLanIpv4(trimmed)) set.add(trimmed);
   }
   return Array.from(set).sort();
+}
+
+function isLanOnlyCa(pem: string): boolean {
+  try {
+    return new crypto.X509Certificate(pem).subject.includes(CA_LAN_ONLY_MARKER);
+  } catch {
+    return false;
+  }
 }
 
 function isCertStillFresh(pem: string, caPem?: string, requiredIps?: readonly string[]): boolean {
@@ -122,13 +162,14 @@ function buildCaConfig(): string {
     '[dn]',
     'C = US',
     'O = Pulse Arena Local LAN',
-    'CN = Pulse Arena Local Root CA',
+    `CN = Pulse Arena Local Root CA (${CA_LAN_ONLY_MARKER})`,
     '',
     '[v3_ca]',
     'subjectKeyIdentifier = hash',
     'authorityKeyIdentifier = keyid:always,issuer',
     'basicConstraints = critical, CA:TRUE, pathlen:0',
     'keyUsage = critical, digitalSignature, cRLSign, keyCertSign',
+    `nameConstraints = ${CA_NAME_CONSTRAINTS}`,
     '',
   ].join('\n');
 }
@@ -171,6 +212,26 @@ function runOpenSsl(opensslBin: string, args: string[]): void {
   });
 }
 
+export type TlsWarningHandler = (code: string, message: string) => void;
+
+/** Owner-only access to a private key. chmod is a no-op for ACLs on Windows, hence icacls. */
+function restrictKeyFile(keyPath: string, onWarning: TlsWarningHandler): void {
+  fs.chmodSync(keyPath, 0o600);
+  if (process.platform !== 'win32') return;
+  try {
+    execFileSync(
+      'icacls',
+      [keyPath, '/inheritance:r', '/grant:r', `${os.userInfo().username}:F`],
+      { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
+    );
+  } catch (err) {
+    onWarning(
+      'TLS_KEY_ACL_WARN',
+      `Could not restrict ACL on ${path.basename(keyPath)}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+}
+
 /**
  * Manages a local Root CA + dynamic multi-SAN leaf TLS certificate for LAN HTTPS access.
  * Keeping a persistent Root CA allows smartphones to trust the CA once even when the laptop's
@@ -179,10 +240,12 @@ function runOpenSsl(opensslBin: string, args: string[]): void {
 export class LocalTlsCertManager {
   readonly certDir: string;
   private readonly opensslBin: string;
+  private readonly onWarning: TlsWarningHandler;
 
-  constructor(certDir: string, opensslBin?: string) {
+  constructor(certDir: string, opensslBin?: string, onWarning: TlsWarningHandler = () => {}) {
     this.certDir = path.resolve(certDir);
     this.opensslBin = opensslBin ?? resolveOpenSslBinary();
+    this.onWarning = onWarning;
   }
 
   ensureCerts(lanIps: readonly string[]): EnsureTlsResult {
@@ -196,10 +259,12 @@ export class LocalTlsCertManager {
 
     let updated = false;
 
+    const existingCaPem = fs.existsSync(caCertPath) ? fs.readFileSync(caCertPath, 'utf8') : null;
     const existingCaValid =
       fs.existsSync(caKeyPath) &&
-      fs.existsSync(caCertPath) &&
-      isCertStillFresh(fs.readFileSync(caCertPath, 'utf8'));
+      existingCaPem !== null &&
+      isLanOnlyCa(existingCaPem) &&
+      isCertStillFresh(existingCaPem);
 
     if (!existingCaValid) {
       const tmpCaCfg = path.join(this.certDir, `.ca-${process.pid}-${Date.now()}.cnf`);
@@ -214,6 +279,7 @@ export class LocalTlsCertManager {
           '-out',
           caKeyPath,
         ]);
+        restrictKeyFile(caKeyPath, this.onWarning);
         runOpenSsl(this.opensslBin, [
           'req',
           '-x509',
@@ -266,6 +332,7 @@ export class LocalTlsCertManager {
             '-out',
             serverKeyPath,
           ]);
+          restrictKeyFile(serverKeyPath, this.onWarning);
         }
         runOpenSsl(this.opensslBin, [
           'req',
@@ -336,8 +403,11 @@ export class LocalTlsCertManager {
   }
 }
 
-export function getDefaultCertDir(projectRoot: string): string {
-  return process.env.PULSE_CERT_DIR?.trim()
-    ? path.resolve(process.env.PULSE_CERT_DIR.trim())
-    : path.join(projectRoot, '.certs');
+/** Outside the repo, so the CA key is never synced (OneDrive) or committed. */
+export function getDefaultCertDir(): string {
+  const override = process.env.PULSE_CERT_DIR?.trim();
+  if (override) return path.resolve(override);
+  const localAppData = process.env.LOCALAPPDATA?.trim();
+  if (localAppData) return path.join(localAppData, 'PulseArena', 'certs');
+  return path.join(os.homedir(), '.pulse-arena', 'certs');
 }

@@ -72,3 +72,70 @@ Related files: `tests/load/load-16-clients.ts`, `server/app.ts`
 - [ ] **Match end.** Play until someone reaches the score limit.
   Expected: every phone switches to the ended phase, and the host shows the winner
   and still shows the QR.
+
+## P3: Security (tokens, CORS, rate limits, LAN-only CA)
+
+Related files: `server/security/tokens.ts`, `server/security/originPolicy.ts`,
+`server/security/RateLimiter.ts`, `server/networking/safeHandlers.ts`
+(`createSocketRateLimits`, `createSafeOn`), `server/signaling/attachSignaling.ts`,
+`server/networking/tlsCertManager.ts`, `server/app.ts` (io options, WebRTC
+`onPacket`/`onFrame`), `server/rooms/RoomManager.ts`, `apps/relay/src/signaling.ts`.
+
+- [ ] **Certificates moved out of the repo.** Start the server once.
+  Expected: new certificates in `%LOCALAPPDATA%\PulseArena\certs` (Windows) or
+  `~/.pulse-arena/certs` (other OS), unless `PULSE_CERT_DIR` is set. The old
+  repo `.certs/` folder is no longer used and can be deleted by hand.
+- [ ] **LAN-only CA.** Run
+  `openssl x509 -in "%LOCALAPPDATA%\PulseArena\certs\pulse-arena-ca.crt" -noout -subject -ext nameConstraints`.
+  Expected: the subject ends `CN=Pulse Arena Local Root CA (LAN-only)` and the
+  critical name constraints list `IP:10.0.0.0/255.0.0.0`, `IP:172.16.0.0/255.240.0.0`,
+  `IP:192.168.0.0/255.255.0.0`, `IP:169.254.0.0/255.255.0.0`, `IP:127.0.0.0/255.0.0.0`,
+  `DNS:localhost`, `DNS:local`.
+- [ ] **Leaf verifies against the CA.** Run
+  `openssl verify -CAfile pulse-arena-ca.crt pulse-arena-server.crt` in that folder.
+  Expected: `pulse-arena-server.crt: OK`. `openssl x509 -in pulse-arena-server.crt -noout -ext subjectAltName`
+  lists `DNS:localhost`, `IP Address:127.0.0.1` and your private LAN IPv4 addresses,
+  and no IPv6 address.
+- [ ] **Key file permissions.** Run `icacls "%LOCALAPPDATA%\PulseArena\certs\pulse-arena-ca.key"`
+  (and the same for `pulse-arena-server.key`).
+  Expected: a single entry, `<your user>:(F)`, and no inherited entries. If the
+  server log shows `TLS_KEY_ACL_WARN`, the ACL could not be set; the server still runs.
+- [ ] **Re-trust on iOS.** The CA was regenerated, so the old trust no longer
+  applies. On the iPhone, remove the old "Pulse Arena Local Root CA" profile
+  (Settings > General > VPN & Device Management). Open `https://<LAN-IP>:3443/trust`,
+  download the new CA, install the profile, then enable it under Settings > General >
+  About > Certificate Trust Settings.
+  Expected: `https://<LAN-IP>:3443/join/<code>` opens without a certificate warning.
+- [ ] **Re-trust on Android.** Remove the old CA (Settings > Security > Encryption &
+  credentials > User credentials). Open `/trust`, download `ca.crt` and install it as
+  a CA certificate.
+  Expected: Chrome opens `https://<LAN-IP>:3443/join/<code>` with no warning.
+- [ ] **CORS: foreign origin refused.** Run
+  `curl -sk -o /dev/null -w "%{http_code}\n" -H "Origin: https://evil.example" "https://127.0.0.1:3443/socket.io/?EIO=4&transport=polling"`.
+  Expected: `403`.
+- [ ] **CORS: own origin allowed.** Run
+  `curl -sk -H "Origin: https://127.0.0.1:3443" "https://127.0.0.1:3443/socket.io/?EIO=4&transport=polling"`.
+  Expected: HTTP 200 and a body starting `0{"sid"`. The same request without an
+  Origin header (Node clients) also returns 200.
+- [ ] **CORS: phones over the LAN IP.** Join from a phone at `https://<LAN-IP>:3443/join/<code>`
+  and on plain HTTP at `http://<LAN-IP>:3000/join/<code>`.
+  Expected: both join and move. Origin and Host match, so the guard allows them.
+- [ ] **CORS: extra origins.** Start with `PULSE_ALLOWED_ORIGINS=https://example.test`
+  and repeat the curl with `-H "Origin: https://example.test"`.
+  Expected: 200. Other foreign origins still get 403.
+- [ ] **Rate limit: input flood.** From a Node script, join a room with
+  `socket.io-client` and emit `player:input` 300 times within one second.
+  Expected: about 120 are applied and the rest are dropped; acked events get
+  `{ ok: false, code: 'RATE_LIMITED' }`. Other phones in the room keep moving smoothly.
+- [ ] **Rate limit: room and join flood.** From one socket, emit `host:create_room`
+  (or `player:join`) 6 times within 10 s.
+  Expected: the first 5 succeed, the 6th acks `RATE_LIMITED`. A new socket can still
+  create or join straight away (limits are per socket).
+- [ ] **Rate limit: normal play is untouched.** Play a full match with 4 phones, both
+  over WebRTC and with WebRTC blocked (Socket.IO fallback).
+  Expected: no stutter and no `RATE_LIMITED` acks. If gyro steering plus the pad
+  stream ever exceeds 120 events/s on the fallback path, inputs will feel sticky;
+  report it.
+- [ ] **Host reclaim.** Reload the host page during a lobby.
+  Expected: the host reclaims the same room (the token compare is now constant-time).
+  A `host:reclaim_room` with a wrong `hostToken` is refused.

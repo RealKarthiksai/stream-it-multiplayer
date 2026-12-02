@@ -24,7 +24,8 @@ describe('LocalTlsCertManager', () => {
 
     expect(first.updated).toBe(true);
     expect(first.bundle.sanIps).toContain('127.0.0.1');
-    expect(first.bundle.sanIps).toContain('::1');
+    // IPv6 SANs would violate the CA's IP name constraints
+    expect(first.bundle.sanIps).not.toContain('::1');
     expect(first.bundle.sanIps).toContain('192.168.29.158');
 
     const caCert = new crypto.X509Certificate(first.bundle.caCertPem);

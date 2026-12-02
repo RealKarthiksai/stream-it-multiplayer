@@ -18,6 +18,7 @@ import {
   type RoomPublicState,
   type TransportProtocol,
 } from '../../shared/types/index.js';
+import { tokensEqual } from '../security/tokens.js';
 import type { ConsoleNavDirection, PlayerSlotActionKind } from '../../shared/events/index.js';
 import { getModeRules } from '../../shared/game/layouts.js';
 import { ArenaSimulation } from '../game/ArenaSimulation.js';
@@ -328,7 +329,7 @@ export class RoomManager {
     if (!room) {
       return { ok: false, error: 'Room not found' };
     }
-    if (room.hostToken !== params.hostToken) {
+    if (!tokensEqual(room.hostToken, params.hostToken)) {
       return { ok: false, error: 'Unauthorized host token' };
     }
     const replacedSocketId =
@@ -352,7 +353,7 @@ export class RoomManager {
 
   authorizeHost(roomCode: string, hostToken: string, socketId: string): ManagedRoom | null {
     const room = this.getRoom(roomCode);
-    return room && room.hostSocketId === socketId && room.hostToken === hostToken ? room : null;
+    return room && room.hostSocketId === socketId && tokensEqual(room.hostToken, hostToken) ? room : null;
   }
 
   /** Deletes abandoned rooms. `onExpire` runs first so sockets can be told and detached. */
@@ -373,7 +374,7 @@ export class RoomManager {
   }): Promise<{ ok: true; room: RoomPublicState } | { ok: false; error: string }> {
     const room = this.getRoom(params.roomCode);
     if (!room) return { ok: false, error: 'Room not found' };
-    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+    if (room.hostSocketId !== params.hostSocketId || !tokensEqual(room.hostToken, params.hostToken)) {
       return { ok: false, error: 'Only the room host can change the network address' };
     }
     if (isForbiddenHostIp(params.ip) || !isValidIpv4(params.ip)) {
@@ -393,7 +394,7 @@ export class RoomManager {
   }): Promise<{ ok: true; room: RoomPublicState } | { ok: false; error: string }> {
     const room = this.getRoom(params.roomCode);
     if (!room) return { ok: false, error: 'Room not found' };
-    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+    if (room.hostSocketId !== params.hostSocketId || !tokensEqual(room.hostToken, params.hostToken)) {
       return { ok: false, error: 'Only the room host can change the room protocol' };
     }
     if (params.protocol === 'https' && this.httpsPort === null) {
@@ -494,7 +495,7 @@ export class RoomManager {
   }): { ok: true; room: RoomPublicState } | { ok: false; error: string } {
     const room = this.getRoom(params.roomCode);
     if (!room) return { ok: false, error: 'Room not found' };
-    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+    if (room.hostSocketId !== params.hostSocketId || !tokensEqual(room.hostToken, params.hostToken)) {
       return { ok: false, error: 'Only the room host can change the game' };
     }
     return this.applyGameSelection(room, params.gameId, Boolean(params.allowBench));
@@ -508,7 +509,7 @@ export class RoomManager {
   }): { ok: true; room: RoomPublicState } | { ok: false; error: string } {
     const room = this.getRoom(params.roomCode);
     if (!room) return { ok: false, error: 'Room not found' };
-    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+    if (room.hostSocketId !== params.hostSocketId || !tokensEqual(room.hostToken, params.hostToken)) {
       return { ok: false, error: 'Only the room host can add AI bots' };
     }
     if (room.phase !== 'lobby') {
@@ -533,7 +534,7 @@ export class RoomManager {
   }): { ok: true; room: RoomPublicState } | { ok: false; error: string } {
     const room = this.getRoom(params.roomCode);
     if (!room) return { ok: false, error: 'Room not found' };
-    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+    if (room.hostSocketId !== params.hostSocketId || !tokensEqual(room.hostToken, params.hostToken)) {
       return { ok: false, error: 'Only the room host can remove AI bots' };
     }
     if (room.phase !== 'lobby') {
@@ -588,7 +589,7 @@ export class RoomManager {
   }): { ok: true; room: RoomPublicState; managed: ManagedRoom } | { ok: false; error: string } {
     const room = this.getRoom(params.roomCode);
     if (!room) return { ok: false, error: 'Room not found' };
-    if (room.hostSocketId !== params.hostSocketId || room.hostToken !== params.hostToken) {
+    if (room.hostSocketId !== params.hostSocketId || !tokensEqual(room.hostToken, params.hostToken)) {
       return { ok: false, error: 'Only the room host can control the game state' };
     }
     room.console.launchingGameId = null;
