@@ -1,8 +1,8 @@
 {
   "name": "Pulse Arena Pocket Controller",
   "short_name": "Pulse Controller",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "/controller/",
+  "scope": "/controller/",
   "display": "standalone",
   "orientation": "landscape",
   "background_color": "#090c14",
