@@ -49,6 +49,12 @@ export function isHapticEventId(id: string): id is HapticEventId {
   return Object.hasOwn(HAPTIC_EVENTS, id);
 }
 
+/** One cue on the wire (`controller:haptic`); `v` is intensity 0..1, default 1. For `rumble`, v = 0 stops it. */
+export interface HapticCue {
+  id: HapticEventId;
+  v?: number;
+}
+
 const RUMBLE_PULSES = 5;
 const RUMBLE_PERIOD_MS = 40;
 
