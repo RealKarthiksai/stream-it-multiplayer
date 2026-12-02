@@ -4,22 +4,36 @@ Date: 2026-12-02
 
 ## Scope
 
-This audit covers `anti/`, the active application repository under the workspace. It is a
-read-only audit: no files, branches, tags, worktrees, or runtime configuration were changed.
-The workspace itself is not the Git repository; `anti/` is.
+This audit covers `anti/`, the active application repository. The initial audit was read-only;
+this follow-up records the recovered baseline and test status observed on 2026-12-02. The
+roadmap implementation is happening in a separate worktree.
 
 ## Repository Baseline
 
-- Current branch: `party-redesign`
-- HEAD: `73db46c`
-- The active worktree is dirty. Git reports substantial in-progress/deleted work, including
-  party runtime modules and several game simulations.
+- Main worktree branch: `party-redesign` at `4daa471` (`chore: ignore isolated worktrees`),
+  two commits ahead of `origin/party-redesign`.
+- The existing `pre-focus-2026-12` tag points to `73db46c`.
+- Recovery commit `ec8f532` records the previously dirty redesign state; it was not recreated
+  or moved during this follow-up.
+- The roadmap worktree is on `phase-workspace-complete-2026-12-02`, starting from `8754198`.
+- The main worktree still has uncommitted style/design changes. Those changes are separate
+  from the recovery commit and must remain untouched until reviewed.
 - Existing worktree:
   - `C:\Users\itz_k\OneDrive\Desktop\Stream-it\anti`
-  - `.claude/worktrees/air-fried` at commit `cec3d1c` on branch `air-fried`
-- The branch/worktree state must be preserved. Before Phase 0 edits, create the requested
-  `pre-focus-2026-12` tag only after reviewing the dirty baseline and deciding whether the
-  tag should point to committed HEAD or whether work should be committed first.
+  - `.claude/worktrees/air-fried` at commit `cec3d1c` on branch `air-fried`; it has
+    uncommitted Skirmish work.
+- Both main and `air-fried` worktrees remain in place. The `air-fried` work has not been
+  merged or salvaged into the main branch.
+
+## Test Baseline
+
+The pre-Task-1 ledger recorded 106 passing tests, 4 assertion failures, and 13 suite-load
+failures. After adding the focused file-size test, `npm test -- --reporter=dot` reported 107
+passing tests and the same 4 assertion failures; 13 of 29 test files failed overall. Tests
+referencing removed simulation modules could not load, and the assertion failures were in
+`arenaSimulation.test.ts`, `consoleShell.test.ts` (two), and `roomManager.test.ts`.
+`ArenaSimulation.ts` also emitted duplicate-member warnings for `triggerAction` and
+`eliminatePlayer`. No additional failures were introduced by the file-size checker.
 
 ## Findings
 
@@ -158,24 +172,27 @@ The repository has settings and runtime switches, but no dedicated `modes.config
 
 ### 9. Largest source files
 
-The ten largest tracked source files by line count are:
+The largest tracked TypeScript/JavaScript source files reported by
+`scripts/check-file-size.ts` are:
 
 | Rank | File | Lines |
 | --- | --- | ---: |
-| 1 | `apps/controller/src/styles.css` | 2609 |
-| 2 | `apps/host/src/styles.css` | 2170 |
-| 3 | `server/app.ts` | 1493 |
-| 4 | `apps/host/src/App.tsx` | 1425 |
-| 5 | `apps/controller/src/App.tsx` | 1276 |
-| 6 | `apps/controller/src/components/DualSensePad.tsx` | 1055 |
-| 7 | `server/rooms/RoomManager.ts` | 905 |
-| 8 | `server/players/PlayerRegistry.ts` | 870 |
-| 9 | `server/game/ArenaSimulation.ts` | 526 |
-| 10 | `apps/host/src/game/ArenaScene.ts` | 524 |
+| 1 | `server/app.ts` | 1493 |
+| 2 | `apps/host/src/App.tsx` | 1425 |
+| 3 | `apps/controller/src/App.tsx` | 1276 |
+| 4 | `apps/controller/src/components/DualSensePad.tsx` | 1055 |
+| 5 | `server/rooms/RoomManager.ts` | 905 |
+| 6 | `server/players/PlayerRegistry.ts` | 870 |
+| 7 | `server/game/ArenaSimulation.ts` | 688 |
+| 8 | `apps/host/src/game/ArenaScene.ts` | 524 |
+| 9 | `apps/host/src/components/ConsoleLauncher.tsx` | 521 |
+| 10 | `apps/host/src/game/KombatScene.ts` | 516 |
 
-There are 9 source files above the proposed 500-line warning threshold, excluding the CSS
-threshold decision. The two God-file candidates are `server/app.ts` and
-`apps/host/src/App.tsx`; `apps/controller/src/App.tsx` is a third near-term split target.
+These are the 10 tracked TypeScript/JavaScript files above the 500-line warning threshold.
+CSS is intentionally excluded from the checker; the initial audit measured
+`apps/controller/src/styles.css` at 2609 lines and `apps/host/src/styles.css` at 2170 lines.
+The two God-file candidates are `server/app.ts` and `apps/host/src/App.tsx`;
+`apps/controller/src/App.tsx` is a third near-term split target.
 
 ### 10. Documentation overlap
 
@@ -207,9 +224,9 @@ implementation states that the current worktree no longer contains.
 
 ## Unmerged Work
 
-The `air-fried` worktree is active at commit `cec3d1c`, while the main worktree is on
-`party-redesign` at `73db46c`. It contains separate dependencies and application copies,
-including evidence media and bridge scripts. Before branch/worktree cleanup:
+The `air-fried` worktree remains active at commit `cec3d1c`, while the main worktree is on
+`party-redesign` at `4daa471`. It contains separate in-progress Skirmish changes. The main
+worktree also has uncommitted style/design files. Before branch/worktree cleanup:
 
 1. Review `git --no-pager diff` and `git --no-pager diff --stat` for both worktrees.
 2. Salvage only needed commits/files into named branches or patches.
@@ -220,17 +237,17 @@ including evidence media and bridge scripts. Before branch/worktree cleanup:
 
 | Requirement | Status | Evidence |
 | --- | --- | --- |
-| Repository tagged | Not done | Audit-only pass; dirty baseline needs a tag decision |
+| Repository tagged | Done | Existing `pre-focus-2026-12` tag points to `73db46c` |
 | External launcher quarantined | Not done | Wired in server, Electron, scripts, UI, and manifest |
 | Three-mode configuration | Not done | One catalog mode; no `modes.config.ts` |
 | Unified roadmap/decisions/architecture docs | Not done | Overlapping and stale docs remain |
 | Privacy-first instrumentation | Not done | No requested event schema or metrics script |
 | Opt-out setting | Not done | No corresponding privacy setting found |
-| CI lint/typecheck/test | Partial | Package scripts exist, but no PR CI workflow or file-size warning audit was verified |
+| CI lint/typecheck/test | Partial | Package scripts exist; no PR CI workflow was verified. The file-size warning script is now available; the recorded test baseline remains red |
 
 ## Recommended Immediate Action
 
-Before any Phase 0 implementation, reconcile the dirty `party-redesign` worktree and the
-`air-fried` worktree. Do not build on the top of uncommitted deletions or archive files until
-the branch baseline is explicit. Then choose the one game for the bake-off from the remaining
-code and telemetry evidence, not from mode count alone.
+Preserve the remaining dirty `party-redesign` and `air-fried` worktrees while implementing
+the roadmap in its isolated worktree. Reconcile or salvage their uncommitted changes only
+after a separate review. Choose the one game for the bake-off from repository and playtest
+evidence, not from mode count alone.
