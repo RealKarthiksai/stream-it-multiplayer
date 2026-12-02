@@ -23,6 +23,7 @@ import { DualSensePad } from './components/DualSensePad.js';
 import { GamepadBridgePad } from './components/GamepadBridgePad.js';
 import { KombatPad } from './components/KombatPad.js';
 import { LobbyLoadoutPicker } from './components/LobbyLoadoutPicker.js';
+import { MobileSettingsModal } from './components/MobileSettingsModal.js';
 import { MolePad } from './components/MolePad.js';
 import { RaidPad } from './components/RaidPad.js';
 import { SmashPad } from './components/SmashPad.js';
@@ -30,6 +31,7 @@ import { TablePad } from './components/TablePad.js';
 import { VirtualJoystick } from './components/VirtualJoystick.js';
 import { GyroControlBar } from './components/GyroControlBar.js';
 import { useGyroMotion, type TlsStatusInfo } from './hooks/useGyroMotion.js';
+import { useMobileSettings } from './hooks/useMobileSettings.js';
 import { usePadSender } from './hooks/usePadSender.js';
 import { usePhoneGuards } from './hooks/usePhoneGuards.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
@@ -37,7 +39,6 @@ import { BorderBeam } from '../../shared/ui/ViralPrimitives.js';
 import { PrismPulseLogo } from './components/Doodles.js';
 import {
   ensureIosHapticSwitch,
-  setHapticsEnabled,
   setTactileAudioEnabled,
   triggerHapticPattern,
   triggerTactile,
@@ -94,11 +95,11 @@ export function App() {
     Partial<Record<AbilityStatePayload['slot'], AbilityStatePayload>>
   >({});
   const [newControlsEnabled, setNewControlsEnabled] = useState(false);
-  const [clickSfxOn, setClickSfxOn] = useState(true);
-  const [hapticsOn, setHapticsOn] = useState(true);
   const [padStyle, setPadStyle] = useState<'dualsense' | 'classic'>('dualsense');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [touchStickActive, setTouchStickActive] = useState(false);
   const [tlsInfo, setTlsInfo] = useState<TlsStatusInfo | null>(null);
+  const mobileSettings = useMobileSettings();
 
   const phoneGuards = usePhoneGuards({
     active: Boolean(player && activeRoomCode),
@@ -1034,17 +1035,12 @@ export function App() {
             <>
               <button
                 type="button"
-                className={`ctrl-btn ctrl-btn-compact ${hapticsOn ? 'gyro-btn-live' : 'km-mode-toggle'}`}
-                onClick={() => {
-                  const next = !hapticsOn;
-                  setHapticsOn(next);
-                  setHapticsEnabled(next);
-                  if (next) triggerTactile('medium');
-                }}
-                data-testid="haptics-toggle"
-                title="Toggle controller vibrations & haptics"
+                className="ctrl-btn ctrl-btn-compact km-mode-toggle"
+                onClick={() => setSettingsOpen(true)}
+                data-testid="mobile-settings-btn"
+                title="Stick, sensitivity, layout, and vibration settings"
               >
-                {hapticsOn ? 'VIBRATE ON' : 'VIBRATE OFF'}
+                SETTINGS
               </button>
               {gyro.isSecureContext && profile !== 'pro-gamepad' && padStyle === 'dualsense' && (
                 <button
@@ -1062,9 +1058,8 @@ export function App() {
                 className="ctrl-btn ctrl-btn-compact km-mode-toggle"
                 onClick={() => setPadStyle((prev) => (prev === 'dualsense' ? 'classic' : 'dualsense'))}
                 data-testid="pad-style-toggle"
-                title="Switch between DualSense Pro and Classic layout"
               >
-                {padStyle === 'dualsense' ? 'PS5 PRO' : 'CLASSIC'}
+                {padStyle === 'dualsense' ? 'TOUCH' : 'CLASSIC'}
               </button>
             </>
           )}
@@ -1085,18 +1080,20 @@ export function App() {
                 ? 'FULL'
                 : 'LOCK'}
           </button>
-          <button
-            type="button"
-            className="ctrl-btn ctrl-btn-compact km-mode-toggle"
-            onClick={() => {
-              const next = !clickSfxOn;
-              setClickSfxOn(next);
-              setTactileAudioEnabled(next);
-            }}
-            data-testid="tactile-audio-toggle"
-          >
-            {clickSfxOn ? 'CLICK ON' : 'CLICK OFF'}
-          </button>
+          {padStyle === 'classic' && (
+            <button
+              type="button"
+              className="ctrl-btn ctrl-btn-compact km-mode-toggle"
+              onClick={() => {
+                const next = !mobileSettings.settings.clickSound;
+                mobileSettings.updateSettings({ clickSound: next });
+                setTactileAudioEnabled(next);
+              }}
+              data-testid="tactile-audio-toggle"
+            >
+              {mobileSettings.settings.clickSound ? 'CLICK ON' : 'CLICK OFF'}
+            </button>
+          )}
           <button
             type="button"
             className="ctrl-btn ctrl-btn-danger ctrl-btn-compact"
@@ -1107,6 +1104,14 @@ export function App() {
           </button>
         </div>
       </div>
+
+      <MobileSettingsModal
+        open={settingsOpen}
+        settings={mobileSettings.settings}
+        onUpdate={mobileSettings.updateSettings}
+        onReset={mobileSettings.resetSettings}
+        onClose={() => setSettingsOpen(false)}
+      />
 
       {!newControlsEnabled &&
         padStyle === 'classic' &&
@@ -1151,15 +1156,20 @@ export function App() {
           )}
           <DualSensePad
             profile={profile}
+            playerId={player.id}
             accentColor={player.colorHex}
+            loadoutId={player.loadoutId}
             disabled={!socketConnected || (profile === 'arena-shooter' && !player.alive)}
             hp={profile === 'arena-shooter' ? player.hp : undefined}
             maxHp={profile === 'arena-shooter' ? player.maxHp : undefined}
             ammo={profile === 'arena-shooter' ? player.ammo : undefined}
             maxAmmo={profile === 'arena-shooter' ? player.maxAmmo : undefined}
-            transportLabel={rtcReady ? 'DUALSENSE · UDP' : 'DUALSENSE PRO'}
+            hud={controllerHud}
+            settings={mobileSettings.settings}
+            transportLabel={roomGameInfo?.gameName?.toUpperCase() ?? (rtcReady ? 'UDP' : 'TCP')}
             onVectorChange={handleVectorChange}
             onAction={emitAction}
+            onCrowdVote={handleCrowdVote}
             onStartFireHold={beginFireHold}
             onStopFireHold={stopFireHold}
             onPadStateChange={emitPadState}
