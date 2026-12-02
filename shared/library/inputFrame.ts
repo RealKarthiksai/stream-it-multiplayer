@@ -107,7 +107,7 @@ export function encodeFrame(frame: InputFrame): Uint8Array {
     view.setInt16(16, gyroToI16(gyro.z), true);
   }
   if (hasGesture) {
-    view.setUint8(gyro ? 18 : 12, clamp(Math.trunc(finiteOrZero(frame.gesture)), 0, 10));
+    view.setUint8(gyro ? 18 : 12, clamp(Math.trunc(finiteOrZero(frame.gesture ?? 0)), 0, 10));
   }
   return bytes;
 }
