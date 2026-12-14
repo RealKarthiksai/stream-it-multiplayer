@@ -132,9 +132,10 @@ Related files: `server/security/tokens.ts`, `server/security/originPolicy.ts`,
   `player:action` 150, `player:ping_report` 20, `rtc:ice` 100. Flooding `player:input`
   must not drop the same socket's `player:pad_state`.
 - [ ] **Rate limit: room and join flood.** From one socket, emit `host:create_room`
-  (or `player:join`) 6 times within 10 s.
-  Expected: the first 5 succeed, the 6th acks `RATE_LIMITED`. A new socket can still
-  create or join straight away (limits are per socket).
+  6 times within 10 s, and from another emit `player:join` 11 times within 10 s.
+  Expected: create_room allows 5 then acks `RATE_LIMITED`; player:join has its own budget
+  and allows 10 before `RATE_LIMITED`. A new socket can still create or join straight
+  away (limits are per socket).
 - [ ] **Rate limit: normal play is untouched.** Play a full match with 4 phones, both
   over WebRTC and with WebRTC blocked (Socket.IO fallback).
   On the fallback path, turn on GYRO and steer by tilt while pressing pad buttons
@@ -254,34 +255,62 @@ Related files: `games/manifest.json`, `games/pixelwheels/mapping.json`,
 - [ ] **Pads driver.** Install ViGEmBus v1.22.0 and `pip install vgamepad`.
   Expected: after launch, `library:state` reports `pads.driverStatus: 'ready'`; without the
   driver it reports `monitor-only` and the game still starts.
-- [ ] **Launch from the host PC.** Create a room on `http://localhost:3000/host`, join 2
-  phones, then from the host page's DevTools console send
-  `host:library_launch` with `{ roomCode, hostToken, libraryId: 'pixelwheels' }`
-  (there is no host button yet; see follow-ups).
-  Expected: ack `{ ok: true }`, Pixel Wheels opens on the shared screen, and both phones
-  switch to the gamepad layout (stick, A, B, X, Y, START).
-- [ ] **Launch refused off the host PC.** Repeat the launch from a host page opened on
-  another device over the LAN. Expected: `Open the host screen on this PC to launch games.`
+- [ ] **Launch from the host PC.** After the fetch, open `http://localhost:3000/host` on
+  the host PC, create a room and join 2 phones. The lobby panel shows a "PC GAMES • PHONES
+  BECOME GAMEPADS" box (`apps/host/src/components/LibraryLauncher.tsx`) with Pixel Wheels
+  and a LAUNCH button. Click LAUNCH.
+  Expected: the status line goes LAUNCHING, then RUNNING with the pads driver state;
+  Pixel Wheels opens on the shared screen; both phones switch to the gamepad layout
+  (stick; A, B, X, Y, START in the cluster; LB, RB, BACK in the top bar).
+- [ ] **No launcher where it cannot work.** Open the host page from another device over
+  the LAN, and separately on the host PC before running `games:fetch`.
+  Expected: no PC GAMES box in either case (the server reports `localHost: false`, or no
+  installed game).
 - [ ] **4-phone play.** With 4 phones joined, pick 4 players in Pixel Wheels and race.
-  Expected: each phone steers its own kart; A/B/X/Y act as Pixel Wheels' gamepad buttons;
-  stick up/down are not swapped; a fifth phone gets no pad (XInput limit 4).
-- [ ] **Stop and crash.** Send `host:library_stop`, and separately close the game window.
-  Expected: phones return to the waiting screen; no `pixelwheels`/`java` process is left
-  in Task Manager.
-- [ ] **Flag off.** Start with `PULSE_EXTERNAL_GAMES=0` and send `host:library_launch`.
-  Expected: no ack (the handler is not registered); arena play is unaffected.
+  Expected: each phone steers its own kart; A/B/X/Y and LB/RB/BACK act as Pixel Wheels'
+  gamepad buttons; stick up/down are not swapped; a fifth phone gets no pad (XInput limit 4).
+- [ ] **Stop and crash.** Click STOP, and separately close the game window.
+  Expected: the status line shows "The game was stopped." or "The game was closed.";
+  phones return to the waiting screen; no `pixelwheels`/`java` process is left in Task
+  Manager. Errors from launch or stop appear in red under the status line.
+- [ ] **Flag off.** Start with `PULSE_EXTERNAL_GAMES=0` and open `/host`.
+  Expected: no PC GAMES box (no `library:*` handlers are registered); arena play is
+  unaffected.
 - [ ] **Arena unaffected.** With the launcher on but no game running, play Mega Arena.
   Expected: same behaviour as before P8.
 
 ## Follow-ups (not done in this brief)
 
-- [ ] Host launcher UI: a Pixel Wheels card on the host that sends `host:library_launch`
-  and shows `library:state` (the socket API exists; there is no button yet).
 - [ ] Relay/TURN deployment for phones outside the LAN.
-- [ ] Real playtests on the device matrix (iOS Safari, Android Chrome, 16 phones) and a
-  `npm run test:load` run on the target PC (p95 under 50 ms in 3 runs).
+- [ ] Real playtests on the device matrix (iOS Safari, Android Chrome, 16 phones).
 - [ ] Split `server/rooms/RoomManager.ts`, `server/players/PlayerRegistry.ts`,
   `server/game/ArenaSimulation.ts` and `apps/host/src/game/ArenaScene.ts` (over 500 lines).
 - [ ] Packaged (Electron) builds do not ship `games/`; the launcher there is untested.
-- [ ] Host CSS still styles the deleted console launcher components; prune like P6 did
-  for the controller. `shared/game/mappings.ts` helpers lost their last UI caller.
+- [ ] `shared/game/mappings.ts` helpers lost their last UI caller; delete or reuse them.
+
+## Review fixes (round 1)
+
+- [ ] **Load target with the tick fix.** Run `npm run test:load` three times
+  (`server/game/simulationLoop.ts`). Expected: PASS each time; on the dev PC p95 was
+  28-29 ms and tickInterval p95 32-42 ms (GATE-REPORT "P2 load latency"). Watch the
+  host PC's CPU during a match: one core may sit busier than before, because the loop
+  yields with `setImmediate` for the last few ms of each tick while a room plays. In the
+  lobby it should be idle.
+- [ ] **Join retries.** On a phone, submit a wrong room code 10 times quickly, then the
+  right one (`server/networking/safeHandlers.ts`, `useControllerSocket.ts`).
+  Expected: the first 10 tries show "Room not found"-style errors, the 11th within 10 s
+  shows "Too many tries, wait a few seconds."; after 10 s the right code joins. Creating
+  rooms keeps its own 5 per 10 s budget.
+- [ ] **LB, RB, BACK on the phone pad.** During a library game, press LB, RB and BACK in
+  the phone's top bar (`PadExtraButtons.tsx`, `pro-gamepad.json`).
+  Expected: each reaches the game (for example BACK opens Pixel Wheels' menu) and is
+  released when the finger lifts.
+- [ ] **TLS warning for uncovered IPs.** Start the server on a PC with Tailscale or another
+  100.64/10 adapter, or pick such an IP in the lobby's adapter list
+  (`server/networking/tlsCertManager.ts`).
+  Expected: the log shows `TLS_IP_NOT_COVERED` once per address, naming the IP and the
+  allowed private ranges.
+- [ ] **Host console styles removed.** Open `/host` and go through the landing page, the
+  game cards, the lobby and the arena (`apps/host/src/styles.css`). Expected: no visual
+  change (only selectors of the deleted ConsoleLauncher, ConsoleOverlay and
+  ConsoleSlotAssigner were removed).

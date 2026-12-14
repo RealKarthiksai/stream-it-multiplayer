@@ -33,7 +33,8 @@ async function libraryListenerCount(enableExternalGames: boolean): Promise<numbe
   if (!serverSocket) throw new Error('Server socket missing');
   return (
     serverSocket.listeners('host:library_launch').length +
-    serverSocket.listeners('host:library_stop').length
+    serverSocket.listeners('host:library_stop').length +
+    serverSocket.listeners('host:library_list').length
   );
 }
 
@@ -42,7 +43,7 @@ describe('external games flag', () => {
     expect(await libraryListenerCount(false)).toBe(0);
   });
 
-  it('registers the launch and stop handlers when switched on', async () => {
-    expect(await libraryListenerCount(true)).toBe(2);
+  it('registers the launch, stop and list handlers when switched on', async () => {
+    expect(await libraryListenerCount(true)).toBe(3);
   });
 });

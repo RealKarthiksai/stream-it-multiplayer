@@ -53,12 +53,16 @@ const GAMEPLAY_BUDGETS: ReadonlyMap<ClientEvent, number> = new Map<ClientEvent, 
   ['player:ping_report', 20],
   ['rtc:ice', 100],
 ]);
-/** Events that allocate rooms or seats; a tight cap stops room and seat flooding. */
-const SESSION_EVENTS: ReadonlySet<ClientEvent> = new Set<ClientEvent>([
+/** Host events that allocate rooms; a tight cap stops room flooding. */
+const ROOM_EVENTS: ReadonlySet<ClientEvent> = new Set<ClientEvent>([
   'host:create_room',
   'host:reclaim_room',
-  'player:join',
 ]);
+/**
+ * Joins get their own, looser budget: a phone that mistypes the room code a few times must not
+ * be locked out, while seat flooding stays capped.
+ */
+const JOIN_BUDGET = { limit: 10, windowMs: 10_000 };
 const LIMITER_KEY = 'socket';
 
 export interface SocketRateLimits {
@@ -68,15 +72,16 @@ export interface SocketRateLimits {
 
 /** One set of limiters per socket, so a noisy phone only throttles itself. */
 export function createSocketRateLimits(socket: object): SocketRateLimits {
-  const gameplay = new Map<ClientEvent, RateLimiter>();
+  const perEvent = new Map<ClientEvent, RateLimiter>();
   for (const [event, budget] of GAMEPLAY_BUDGETS) {
-    gameplay.set(event, new RateLimiter(budget, GAMEPLAY_WINDOW_MS));
+    perEvent.set(event, new RateLimiter(budget, GAMEPLAY_WINDOW_MS));
   }
-  const session = new RateLimiter(5, 10_000);
+  perEvent.set('player:join', new RateLimiter(JOIN_BUDGET.limit, JOIN_BUDGET.windowMs));
+  const rooms = new RateLimiter(5, 10_000);
   const other = new RateLimiter(20, 1_000);
   return {
     allow(event, now = Date.now()) {
-      const limiter = gameplay.get(event) ?? (SESSION_EVENTS.has(event) ? session : other);
+      const limiter = perEvent.get(event) ?? (ROOM_EVENTS.has(event) ? rooms : other);
       if (limiter.check(LIMITER_KEY, now).allowed) return true;
       recordDrop(socket);
       return false;

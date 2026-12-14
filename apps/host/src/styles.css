@@ -2130,7 +2130,7 @@ button, input, select { font-family: var(--pocket-font-ui); }
 .pa-btn-tangerine { border: 1px solid rgba(115, 56, 50, .15); color: #6f3031; background: linear-gradient(180deg, #f5b1a7, #e98e87); box-shadow: 0 4px 0 #c76b67; }
 .pa-btn-aqua { border: 1px solid rgba(52, 81, 102, .15); color: #284e66; background: linear-gradient(180deg, #c3e1ef, #97c8df); box-shadow: 0 4px 0 #73a9c4; }
 .pa-btn-glass { border: 1px solid var(--pocket-line); color: var(--pocket-ink); background: linear-gradient(180deg, #fffef9, #eee9dc); box-shadow: 0 4px 0 #d3cdbc; }
-.pa-hero-stage, .game-select-stage, .lobby-stage, .console-launcher-root, .gamepad-monitor-stage { color: var(--pocket-ink); background: transparent; }
+.pa-hero-stage, .game-select-stage, .lobby-stage, .gamepad-monitor-stage { color: var(--pocket-ink); background: transparent; }
 .pa-hero-headline, .pa-line-top { color: var(--pocket-ink); }
 .pa-line-accent { color: #438c72; }
 .pa-eyebrow-pill, .pa-quick-dock, .pa-float-telemetry { border: 1px solid var(--pocket-line); border-radius: 18px; color: var(--pocket-ink); background: rgba(255, 253, 245, .92); box-shadow: 0 5px 0 rgba(210, 204, 190, .62); }
@@ -2138,7 +2138,7 @@ button, input, select { font-family: var(--pocket-font-ui); }
 .pa-quick-head, .pa-quick-meta, .pa-tile-idx, .pa-tile-cap { color: var(--pocket-muted); }
 .pa-quick-tile { border: 1px solid #e3ded2; border-radius: 14px; color: var(--pocket-ink); background: #fffef9; box-shadow: 0 3px 0 #e2ddcf; }
 .pa-quick-tile.active, .pa-quick-tile:hover { border-color: #91c9aa; background: #edf6ed; box-shadow: 0 3px 0 #b9d7c1; }
-.pa-mode-card, .pa-glass-panel, .console-boot-card, .console-pause-dock, .console-slots-stage, .gamepad-driver-banner, .gp-slot-card {
+.pa-mode-card, .pa-glass-panel, .gamepad-driver-banner, .gp-slot-card {
   border: 1px solid var(--pocket-line);
   border-radius: 20px;
   color: var(--pocket-ink);
@@ -2147,7 +2147,7 @@ button, input, select { font-family: var(--pocket-font-ui); }
   backdrop-filter: none;
 }
 .pa-mode-card.selected { border-color: #70b494; box-shadow: 0 0 0 3px rgba(109, 186, 158, .2), 0 5px 0 #c4daca; }
-.pa-mode-name, .pa-modes-title, .pa-roster-title, .pa-ticket-title, .console-pause-title { color: var(--pocket-ink); }
+.pa-mode-name, .pa-modes-title, .pa-roster-title, .pa-ticket-title { color: var(--pocket-ink); }
 .pa-mode-desc, .pa-room-sub, .pa-room-sub + * { color: var(--pocket-muted); }
 .pa-genre-tag, .pa-hz-pill, .pa-mode-badge, .pa-active-stamp { border-color: #d9d4c8; border-radius: 9px; color: #547261; background: #edf3e9; }
 .pa-map-frame, .pa-mode-specs { border-color: #e0dbcf; border-radius: 14px; background: #f5f2e9; }
@@ -2176,8 +2176,6 @@ button, input, select { font-family: var(--pocket-font-ui); }
 .gp-banner-msg, .gp-empty-note { color: var(--pocket-muted); }
 .gp-btn-pill { border: 1px solid #d8d3c7; border-radius: 9px; color: var(--pocket-ink); background: #f4f1e8; }
 .gp-btn-pill.pressed { border-color: #6eaa8b; color: #234b3b; background: #b7dfc6; }
-.console-boot-overlay, .console-pause-backdrop { background: rgba(38, 49, 57, .4); backdrop-filter: blur(5px); }
-.console-boot-kicker, .console-pause-sub { color: var(--pocket-muted); }
 .pa-error-wrap { border-color: #dfa69f; border-radius: 13px; color: #793b3a; background: #f8e5df; }
 .vp-connect-beam-row { border: 1px solid var(--pocket-line); border-radius: 17px; color: var(--pocket-ink); background: rgba(255, 253, 245, .9); box-shadow: 0 4px 0 #ded8ca; backdrop-filter: none; }
 .vp-beam-node span { color: var(--pocket-muted); }
@@ -2197,4 +2195,80 @@ button, input, select { font-family: var(--pocket-font-ui); }
 .pa-rec-dot { background: var(--pocket-red); box-shadow: 0 0 0 4px rgba(232, 123, 120, .18); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+}
+
+
+/* ============================================================================
+   JETPACK RUMBLE & PULSE SUMO — ROUND CLOCK, SUDDEN DEATH & ARENA LEGEND
+   ============================================================================ */
+.round-clock {
+  font-variant-numeric: tabular-nums;
+}
+
+.round-clock.clock-urgent {
+  background: #ff3b6b;
+  color: #fff;
+  border-color: #ff3b6b;
+  animation: clockPulse 1s steps(2, end) infinite;
+}
+
+@keyframes clockPulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.sudden-pill {
+  background: #ff3b6b;
+  color: #fff;
+  border-color: #ff3b6b;
+  font-weight: 800;
+}
+
+.arena-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0 4px 8px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.arena-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lg-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+.lg-crate {
+  background: #ffe14d;
+  box-shadow: 0 0 0 1.5px rgba(20, 21, 24, 0.65);
+}
+
+.lg-buff {
+  background: #00c8f8;
+  transform: rotate(45deg);
+}
+
+.lg-jet {
+  background: #ff8a2b;
+  border-radius: 50%;
+}
+
+.lg-ko {
+  background: #ff3b6b;
+  border-radius: 50%;
 }

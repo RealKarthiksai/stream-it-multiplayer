@@ -73,6 +73,11 @@ export function useControllerSocket() {
   >({});
   const [tlsInfo, setTlsInfo] = useState<TlsStatusInfo | null>(null);
   const [roomGameInfo, setRoomGameInfo] = useState<RoomGameInfo | null>(null);
+  const [matchClock, setMatchClock] = useState<{
+    timeLeftMs: number;
+    suddenDeath: boolean;
+    scoreLimit: number;
+  } | null>(null);
 
   useEffect(() => {
     ensureIosHapticSwitch();
@@ -125,7 +130,7 @@ export function useControllerSocket() {
           if (payload.reconnectToken && res.code === 'ROOM_NOT_FOUND') {
             clearSession(payload.roomCode);
           }
-          setErrorMsg(res.error);
+          setErrorMsg(res.code === 'RATE_LIMITED' ? 'Too many tries, wait a few seconds.' : res.error);
           return;
         }
 
@@ -237,6 +242,17 @@ export function useControllerSocket() {
 
     socket.on('player:phase', ({ phase }) => {
       setRoomPhase(phase);
+      if (phase !== 'playing') {
+        setMatchClock(null);
+      }
+    });
+
+    socket.on('game:clock', (clock) => {
+      setMatchClock({
+        timeLeftMs: clock.timeLeftMs,
+        suddenDeath: clock.suddenDeath,
+        scoreLimit: clock.scoreLimit,
+      });
     });
 
     socket.on('library:state', (state) => {
@@ -245,6 +261,7 @@ export function useControllerSocket() {
 
     socket.on('room:closed', ({ roomCode: closedCode, reason }) => {
       setLibraryActive(false);
+      setMatchClock(null);
       clearSession(closedCode);
       activeVectorRef.current = { dx: 0, dy: 0 };
       setPlayer(null);
@@ -310,6 +327,7 @@ export function useControllerSocket() {
     abilityStates,
     tlsInfo,
     roomGameInfo,
+    matchClock,
     clearSession,
     performJoin,
   };

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import type { NetworkInterfaceInfo, RoomPublicState, TransportProtocol } from '../../../../shared/types/index.js';
 import { BorderBeam } from '../../../shared/ui/ViralPrimitives.js';
 import { connectionStateFromProbes } from '../../../relay/src/signaling.js';
@@ -14,6 +14,8 @@ interface LobbyPanelProps {
   fetchNetworkInterfaces: (forceRefresh?: boolean) => Promise<void>;
   handleSelectIp: (ip: string) => void;
   handleSetProtocol: (protocol: TransportProtocol) => void;
+  /** Launch controls for external PC games; null when none are set up. */
+  libraryLauncher?: ReactNode;
 }
 
 /** Left lobby panel: room code, join QR, LAN adapter picker and HTTPS toggle. */
@@ -26,6 +28,7 @@ export function LobbyPanel({
   fetchNetworkInterfaces,
   handleSelectIp,
   handleSetProtocol,
+  libraryLauncher,
 }: LobbyPanelProps) {
   const [customIp, setCustomIp] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -172,6 +175,8 @@ export function LobbyPanel({
           </div>
         </div>
       )}
+
+      {libraryLauncher}
 
       <details className="pa-troubleshoot">
         <summary>Phone connection guide</summary>

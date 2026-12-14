@@ -6,7 +6,14 @@ function sanitizeControlChars(value: string): string {
   return value.replace(/[\u0000-\u001F\u007F]/g, '').trim();
 }
 
-export const GameIdSchema = z.enum(['mega-arena']);
+export const GameIdSchema = z.enum([
+  'duel-1v1',
+  'quad-clash',
+  'octo-scramble',
+  'mega-arena',
+  'pulse-sumo',
+  'jetpack-rumble',
+]);
 
 export const RoomCodeSchema = z
   .string()
@@ -71,6 +78,9 @@ export const PlayerInputSchema = z.object({
   dy: z.number().finite(),
   seq: z.number().int().min(0),
   sentAt: z.number().finite().optional(),
+  /** Jetpack Rumble: locked 360-degree aim from the right thumb pad. */
+  aimX: z.number().finite().optional(),
+  aimY: z.number().finite().optional(),
 });
 
 export const PlayerActionSchema = z.object({
@@ -78,6 +88,8 @@ export const PlayerActionSchema = z.object({
   action: z.enum([
     'fire',
     'dash',
+    'grenade',
+    'melee',
     'attack',
     'heavy',
     'special',
@@ -113,6 +125,11 @@ export const PlayerSelectLoadoutSchema = z.object({
 
 export const PlayerLeaveSchema = z.object({
   roomCode: RoomCodeSchema,
+});
+
+export const PlayerTauntSchema = z.object({
+  roomCode: RoomCodeSchema,
+  code: z.enum(['hype', 'gg', 'oops']),
 });
 
 export const PlayerPingReportSchema = z.object({

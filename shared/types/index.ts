@@ -3,7 +3,13 @@ export const MAX_PLAYERS = 16;
 export const ROOM_CODE_LENGTH = 6;
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-export type GameId = 'mega-arena';
+export type GameId =
+  | 'duel-1v1'
+  | 'quad-clash'
+  | 'octo-scramble'
+  | 'mega-arena'
+  | 'pulse-sumo'
+  | 'jetpack-rumble';
 
 export type ModeKind = 'arena';
 
@@ -38,11 +44,74 @@ export interface GameDefinition {
   modeKind: ModeKind;
   controllerProfile: ControllerProfile;
   tickRate: number;
+  /** Original key art served from /art/. */
+  coverPath?: string;
+  howToPlay?: readonly string[];
   category: 'big-tier' | 'classic-arena';
   consoleCategory: 'party' | 'action' | 'arcade';
 }
 
 export const GAME_CATALOG: readonly GameDefinition[] = [
+  {
+    id: 'duel-1v1',
+    name: 'Duel 1v1',
+    tagline: 'Ricochet maze duel: 1-hit lasers with 2 wall bounces. First to 5 wins.',
+    badge: 'RICOCHET • 2 PLAYERS',
+    maxPlayers: 2,
+    accentColor: '#FF6400',
+    arenaLabel: 'DUEL 1V1 // RICOCHET',
+    modeKind: 'arena',
+    controllerProfile: 'arena-shooter',
+    tickRate: 35,
+    coverPath: '/art/duel-1v1.jpg',
+    howToPlay: [
+      'Push the stick to steer — you aim wherever you move.',
+      'A fires a laser that ricochets twice, B dash-dodges through it.',
+      'First to 5 hits wins. Bank shots off the centre gate.',
+    ],
+    category: 'classic-arena',
+    consoleCategory: 'arcade',
+  },
+  {
+    id: 'quad-clash',
+    name: 'Quad Clash',
+    tagline: 'Tactical laser tag across cover pillars. 3 HP, rapid shots & dash.',
+    badge: 'LASER TAG • 4 PLAYERS',
+    maxPlayers: 4,
+    accentColor: '#FF8A2B',
+    arenaLabel: 'QUAD CLASH // LASER TAG',
+    modeKind: 'arena',
+    controllerProfile: 'arena-shooter',
+    tickRate: 35,
+    coverPath: '/art/quad-clash.jpg',
+    howToPlay: [
+      'Grab cover behind the pillars, then peek and fire.',
+      '3 HP, 6 shots that recharge, and a dash to break a duel.',
+      'First to 8 knockouts takes the room.',
+    ],
+    category: 'classic-arena',
+    consoleCategory: 'action',
+  },
+  {
+    id: 'octo-scramble',
+    name: 'Octo Scramble',
+    tagline: 'Rebounding plasma discs & speed dashes for 8 players. First to 10.',
+    badge: 'DISC BRAWL • 8 PLAYERS',
+    maxPlayers: 8,
+    accentColor: '#1C1C1C',
+    arenaLabel: 'OCTO SCRAMBLE // DISC BRAWL',
+    modeKind: 'arena',
+    controllerProfile: 'arena-shooter',
+    tickRate: 35,
+    coverPath: '/art/octo-scramble.jpg',
+    howToPlay: [
+      'Discs bounce twice, so angle your body, not just the stick.',
+      'Dash through a disc to force a ricochet duel.',
+      'First to 10 knockouts wins the scramble.',
+    ],
+    category: 'classic-arena',
+    consoleCategory: 'arcade',
+  },
   {
     id: 'mega-arena',
     name: 'Mega Arena',
@@ -55,15 +124,66 @@ export const GAME_CATALOG: readonly GameDefinition[] = [
     modeKind: 'arena',
     controllerProfile: 'arena-shooter',
     tickRate: 35,
+    coverPath: '/art/mega-arena.jpg',
+    howToPlay: [
+      '16 players, 2 HP each, no ricochets: pure aim duels.',
+      'Dash-slams shove rivals, and the ring shrinks and burns.',
+      'First to 12 knockouts, or be the last body standing.',
+    ],
     category: 'classic-arena',
     consoleCategory: 'arcade',
+  },
+  {
+    id: 'pulse-sumo',
+    name: 'Pulse Sumo',
+    tagline: 'No guns. Shove rivals into the shrinking ring. Power-ups, combos, sudden death.',
+    badge: 'RING SUMO • 8 PLAYERS',
+    maxPlayers: 8,
+    accentColor: '#3CE582',
+    arenaLabel: 'PULSE SUMO // BURN RING',
+    modeKind: 'arena',
+    controllerProfile: 'arena-shooter',
+    tickRate: 35,
+    coverPath: '/art/pulse-sumo.jpg',
+    howToPlay: [
+      'No guns: A sends a shockwave, B slam-dashes into rivals.',
+      'Grab MEGA, TURBO and SHIELD drops; chain shoves for combos.',
+      'The ring shrinks and burns. 3 lives, first to 10 ring-outs.',
+    ],
+    category: 'classic-arena',
+    consoleCategory: 'party',
+  },
+  {
+    id: 'jetpack-rumble',
+    name: 'Jetpack Rumble',
+    tagline:
+      'Side-view jetpack duel: fly, aim 360°, eight guns, buff drops and a 3-minute clock.',
+    badge: 'JET DUEL • 8 PLAYERS',
+    maxPlayers: 8,
+    accentColor: '#FF8A2B',
+    arenaLabel: 'JETPACK RUMBLE // SKY ARENA',
+    modeKind: 'arena',
+    controllerProfile: 'arena-shooter',
+    tickRate: 35,
+    coverPath: '/art/jetpack-rumble.jpg',
+    howToPlay: [
+      'Left thumb runs and flies; the right stick aims 360° and keeps firing while held.',
+      'Walk into crates for SMG, shotgun, bank-shot pistol, sniper, rocket, katana or minigun; grab SHIELD, RAPID, DAMAGE and NANO drops.',
+      'First to 12 knockouts, or lead when 3:00 hits zero. A tie goes to sudden death — next KO wins.',
+    ],
+    category: 'big-tier',
+    consoleCategory: 'action',
   },
 ];
 
 export const DEFAULT_GAME_ID: GameId = 'mega-arena';
 
 export function getGameDefinition(gameId?: string | null): GameDefinition {
-  return GAME_CATALOG.find((g) => g.id === gameId) ?? GAME_CATALOG[GAME_CATALOG.length - 1]!;
+  return (
+    GAME_CATALOG.find((g) => g.id === gameId) ??
+    GAME_CATALOG.find((g) => g.id === DEFAULT_GAME_ID) ??
+    GAME_CATALOG[GAME_CATALOG.length - 1]!
+  );
 }
 
 export const TICK_RATE = 35;
@@ -143,6 +263,22 @@ export interface PlayerPublicState {
   invulnMs: number;
   lastInputSeq: number;
   lastInputSentAt?: number;
+  /** Pulse Sumo party state (0 / absent in shooter cartridges). */
+  shieldCharges?: number;
+  megaMs?: number;
+  turboMs?: number;
+  comboStreak?: number;
+  /** Jetpack Rumble state (absent in every other cartridge). */
+  jetFuel?: number;
+  maxJetFuel?: number;
+  jetting?: boolean;
+  fireCooldownMs?: number;
+  meleeCooldownMs?: number;
+  weapon?: JetpackWeaponId;
+  /** Pickup buffs: absorb bar, rapid fire timer and overcharge timer. */
+  shieldHp?: number;
+  rapidMs?: number;
+  damageBoostMs?: number;
 }
 
 export interface ProjectilePublicState {
@@ -155,6 +291,61 @@ export interface ProjectilePublicState {
   vy: number;
   radius: number;
   bouncesLeft: number;
+  /** Jetpack Rumble publishes bullets and grenades; other cartridges send none. */
+  kind?: 'bullet' | 'grenade';
+}
+
+export interface ShockwavePublicState {
+  id: string;
+  ownerId: string;
+  colorHex: string;
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+}
+
+export type SumoPowerUpKind = 'mega' | 'turbo' | 'shield';
+
+/** Jetpack Rumble crate drops. */
+export type JetpackPowerUpKind = 'overshield' | 'rapid' | 'overcharge' | 'nano';
+
+export type TauntCode = 'hype' | 'gg' | 'oops';
+
+export interface PowerUpPublicState {
+  id: string;
+  kind: SumoPowerUpKind | JetpackPowerUpKind;
+  x: number;
+  y: number;
+  ttlMs: number;
+}
+
+export interface TauntPublicState {
+  id: string;
+  playerId: string;
+  colorHex: string;
+  code: TauntCode;
+  ageMs: number;
+}
+
+/** Mini-Militia-style gun loadout for the side-view cartridge. */
+export type JetpackWeaponId =
+  | 'assault'
+  | 'smg'
+  | 'shotgun'
+  | 'ricochet'
+  | 'sniper'
+  | 'rocket'
+  | 'katana'
+  | 'minigun';
+
+/** A floating weapon crate the host draws and a player swaps guns with. */
+export interface WeaponCratePublicState {
+  id: string;
+  weapon: JetpackWeaponId;
+  colorHex: string;
+  x: number;
+  y: number;
 }
 
 export interface ArenaObstacle {
@@ -214,6 +405,14 @@ export interface GameSnapshot {
   };
   obstacles: ArenaObstacle[];
   projectiles: ProjectilePublicState[];
+  /** Sumo cartridges publish their un-aimed shock pulses here; shooters send none. */
+  shockwaves?: ShockwavePublicState[];
+  powerUps?: PowerUpPublicState[];
+  taunts?: TauntPublicState[];
+  /** Jetpack Rumble gun crates; other cartridges send none. */
+  weaponCrates?: WeaponCratePublicState[];
+  suddenDeath?: boolean;
+  timeLeftMs?: number;
   players: PlayerPublicState[];
 }
 
@@ -267,6 +466,8 @@ export type JoinErrorCode =
   | 'ROOM_NOT_FOUND'
   | 'ROOM_FULL'
   | 'INVALID_INPUT'
-  | 'DUPLICATE_NAME';
+  | 'DUPLICATE_NAME'
+  /** Sent by the per-socket rate limiter (createSafeOn), not by the join logic. */
+  | 'RATE_LIMITED';
 
 

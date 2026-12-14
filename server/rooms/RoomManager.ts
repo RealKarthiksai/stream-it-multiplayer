@@ -22,6 +22,8 @@ import { tokensEqual } from '../security/tokens.js';
 import type { ConsoleNavDirection, PlayerSlotActionKind } from '../../shared/events/index.js';
 import { getModeRules } from '../../shared/game/layouts.js';
 import { ArenaSimulation } from '../game/ArenaSimulation.js';
+import { JetpackSimulation } from '../game/JetpackSimulation.js';
+import { SumoSimulation } from '../game/SumoSimulation.js';
 import type { GameSimulation } from '../game/types.js';
 import {
   buildJoinUrl,
@@ -72,6 +74,12 @@ export interface ManagedRoom {
 }
 
 function createSimulationForGame(players: PlayerRegistry, gameId: GameId): GameSimulation {
+  if (gameId === 'jetpack-rumble') {
+    return new JetpackSimulation(players, gameId);
+  }
+  if (gameId === 'pulse-sumo') {
+    return new SumoSimulation(players, gameId);
+  }
   return new ArenaSimulation(players, gameId);
 }
 

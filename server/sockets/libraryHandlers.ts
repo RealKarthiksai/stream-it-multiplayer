@@ -71,6 +71,25 @@ export function registerLibraryHandlers(sc: SocketContext, library: LibraryRunti
     ack(res);
   });
 
+  on('host:library_list', HostRoomActionSchema, (payload, ack) => {
+    if (!roomManager.authorizeHost(payload.roomCode, payload.hostToken, socket.id)) {
+      return ack({ ok: false, error: "Only this room's host can do that." });
+    }
+    let games;
+    try {
+      games = library.service.list();
+    } catch (err) {
+      return ack({ ok: false, error: err instanceof Error ? err.message : 'games config is invalid' });
+    }
+    ack({
+      ok: true,
+      localHost: library.isLocalHost({ ...payload, socketId: socket.id }),
+      games: games
+        .filter((game) => game.integration_type === 'external-process')
+        .map(({ id, name, installed }) => ({ id, name, installed })),
+    });
+  });
+
   on('host:library_stop', HostRoomActionSchema, async (payload, ack) => {
     ack(await library.service.stop({ ...payload, socketId: socket.id }));
   });

@@ -11,6 +11,7 @@ import type {
   RemotePolicy,
   RoomPhase,
   RoomPublicState,
+  TauntCode,
   TransportProtocol,
 } from '../types/index.js';
 import type { HapticCue } from '../haptics.js';
@@ -74,6 +75,13 @@ export interface ServerToClientEvents {
     phase: RoomPhase;
     player?: PlayerPublicState;
   }) => void;
+  /** Lightweight match clock so phone HUDs can show the round timer. */
+  'game:clock': (payload: {
+    roomCode: string;
+    timeLeftMs: number;
+    suddenDeath: boolean;
+    scoreLimit: number;
+  }) => void;
   'room:closed': (payload: { roomCode: string; reason: string }) => void;
   /** To everyone in the room the library game runs in; phones switch to the pad while it runs. */
   'library:state': (state: LibraryState) => void;
@@ -85,6 +93,8 @@ export interface ServerToClientEvents {
 export type PlayerActionKind =
   | 'fire'
   | 'dash'
+  | 'grenade'
+  | 'melee'
   | 'attack'
   | 'heavy'
   | 'special'
@@ -222,6 +232,15 @@ export interface ClientToServerEvents {
     payload: { roomCode: string; hostToken: string },
     callback: (res: BasicAckResponse) => void
   ) => void;
+  /** Launchable games and whether this host screen may launch them; never local paths. */
+  'host:library_list': (
+    payload: { roomCode: string; hostToken: string },
+    callback: (
+      res:
+        | { ok: true; localHost: boolean; games: { id: string; name: string; installed: boolean }[] }
+        | { ok: false; error: string }
+    ) => void
+  ) => void;
   'player:join': (
     payload: { roomCode: string; name: string; reconnectToken?: string },
     callback: (res: PlayerJoinResponse) => void
@@ -232,12 +251,15 @@ export interface ClientToServerEvents {
     dy: number;
     seq: number;
     sentAt?: number;
+    aimX?: number;
+    aimY?: number;
   }) => void;
   'player:action': (payload: {
     roomCode: string;
     action: PlayerActionKind;
     seq: number;
   }) => void;
+  'player:taunt': (payload: { roomCode: string; code: TauntCode }) => void;
   'player:pad_state': (payload: {
     roomCode: string;
     lx: number;

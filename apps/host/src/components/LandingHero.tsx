@@ -31,7 +31,7 @@ interface MiniSpark {
   y: number;
 }
 
-const FEATURED_HERO_IDS: readonly GameId[] = ['mega-arena'];
+const FEATURED_HERO_IDS: readonly GameId[] = ['jetpack-rumble', 'pulse-sumo', 'mega-arena'];
 
 export function LandingHero({ onLaunchGames }: LandingHeroProps) {
   const stageRef = useRef<HTMLElement | null>(null);

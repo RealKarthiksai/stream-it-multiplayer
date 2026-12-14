@@ -83,6 +83,23 @@ export function WaitingScreen({
               : 'PAIRED — WAITING FOR HOST TO START MATCH...'}
           </p>
 
+          {roomGameInfo?.gameId === 'jetpack-rumble' && roomPhase === 'lobby' && (
+            <div className="ctrl-guide" data-testid="controller-controls-guide">
+              <span className="pb-year-tag">/ WHEN THE MATCH STARTS</span>
+              <ul>
+                <li>
+                  <strong>Left thumb</strong> — drag to run, push up and hold to fly.
+                </li>
+                <li>
+                  <strong>Right thumb</strong> — drag to aim; keep it down and the gun keeps firing.
+                </li>
+                <li>
+                  <strong>Walk into a crate</strong> — swap guns, then jump back into the sky.
+                </li>
+              </ul>
+            </div>
+          )}
+
           {roomPhase === 'ended' && (
             <button
               type="button"

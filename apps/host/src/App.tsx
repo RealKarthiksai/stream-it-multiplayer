@@ -20,6 +20,7 @@ import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import { ModeTacticalMap } from './components/Doodles.js';
 import { SessionRecap } from './components/SessionRecap.js';
 import { HostHeader } from './components/HostHeader.js';
+import { LibraryLauncher } from './components/LibraryLauncher.js';
 import { LobbyPanel } from './components/LobbyPanel.js';
 import { PlayerRoster } from './components/PlayerRoster.js';
 import { useHostSocket } from './hooks/useHostSocket.js';
@@ -30,12 +31,44 @@ const MODE_SPEC_META: Record<
   GameId,
   { genreTag: string; specLabel: string; specValue: string }
 > = {
+  'duel-1v1': {
+    genreTag: 'RICOCHET DUEL',
+    specLabel: 'BOUNCES',
+    specValue: '2 WALLS',
+  },
+  'quad-clash': {
+    genreTag: 'LASER TAG',
+    specLabel: 'COVER',
+    specValue: 'PILLARS',
+  },
+  'octo-scramble': {
+    genreTag: 'DISC BRAWL',
+    specLabel: 'RICOCHET',
+    specValue: '2 BOUNCE',
+  },
   'mega-arena': {
     genreTag: 'RING KNOCKOUT',
     specLabel: 'HAZARD',
     specValue: 'SHRINKING',
   },
+  'pulse-sumo': {
+    genreTag: 'RING SUMO',
+    specLabel: 'COMBAT',
+    specValue: 'SHOVE ONLY',
+  },
+  'jetpack-rumble': {
+    genreTag: 'SKY DUEL',
+    specLabel: 'ARSENAL',
+    specValue: '8 WEAPONS',
+  },
 };
+
+function formatClock(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
 
 export function App() {
   const {
@@ -68,6 +101,8 @@ export function App() {
     handleConsoleLaunch,
     handleConsoleQuickMenu,
     handleConsoleReturnHome,
+    socketRef,
+    hostTokenRef,
   } = useHostSocket();
   const confettiFiredRef = useRef<string | null>(null);
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
@@ -206,7 +241,7 @@ export function App() {
             <div className="pa-filter-dock" role="tablist" aria-label="Filter game modes">
               {(
                 [
-                  { id: 'all', label: 'ALL 8 MODES' },
+                  { id: 'all', label: `ALL ${GAME_CATALOG.length} MODES` },
                   { id: 'big-tier', label: '60HZ PRO MODES' },
                   { id: 'classic-arena', label: 'CLASSIC ARENAS' },
                 ] as const
@@ -328,6 +363,7 @@ export function App() {
             fetchNetworkInterfaces={fetchNetworkInterfaces}
             handleSelectIp={handleSelectIp}
             handleSetProtocol={handleSetProtocol}
+            libraryLauncher={<LibraryLauncher socketRef={socketRef} hostTokenRef={hostTokenRef} room={room} />}
           />
           <PlayerRoster
             room={room}
@@ -363,8 +399,35 @@ export function App() {
             <div className="pa-status-chip pa-chip-aqua">
               {snapshot ? `FIRST TO ${snapshot.scoreLimit} • ` : ''}TICK{' '}
               {snapshot?.tick ?? room?.tick ?? 0} • {getGameDefinition(snapshot?.gameId ?? room?.gameId).tickRate}HZ
+              {snapshot?.gameId === 'pulse-sumo' && snapshot.timeLeftMs != null
+                ? ` • ${formatClock(snapshot.timeLeftMs)} LEFT`
+                : ''}
             </div>
+            {snapshot?.gameId === 'jetpack-rumble' && snapshot.timeLeftMs != null && (
+              <div
+                className={`pa-status-chip round-clock ${
+                  (snapshot.timeLeftMs ?? 0) <= 10000 ? 'clock-urgent' : ''
+                }`}
+                data-testid="round-clock-pill"
+              >
+                {formatClock(snapshot.timeLeftMs)} LEFT
+              </div>
+            )}
+            {snapshot?.suddenDeath && (
+              <div className="pa-status-chip sudden-pill" data-testid="sudden-death-pill">
+                SUDDEN DEATH
+              </div>
+            )}
           </div>
+
+          {snapshot?.gameId === 'jetpack-rumble' && (
+            <div className="arena-legend" aria-label="Arena legend">
+              <span><i className="lg-dot lg-crate" /> GUN CRATE = new weapon</span>
+              <span><i className="lg-dot lg-buff" /> DIAMOND = buff drop</span>
+              <span><i className="lg-dot lg-jet" /> FLY = jetpack</span>
+              <span><i className="lg-dot lg-ko" /> first to {snapshot?.scoreLimit ?? 12} KOs</span>
+            </div>
+          )}
 
           <div className="arena-canvas-frame">
             <ArenaCanvas

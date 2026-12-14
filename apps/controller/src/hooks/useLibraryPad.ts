@@ -33,16 +33,23 @@ export function useLibraryPad(active: boolean, profile: ControllerProfileData, e
     [send]
   );
 
-  const onButton = useCallback(
-    (slot: string, down: boolean) => {
-      const bit = profile.slots.find((entry) => entry.slot === slot)?.bit;
-      const name = bit === undefined ? undefined : BUTTON_NAMES[bit];
+  const onBit = useCallback(
+    (bit: number, down: boolean) => {
+      const name = BUTTON_NAMES[bit];
       if (!name) return;
       padRef.current.buttons[name] = down;
       send();
     },
-    [profile, send]
+    [send]
   );
 
-  return { onStick, onButton };
+  const onButton = useCallback(
+    (slot: string, down: boolean) => {
+      const bit = profile.slots.find((entry) => entry.slot === slot)?.bit;
+      if (bit !== undefined) onBit(bit, down);
+    },
+    [onBit, profile]
+  );
+
+  return { onStick, onButton, onBit };
 }

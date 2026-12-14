@@ -10,10 +10,16 @@ describe('mode configuration', () => {
     expect(isModeEnabled('not-a-mode')).toBe(false);
   });
 
-  it('keeps exactly one mode enabled until a bake-off record changes it', () => {
-    expect(MODE_CONFIG.filter((mode) => mode.enabled)).toEqual([
-      { id: 'mega-arena', enabled: true },
+  it('enables all six party and arena modes', () => {
+    const enabled = getEnabledModes();
+    expect(enabled.map((m) => m.id)).toEqual([
+      'duel-1v1',
+      'quad-clash',
+      'octo-scramble',
+      'mega-arena',
+      'pulse-sumo',
+      'jetpack-rumble',
     ]);
-    expect(getEnabledModes()).toEqual([{ id: 'mega-arena', enabled: true }]);
+    expect(MODE_CONFIG.filter((mode) => mode.enabled)).toEqual(enabled);
   });
 });

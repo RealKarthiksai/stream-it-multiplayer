@@ -175,6 +175,16 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
       }
 
       io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
+
+      const clock = room.simulation.getClockState?.();
+      if (clock && room.simulation.getTick() % 8 === 0) {
+        io.to(`room:${room.roomCode}:players`).emit('game:clock', {
+          roomCode: room.roomCode,
+          timeLeftMs: clock.timeLeftMs,
+          suddenDeath: clock.suddenDeath,
+          scoreLimit: clock.scoreLimit,
+        });
+      }
     }
 
     scheduleNextTick();

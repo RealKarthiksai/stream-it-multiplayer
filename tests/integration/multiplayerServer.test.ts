@@ -47,9 +47,10 @@ function waitForEvent<T>(
   timeoutMs = 3000
 ): Promise<T> {
   return new Promise((resolve, reject) => {
+    const timeoutErr = new Error(`Timed out waiting for matching game:state after ${timeoutMs}ms`);
     const timer = setTimeout(() => {
       socket.off('game:state', handler);
-      reject(new Error(`Timed out waiting for matching game:state after ${timeoutMs}ms`));
+      reject(timeoutErr);
     }, timeoutMs);
 
     const handler = (snapshot: GameSnapshot) => {

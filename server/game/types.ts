@@ -5,6 +5,7 @@ import type {
   GameSnapshot,
   ProjectilePublicState,
   RoomPhase,
+  TauntCode,
 } from '../../shared/types/index.js';
 
 export interface SimulationStepResult {
@@ -24,9 +25,12 @@ export interface GameSimulation {
     dy: number,
     seq: number,
     sentAt?: number,
-    receivedAt?: number
+    receivedAt?: number,
+    aim?: { x: number; y: number }
   ): boolean;
   triggerAction(playerId: string, action: PlayerActionKind, seq: number): boolean;
+  triggerTaunt?(playerId: string, code: TauntCode): boolean;
+  getClockState?(): { timeLeftMs: number; suddenDeath: boolean; scoreLimit: number } | null;
   applyPadState?(
     playerId: string,
     pad: {

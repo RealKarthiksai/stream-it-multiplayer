@@ -1,5 +1,12 @@
-export const MODE_CONFIG: readonly { id: 'mega-arena'; enabled: true }[] = [
+import type { GameId } from '../types/index.js';
+
+export const MODE_CONFIG: readonly { id: GameId; enabled: true }[] = [
+  { id: 'duel-1v1', enabled: true },
+  { id: 'quad-clash', enabled: true },
+  { id: 'octo-scramble', enabled: true },
   { id: 'mega-arena', enabled: true },
+  { id: 'pulse-sumo', enabled: true },
+  { id: 'jetpack-rumble', enabled: true },
 ];
 
 export function isModeEnabled(gameId: string): boolean {

@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import type { PlayerActionKind } from '../../../shared/events/index.js';
 import { BUTTON_NAMES, encodeFrame, isPressed } from '../../../shared/library/inputFrame.js';
-import type { ControllerProfile } from '../../../shared/types/index.js';
+import { JETPACK_WEAPONS } from '../../../shared/game/jetpack.js';
+import type { ControllerProfile, TauntCode } from '../../../shared/types/index.js';
 import { MobileSettingsModal } from './components/MobileSettingsModal.js';
 import { JoinScreen } from './components/JoinScreen.js';
 import { WaitingScreen } from './components/WaitingScreen.js';
+import { MoveStick } from './components/MoveStick.js';
+import { CombatStick } from './components/CombatStick.js';
 import { useGyroMotion } from './hooks/useGyroMotion.js';
 import { useMobileSettings } from './hooks/useMobileSettings.js';
 import { usePadSender } from './hooks/usePadSender.js';
@@ -13,12 +16,26 @@ import { usePhoneGuards } from './hooks/usePhoneGuards.js';
 import { recordControllerTelemetry, useControllerSocket } from './hooks/useControllerSocket.js';
 import { useRtcInput } from './hooks/useRtcInput.js';
 import { useLibraryPad } from './hooks/useLibraryPad.js';
+import { PadExtraButtons } from './components/PadExtraButtons.js';
 import { triggerTactile } from './utils/tactile.js';
 import type { PadSendResult, PadState } from './utils/PadFrameSender.js';
 import { ControlsSurface } from './controls/ControlsSurface.js';
 import { loadControllerProfile } from './controls/profileLoader.js';
 import { GamepadInputSource, KeyboardInputSource } from './controls/InputSource.js';
 import { connectionStateFromProbes } from '../../relay/src/signaling.js';
+
+const SUMO_TAUNTS: readonly { code: TauntCode; emoji: string; label: string }[] = [
+  { code: 'hype', emoji: '🔥', label: 'HYPE' },
+  { code: 'gg', emoji: '🤝', label: 'GG' },
+  { code: 'oops', emoji: '💀', label: 'OOPS' },
+];
+
+function formatClock(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
 
 export function App() {
   const {
@@ -43,6 +60,7 @@ export function App() {
     abilityStates,
     tlsInfo,
     roomGameInfo,
+    matchClock,
     clearSession,
     performJoin,
   } = useControllerSocket();
@@ -50,9 +68,19 @@ export function App() {
   const fireHoldTimerRef = useRef<number | null>(null);
   const lastSentVectorRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const lastEmitAtRef = useRef(0);
+  const aimRef = useRef<{ x: number; y: number }>({ x: 1, y: 0 });
+  const lastAimEmitAtRef = useRef(0);
+  const jetHeldRef = useRef(false);
+  const lastHpRef = useRef<number | null>(null);
+  const lastScoreRef = useRef<number>(0);
+  const [hitFlash, setHitFlash] = useState(false);
+  const [killFlash, setKillFlash] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rematchVoted, setRematchVoted] = useState(false);
   const mobileSettings = useMobileSettings();
+  const gameId = roomGameInfo?.gameId ?? null;
+  const isJetpack = gameId === 'jetpack-rumble';
+  const isSumo = gameId === 'pulse-sumo';
   // Every room update replaces the player object; only a new identity needs a new channel.
   const playerId = player?.id;
   const { dcRef, rtcReady, rtcRttMs, setRtcRttMs, sendRtcPacket } = useRtcInput({
@@ -85,6 +113,31 @@ export function App() {
     return () => window.removeEventListener('pagehide', handlePageHide);
   }, []);
 
+  useEffect(() => {
+    if (!player) return;
+    const lastHp = lastHpRef.current;
+    if (
+      lastHp !== null &&
+      player.alive &&
+      player.hp < lastHp - 0.5 &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function'
+    ) {
+      setHitFlash(true);
+      navigator.vibrate([16, 26, 16]);
+      window.setTimeout(() => setHitFlash(false), 240);
+    }
+    if (player.score > lastScoreRef.current) {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([12, 40, 12, 40, 70]);
+      }
+      setKillFlash('KNOCKOUT +1');
+      window.setTimeout(() => setKillFlash(null), 1200);
+    }
+    lastHpRef.current = player.hp;
+    lastScoreRef.current = player.score;
+  }, [player]);
+
   const emitInput = useCallback(
     (dx: number, dy: number) => {
       if (!activeRoomCode || roomPhase !== 'playing') return;
@@ -93,6 +146,7 @@ export function App() {
       lastEmitAtRef.current = performance.now();
 
       if (
+        !isJetpack &&
         sendRtcPacket({
           t: 'i',
           roomCode: activeRoomCode,
@@ -113,9 +167,42 @@ export function App() {
         dy,
         seq: seqRef.current,
         sentAt: Date.now(),
+        ...(isJetpack ? { aimX: aimRef.current.x, aimY: aimRef.current.y } : {}),
       });
     },
-    [activeRoomCode, roomPhase, sendRtcPacket]
+    [activeRoomCode, isJetpack, roomPhase, sendRtcPacket]
+  );
+
+  const handleAimChange = useCallback(
+    (ax: number, ay: number) => {
+      aimRef.current = { x: ax, y: ay };
+      if (performance.now() - lastAimEmitAtRef.current < 40) return;
+      lastAimEmitAtRef.current = performance.now();
+      const { dx, dy } = activeVectorRef.current;
+      emitInput(dx, jetHeldRef.current ? -1 : dy);
+    },
+    [emitInput]
+  );
+
+  const handleJetDown = useCallback(() => {
+    jetHeldRef.current = true;
+    const { dx } = activeVectorRef.current;
+    emitInput(dx, -1);
+  }, [emitInput]);
+
+  const handleJetUp = useCallback(() => {
+    jetHeldRef.current = false;
+    const { dx, dy } = activeVectorRef.current;
+    emitInput(dx, dy);
+  }, [emitInput]);
+
+  const emitTaunt = useCallback(
+    (code: TauntCode) => {
+      const socket = socketRef.current;
+      if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
+      socket.emit('player:taunt', { roomCode: activeRoomCode, code });
+    },
+    [activeRoomCode, roomPhase]
   );
 
   // Send-on-change input with lightweight stale-guard keepalive only when held steady >220ms
@@ -385,8 +472,297 @@ export function App() {
     );
   }
 
-  // Screen 3: Active phone controller
+  // Screen 3: Jetpack Rumble & Pulse Sumo rebuilt dual-stick HUD
+  if (!libraryActive && (isJetpack || isSumo)) {
+    const hpPct = Math.max(0, Math.min(100, (player.hp / Math.max(1, player.maxHp)) * 100));
+    const hpColor = hpPct > 55 ? '#63e08c' : hpPct > 25 ? '#ffc24a' : '#ff5a4d';
+    const grenadeSlots = Array.from(
+      { length: Math.max(1, player.maxAmmo) },
+      (_, i) => i < player.ammo
+    );
+    const fuelMax = Math.max(1, player.maxJetFuel ?? 100);
+    const fuelPct = Math.max(0, Math.min(100, ((player.jetFuel ?? fuelMax) / fuelMax) * 100));
+    const weaponSpec = isJetpack && player.weapon ? JETPACK_WEAPONS[player.weapon] : null;
+    const controlsDisabled = !socketConnected || !player.alive;
 
+    return (
+      <div className="sx-root" data-screen="controller">
+        {killFlash && (
+          <div className="sx-killflash" data-testid="kill-flash">
+            {killFlash}
+          </div>
+        )}
+        {hitFlash && <div className="sx-hitflash" aria-hidden="true" />}
+
+        <div className="sx-hud">
+          <div className="sx-hud-row sx-hud-top">
+            <div className="sx-id">
+              <span className="sx-pawn" style={{ backgroundColor: player.colorHex }} />
+              <span className="sx-name" data-testid="controller-player-name">
+                {player.name}
+              </span>
+              <span className="sx-score">
+                {player.score}
+                {matchClock ? `/${matchClock.scoreLimit}` : ''}{' '}
+                {isSumo ? 'RING-OUTS' : 'KO'}
+              </span>
+            </div>
+
+            <div className="sx-hud-actions">
+              {matchClock && (
+                <div
+                  className={`sx-clock ${matchClock.timeLeftMs <= 10000 ? 'urgent' : ''}`}
+                  data-testid="match-clock"
+                >
+                  <span className="sx-clock-time">{formatClock(matchClock.timeLeftMs)}</span>
+                  <span className="sx-clock-label">
+                    {matchClock.suddenDeath ? 'SUDDEN DEATH' : 'LEFT'}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                className="sx-exit"
+                onClick={handleLeave}
+                data-testid="leave-game-btn"
+              >
+                EXIT
+              </button>
+            </div>
+          </div>
+
+          <div className="sx-hud-row sx-hud-bars">
+            <div className="sx-bar sx-bar-hp">
+              <span className="sx-bar-label">HP</span>
+              <div className="sx-bar-track" aria-label={`HP ${player.hp} of ${player.maxHp}`}>
+                <span
+                  className="sx-bar-fill"
+                  style={{ width: `${hpPct}%`, backgroundColor: hpColor }}
+                />
+              </div>
+              <span className="sx-bar-num">{Math.round(player.hp)}</span>
+            </div>
+            {isJetpack && (
+              <div className="sx-bar sx-bar-fuel" aria-label={`Jet fuel ${Math.round(fuelPct)}%`}>
+                <span className="sx-bar-label">JET</span>
+                <div className="sx-bar-track">
+                  <span className="sx-bar-fill sx-bar-fuel-fill" style={{ width: `${fuelPct}%` }} />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {isJetpack && (
+            <div className="sx-hud-row sx-loadout">
+              <span className="sx-weapon-short" data-testid="controller-weapon-readout">
+                {weaponSpec?.short ?? 'AR'}
+              </span>
+              <span className="sx-weapon-name">{weaponSpec?.name ?? 'Assault Rifle'}</span>
+              <span className="sx-nades" aria-label={`Grenades ${player.ammo} of ${player.maxAmmo}`}>
+                {grenadeSlots.map((full, idx) => (
+                  <span key={idx} className={`sx-nade ${full ? 'on' : ''}`} />
+                ))}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {isJetpack && (
+          <div className="sx-emotes" data-testid="jetpack-emotes">
+            {SUMO_TAUNTS.map((taunt) => (
+              <button
+                key={taunt.code}
+                type="button"
+                className="sx-emote"
+                onClick={() => emitTaunt(taunt.code)}
+                title={`Taunt: ${taunt.label}`}
+                aria-label={`Taunt: ${taunt.label}`}
+                data-testid={`jetpack-taunt-${taunt.code}`}
+              >
+                <span aria-hidden="true">{taunt.emoji}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {matchClock?.suddenDeath && (
+          <div className="sx-sudden" data-testid="controller-sudden-death">
+            SUDDEN DEATH — NEXT KNOCKOUT WINS
+          </div>
+        )}
+
+        {isJetpack &&
+          ((player.shieldHp ?? 0) > 0 ||
+            (player.rapidMs ?? 0) > 0 ||
+            (player.damageBoostMs ?? 0) > 0) && (
+            <div className="sx-buff-row sx-buffs" data-testid="jetpack-buff-row">
+              {(player.shieldHp ?? 0) > 0 && (
+                <span className="sx-buff sx-buff-shield">
+                  SHIELD {Math.round(player.shieldHp ?? 0)}
+                </span>
+              )}
+              {(player.rapidMs ?? 0) > 0 && (
+                <span className="sx-buff sx-buff-rapid">
+                  RAPID {Math.ceil((player.rapidMs ?? 0) / 1000)}s
+                </span>
+              )}
+              {(player.damageBoostMs ?? 0) > 0 && (
+                <span className="sx-buff sx-buff-dmg">
+                  DMG {Math.ceil((player.damageBoostMs ?? 0) / 1000)}s
+                </span>
+              )}
+            </div>
+          )}
+
+        {isSumo && (
+          <div className="sumo-buff-row sx-buff-row" data-testid="sumo-buff-row">
+            {(player.comboStreak ?? 0) > 1 && (
+              <span className="sumo-buff combo">COMBO ×{player.comboStreak}</span>
+            )}
+            {(player.shieldCharges ?? 0) > 0 && <span className="sumo-buff shield">SHIELD</span>}
+            {(player.megaMs ?? 0) > 0 && <span className="sumo-buff mega">MEGA SHOVE</span>}
+            {(player.turboMs ?? 0) > 0 && <span className="sumo-buff turbo">TURBO</span>}
+          </div>
+        )}
+
+        {isSumo && (
+          <div className="taunt-row sx-taunt-row" data-testid="taunt-row">
+            {SUMO_TAUNTS.map((taunt) => (
+              <button
+                key={taunt.code}
+                type="button"
+                className="taunt-btn"
+                onClick={() => emitTaunt(taunt.code)}
+                data-testid={`taunt-${taunt.code}`}
+              >
+                <span className="taunt-emoji">{taunt.emoji}</span>
+                <span className="taunt-label">{taunt.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!player.alive && (
+          <div className="sx-respawn" data-testid="controller-respawn-banner">
+            <span className="sx-respawn-title">
+              {player.hp <= 0 ? 'OUT OF LIVES' : 'ELIMINATED'}
+            </span>
+            <span className="sx-respawn-sub">
+              {player.hp <= 0
+                ? 'Watching the arena'
+                : `Back in ${(player.respawnMs / 1000).toFixed(1)}s`}
+            </span>
+          </div>
+        )}
+
+        <MoveStick
+          accentColor={player.colorHex}
+          disabled={controlsDisabled}
+          onVectorChange={(dx, dy) => handleVectorChange(dx, jetHeldRef.current ? -1 : dy)}
+        />
+
+        {isJetpack && (
+          <CombatStick
+            accentColor={player.colorHex}
+            disabled={controlsDisabled}
+            onAimChange={handleAimChange}
+            onFireStart={beginFireHold}
+            onFireStop={stopFireHold}
+          />
+        )}
+
+        <div className="sx-buttons">
+          {isJetpack && (
+            <>
+              <button
+                type="button"
+                className="sx-btn sx-btn-jet"
+                disabled={controlsDisabled}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  handleJetDown();
+                }}
+                onPointerUp={handleJetUp}
+                onPointerCancel={handleJetUp}
+                onPointerLeave={handleJetUp}
+                onContextMenu={(e) => e.preventDefault()}
+                data-testid="jetpack-btn"
+              >
+                <span className="sx-glyph">⤒</span>
+                <span className="sx-btn-label">FLY</span>
+              </button>
+
+              <button
+                type="button"
+                className="sx-btn sx-btn-punch"
+                disabled={controlsDisabled}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  emitAction('melee');
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                data-testid="melee-btn"
+              >
+                <span className="sx-glyph">✊</span>
+                <span className="sx-btn-label">PUNCH</span>
+              </button>
+
+              <button
+                type="button"
+                className="sx-btn sx-btn-nade"
+                disabled={controlsDisabled || player.ammo <= 0}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  emitAction('grenade');
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                data-testid="grenade-btn"
+              >
+                <span className="sx-glyph">💣</span>
+                <span className="sx-btn-label">NADE</span>
+              </button>
+            </>
+          )}
+
+          {isSumo && (
+            <>
+              <button
+                type="button"
+                className="sx-btn sx-btn-jet"
+                disabled={controlsDisabled}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  emitAction('fire');
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                data-testid="fire-btn"
+              >
+                <span className="sx-glyph">🖐</span>
+                <span className="sx-btn-label">SHOVE</span>
+              </button>
+
+              <button
+                type="button"
+                className="sx-btn sx-btn-nade"
+                disabled={controlsDisabled}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  emitAction('dash');
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                data-testid="dash-btn"
+              >
+                <span className="sx-glyph">⚡</span>
+                <span className="sx-btn-label">SLAM</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Screen 3 (fallback): Active phone controller (Mega Arena & external library games)
   return (
     <div className="controller-shell" data-screen="controller" data-profile={profile}>
       <ControlsSurface
@@ -435,6 +811,7 @@ export function App() {
         </div>
 
         <div className="player-combat-pills">
+          {libraryActive && <PadExtraButtons buttons={profileData.extraButtons ?? []} onBit={libraryPad.onBit} />}
           <button
             type="button"
             className="ctrl-btn ctrl-btn-compact km-mode-toggle"

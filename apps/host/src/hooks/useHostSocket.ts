@@ -465,6 +465,7 @@ export function useHostSocket() {
   );
 
   return {
+    socketRef, hostTokenRef,
     socketConnected,
     view,
     setView,

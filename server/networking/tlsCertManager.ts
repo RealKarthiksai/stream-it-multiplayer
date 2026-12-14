@@ -242,10 +242,28 @@ export class LocalTlsCertManager {
   private readonly opensslBin: string;
   private readonly onWarning: TlsWarningHandler;
 
+  private readonly warnedIps = new Set<string>();
+
   constructor(certDir: string, opensslBin?: string, onWarning: TlsWarningHandler = () => {}) {
     this.certDir = path.resolve(certDir);
     this.opensslBin = opensslBin ?? resolveOpenSslBinary();
     this.onWarning = onWarning;
+  }
+
+  /**
+   * IPv4 addresses outside the CA's private ranges (CGNAT 100.64/10 as used by Tailscale, or
+   * a public IP) cannot be in the certificate, so phones get a warning at that address.
+   */
+  private warnUncoveredIps(ips: readonly string[]): void {
+    for (const raw of ips) {
+      const ip = raw.trim();
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) || isPermittedLanIpv4(ip) || this.warnedIps.has(ip)) continue;
+      this.warnedIps.add(ip);
+      this.onWarning(
+        'TLS_IP_NOT_COVERED',
+        `${ip} is outside the LAN-only CA's private ranges (10/8, 172.16/12, 192.168/16, 169.254/16), so HTTPS at that address will show a certificate warning. Pick a private Wi-Fi adapter or use HTTP.`
+      );
+    }
   }
 
   ensureCerts(lanIps: readonly string[]): EnsureTlsResult {
@@ -308,6 +326,7 @@ export class LocalTlsCertManager {
       ? extractSanIps(fs.readFileSync(serverCertPath, 'utf8'))
       : [];
     const targetSanIps = normalizeSanIps([...priorSanIps, ...lanIps]);
+    this.warnUncoveredIps(lanIps);
 
     const existingLeafValid =
       !updated &&

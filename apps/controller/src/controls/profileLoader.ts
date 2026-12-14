@@ -10,6 +10,12 @@ export interface ControllerProfileSlot {
   bit: number;
 }
 
+/** A pad button outside the radial cluster; `bit` indexes BUTTON_NAMES. */
+export interface ControllerProfileExtraButton {
+  label: string;
+  bit: number;
+}
+
 export interface ControllerProfileData {
   id: ControllerProfile;
   slots: readonly ControllerProfileSlot[];
@@ -21,6 +27,7 @@ export interface ControllerProfileData {
   gestures: readonly string[];
   mirror: boolean;
   sizeSetting: number;
+  extraButtons?: readonly ControllerProfileExtraButton[];
 }
 
 const profiles: Record<string, ControllerProfileData> = {

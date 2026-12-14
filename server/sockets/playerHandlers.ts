@@ -7,6 +7,7 @@ import {
   PlayerPingReportSchema,
   PlayerSelectLoadoutSchema,
   PlayerSlotActionSchema,
+  PlayerTauntSchema,
   PlayerUpdateMappingSchema,
 } from '../../shared/schemas/index.js';
 import { getGameDefinition } from '../../shared/types/index.js';
@@ -20,6 +21,8 @@ export interface PlayerInputPayload {
   dy: number;
   seq: number;
   sentAt?: number;
+  aimX?: number;
+  aimY?: number;
 }
 
 export interface PlayerPadStatePayload {
@@ -147,12 +150,18 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
     const player = room?.players.getPlayerBySocket(socket.id);
     if (!room || !player || room.console.paused || room.console.launchingGameId) return;
 
+    const aim =
+      payload.aimX !== undefined && payload.aimY !== undefined
+        ? { x: payload.aimX, y: payload.aimY }
+        : undefined;
     const updated = room.simulation.applyInput(
       player.id,
       payload.dx,
       payload.dy,
       payload.seq,
-      payload.sentAt
+      payload.sentAt,
+      undefined,
+      aim
     );
     if (!updated) return;
 
@@ -218,6 +227,14 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
   on('player:pad_state', PlayerPadStateSchema, handlePlayerPadState);
 
   on('player:action', PlayerActionSchema, handlePlayerAction);
+
+  on('player:taunt', PlayerTauntSchema, (payload) => {
+    const room = roomManager.getRoom(payload.roomCode);
+    if (!room || room.phase !== 'playing') return;
+    const player = room.players.getPlayerBySocket(socket.id);
+    if (!player || !player.seated) return;
+    room.simulation.triggerTaunt?.(player.id, payload.code);
+  });
 
   let lastPingReportAt = -Infinity;
   on('player:ping_report', PlayerPingReportSchema, ({ roomCode, rttMs }) => {

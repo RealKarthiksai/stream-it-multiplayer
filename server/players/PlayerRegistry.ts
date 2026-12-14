@@ -4,9 +4,11 @@ import {
   MAX_PLAYERS,
   PLAYER_PALETTE,
   type GameId,
+  type JetpackWeaponId,
   type JoinErrorCode,
   type PlayerPublicState,
 } from '../../shared/types/index.js';
+import { JETPACK_RULES } from '../../shared/game/jetpack.js';
 import { getModeRules } from '../../shared/game/layouts.js';
 import { getSpawnPoint } from '../../shared/game/spawns.js';
 
@@ -53,6 +55,22 @@ export interface InternalPlayer extends PlayerPublicState {
   ry: number;
   /** Monotonic time the phone dropped; null while connected. */
   disconnectedAt: number | null;
+  // Pulse Sumo party state
+  shieldCharges: number;
+  megaMs: number;
+  turboMs: number;
+  comboStreak: number;
+  // Jetpack Rumble state
+  aimX: number;
+  aimY: number;
+  jetting: boolean;
+  jetFuel: number;
+  maxJetFuel: number;
+  meleeCooldownMs: number;
+  weapon: JetpackWeaponId;
+  shieldHp: number;
+  rapidMs: number;
+  damageBoostMs: number;
 }
 
 export type JoinPlayerResult =
@@ -154,6 +172,20 @@ export class PlayerRegistry {
       player.ringHitCooldownMs = 0;
       player.lastActionSeq = -1;
       player.botDecisionMs = 0;
+      player.shieldCharges = 0;
+      player.megaMs = 0;
+      player.turboMs = 0;
+      player.comboStreak = 0;
+      player.aimX = 1;
+      player.aimY = 0;
+      player.jetting = false;
+      player.jetFuel = JETPACK_RULES.jetFuel;
+      player.maxJetFuel = JETPACK_RULES.jetFuel;
+      player.meleeCooldownMs = 0;
+      player.weapon = 'assault';
+      player.shieldHp = 0;
+      player.rapidMs = 0;
+      player.damageBoostMs = 0;
     }
   }
 
@@ -188,6 +220,23 @@ export class PlayerRegistry {
       dashCooldownMs: Math.round(player.dashCooldownMs),
       invulnMs: Math.round(player.invulnMs),
       lastInputSeq: player.lastInputSeq,
+      shieldCharges: player.shieldCharges,
+      megaMs: Math.round(player.megaMs),
+      turboMs: Math.round(player.turboMs),
+      comboStreak: player.comboStreak,
+      jetFuel: Math.round(player.jetFuel),
+      maxJetFuel: Math.round(player.maxJetFuel),
+      jetting: player.jetting,
+      fireCooldownMs: Math.round(player.fireCooldownMs),
+      meleeCooldownMs: Math.round(player.meleeCooldownMs),
+      ...(this.gameId === 'jetpack-rumble'
+        ? {
+            weapon: player.weapon,
+            shieldHp: Math.round(player.shieldHp),
+            rapidMs: Math.round(player.rapidMs),
+            damageBoostMs: Math.round(player.damageBoostMs),
+          }
+        : {}),
       ...(player.lastInputSentAt !== undefined
         ? { lastInputSentAt: player.lastInputSentAt }
         : {}),
@@ -282,6 +331,20 @@ export class PlayerRegistry {
       rx: 0,
       ry: 0,
       disconnectedAt: null,
+      shieldCharges: 0,
+      megaMs: 0,
+      turboMs: 0,
+      comboStreak: 0,
+      aimX: 1,
+      aimY: 0,
+      jetting: false,
+      jetFuel: JETPACK_RULES.jetFuel,
+      maxJetFuel: JETPACK_RULES.jetFuel,
+      meleeCooldownMs: 0,
+      weapon: 'assault',
+      shieldHp: 0,
+      rapidMs: 0,
+      damageBoostMs: 0,
     };
   }
 
@@ -764,6 +827,27 @@ export class PlayerRegistry {
     if (sentAt !== undefined) {
       player.lastInputSentAt = sentAt;
     }
+    return true;
+  }
+
+  /** Locks the right-thumb aim vector for cartridges that aim independently of movement. */
+  updateAim(playerId: string, ax: number, ay: number): boolean {
+    const player = this.playersById.get(playerId);
+    if (!player || !player.connected) return false;
+    if (!Number.isFinite(ax) || !Number.isFinite(ay)) return false;
+    const magnitude = Math.hypot(ax, ay);
+    if (magnitude < 0.001) return false;
+    player.aimX = ax / magnitude;
+    player.aimY = ay / magnitude;
+    player.angle = Math.atan2(player.aimY, player.aimX);
+    return true;
+  }
+
+  /** Swaps the carried gun; the simulation calls this when a crate is picked up. */
+  setWeapon(playerId: string, weapon: JetpackWeaponId): boolean {
+    const player = this.playersById.get(playerId);
+    if (!player) return false;
+    player.weapon = weapon;
     return true;
   }
 
