@@ -1,8 +1,9 @@
 import type { PlayerPublicState, RoomPhase } from '../../../../shared/types/index.js';
 import { BorderBeam } from '../../../shared/ui/ViralPrimitives.js';
 import type { TlsStatusInfo } from '../hooks/useGyroMotion.js';
-import { recordControllerTelemetry, type RoomGameInfo } from '../hooks/useControllerSocket.js';
+import type { RoomGameInfo } from '../hooks/useControllerSocket.js';
 import { PocketEraLogo } from './Doodles.js';
+import { HapticStatusPill } from './HapticStatusPill.js';
 
 interface WaitingScreenProps {
   activeRoomCode: string;
@@ -11,9 +12,15 @@ interface WaitingScreenProps {
   roomGameInfo: RoomGameInfo | null;
   roomPhase: RoomPhase;
   rematchVoted: boolean;
-  setRematchVoted: (value: boolean) => void;
+  onVoteRematch: () => void;
   tlsInfo: TlsStatusInfo | null;
   handleLeave: () => void;
+  fullscreenSupported?: boolean;
+  isStandalone?: boolean;
+  isFullscreen?: boolean;
+  /** True when the browser has no Fullscreen API and the app is not on the home screen. */
+  showFullscreenTip?: boolean;
+  onEnterFullscreen?: () => void;
 }
 
 /** Lobby and match-ended screen: the player's identity, rematch vote and HTTPS hint. */
@@ -24,9 +31,14 @@ export function WaitingScreen({
   roomGameInfo,
   roomPhase,
   rematchVoted,
-  setRematchVoted,
+  onVoteRematch,
   tlsInfo,
   handleLeave,
+  fullscreenSupported = false,
+  isStandalone = false,
+  isFullscreen = false,
+  showFullscreenTip = false,
+  onEnterFullscreen,
 }: WaitingScreenProps) {
   return (
     <div className="controller-shell" data-screen="waiting">
@@ -77,6 +89,25 @@ export function WaitingScreen({
             </span>
           </div>
 
+          <HapticStatusPill />
+
+          {fullscreenSupported && !isFullscreen && onEnterFullscreen && (
+            <button
+              type="button"
+              className="ctrl-btn haptic-test-btn"
+              onClick={onEnterFullscreen}
+              data-testid="enter-fullscreen-btn"
+            >
+              ENTER FULLSCREEN
+            </button>
+          )}
+
+          {showFullscreenTip && !isStandalone && (
+            <p className="fullscreen-tip" data-testid="ios-fullscreen-tip">
+              For borderless fullscreen on iPhone: Share -&gt; Add to Home Screen
+            </p>
+          )}
+
           <p className="waiting-sub" data-testid="waiting-message">
             {roomPhase === 'ended'
               ? 'MATCH COMPLETE — WAITING FOR HOST REMATCH OR LOBBY...'
@@ -108,8 +139,7 @@ export function WaitingScreen({
               disabled={rematchVoted}
               onClick={() => {
                 if (rematchVoted) return;
-                setRematchVoted(true);
-                recordControllerTelemetry({ type: 'rematch_clicked' });
+                onVoteRematch();
               }}
             >
               {rematchVoted ? 'REMATCH VOTE CAST' : 'VOTE REMATCH'}

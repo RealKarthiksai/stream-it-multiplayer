@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import type { PlayerActionKind } from '../../../shared/events/index.js';
 import { BUTTON_NAMES, encodeFrame, isPressed } from '../../../shared/library/inputFrame.js';
-import { JETPACK_WEAPONS } from '../../../shared/game/jetpack.js';
+import { JETPACK_POWER_UP_RULES, JETPACK_WEAPONS } from '../../../shared/game/jetpack.js';
 import type { ControllerProfile, TauntCode } from '../../../shared/types/index.js';
 import { MobileSettingsModal } from './components/MobileSettingsModal.js';
 import { JoinScreen } from './components/JoinScreen.js';
@@ -17,10 +17,12 @@ import { recordControllerTelemetry, useControllerSocket } from './hooks/useContr
 import { useRtcInput } from './hooks/useRtcInput.js';
 import { useLibraryPad } from './hooks/useLibraryPad.js';
 import { PadExtraButtons } from './components/PadExtraButtons.js';
-import { triggerTactile } from './utils/tactile.js';
+import { triggerTactile, unlockHaptics } from './utils/tactile.js';
 import type { PadSendResult, PadState } from './utils/PadFrameSender.js';
 import { ControlsSurface } from './controls/ControlsSurface.js';
 import { loadControllerProfile } from './controls/profileLoader.js';
+import { MotionControllerScreen } from './components/MotionControllerScreen.js';
+import { useMotionSender } from './hooks/useMotionSender.js';
 import { GamepadInputSource, KeyboardInputSource } from './controls/InputSource.js';
 import { connectionStateFromProbes } from '../../relay/src/signaling.js';
 
@@ -41,13 +43,16 @@ export function App() {
   const {
     socketRef,
     seqRef,
+    actionSeqRef,
     activeVectorRef,
     roomCodeInput,
     setRoomCodeInput,
     nickname,
     setNickname,
     socketConnected,
+    joined,
     joining,
+    iceServers,
     errorMsg,
     setErrorMsg,
     player,
@@ -61,11 +66,13 @@ export function App() {
     tlsInfo,
     roomGameInfo,
     matchClock,
-    clearSession,
+    resetRoomState,
     performJoin,
   } = useControllerSocket();
-  const actionSeqRef = useRef(0);
+  const motionSender = useMotionSender(socketRef.current, activeRoomCode, socketConnected);
   const fireHoldTimerRef = useRef<number | null>(null);
+  const fireHeldRef = useRef(false);
+  const fireCadenceRef = useRef(240);
   const lastSentVectorRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const lastEmitAtRef = useRef(0);
   const aimRef = useRef<{ x: number; y: number }>({ x: 1, y: 0 });
@@ -80,14 +87,24 @@ export function App() {
   const mobileSettings = useMobileSettings();
   const gameId = roomGameInfo?.gameId ?? null;
   const isJetpack = gameId === 'jetpack-rumble';
+  // Match the server cadence so held fire is paced by the sim, not by a fixed timer:
+  // minigun 58 ms, SMG 70 ms, assault 135 ms, and the rapid buff scales the rest.
+  const fireCadenceMs = useMemo(() => {
+    const base = isJetpack && player?.weapon ? JETPACK_WEAPONS[player.weapon].cadenceMs : 240;
+    const rapid = (player?.rapidMs ?? 0) > 0;
+    return Math.max(40, Math.round(base * (rapid ? JETPACK_POWER_UP_RULES.rapidFireCadenceScale : 1)));
+  }, [isJetpack, player?.weapon, player?.rapidMs]);
+  fireCadenceRef.current = fireCadenceMs;
   const isSumo = gameId === 'pulse-sumo';
   // Every room update replaces the player object; only a new identity needs a new channel.
   const playerId = player?.id;
   const { dcRef, rtcReady, rtcRttMs, setRtcRttMs, sendRtcPacket } = useRtcInput({
     socketRef,
     socketConnected,
+    playerReady: joined,
     playerId,
     activeRoomCode,
+    iceServers,
   });
   const connectionState = connectionStateFromProbes({
     checking: !socketConnected,
@@ -95,42 +112,58 @@ export function App() {
     relayAvailable: false,
   });
 
+  const handlePopStateLeave = useCallback(() => {
+    const socket = socketRef.current;
+    if (socket && activeRoomCode) {
+      socket.emit('player:leave', { roomCode: activeRoomCode });
+    }
+    // Android Back must clear the phone's own state just like the Leave button,
+    // otherwise the UI stays on the pad while the server has already unseated it.
+    resetRoomState(activeRoomCode);
+    jetHeldRef.current = false;
+    setRtcRttMs(null);
+  }, [activeRoomCode, resetRoomState, setRtcRttMs]);
+
   const phoneGuards = usePhoneGuards({
     active: Boolean(player && activeRoomCode),
     strictTouchLock: roomPhase === 'playing',
-    onPopStateLeave: () => {
-      const socket = socketRef.current;
-      if (socket && activeRoomCode) socket.emit('player:leave', { roomCode: activeRoomCode });
-    },
+    onPopStateLeave: handlePopStateLeave,
   });
+  // iPhone Safari has no Fullscreen API: tell the player to add the PWA to the home screen.
+  const [showIosFullscreenTip, setShowIosFullscreenTip] = useState(false);
 
   useEffect(() => {
     if (roomPhase === 'playing') setRematchVoted(false);
+    else jetHeldRef.current = false;
   }, [roomPhase]);
+  useEffect(() => {
+    // A dead player or lost socket can miss the FLY pointerup: drop the hold.
+    if (!socketConnected || !player?.alive) jetHeldRef.current = false;
+  }, [socketConnected, player?.alive]);
   useEffect(() => {
     const handlePageHide = () => recordControllerTelemetry({ type: 'session_ended' });
     window.addEventListener('pagehide', handlePageHide);
     return () => window.removeEventListener('pagehide', handlePageHide);
   }, []);
 
+  // The first touch is the only moment browsers and iOS let us start audio and haptics,
+  // so unlock both here. Audio then works as the fallback when vibration is blocked.
+  useEffect(() => {
+    const unlock = () => unlockHaptics();
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
+
   useEffect(() => {
     if (!player) return;
     const lastHp = lastHpRef.current;
-    if (
-      lastHp !== null &&
-      player.alive &&
-      player.hp < lastHp - 0.5 &&
-      typeof navigator !== 'undefined' &&
-      typeof navigator.vibrate === 'function'
-    ) {
+    if (lastHp !== null && player.alive && player.hp < lastHp - 0.5) {
       setHitFlash(true);
-      navigator.vibrate([16, 26, 16]);
+      triggerTactile('medium');
       window.setTimeout(() => setHitFlash(false), 240);
     }
     if (player.score > lastScoreRef.current) {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate([12, 40, 12, 40, 70]);
-      }
+      triggerTactile('heavy');
       setKillFlash('KNOCKOUT +1');
       window.setTimeout(() => setKillFlash(null), 1200);
     }
@@ -145,8 +178,10 @@ export function App() {
       lastSentVectorRef.current = { dx, dy };
       lastEmitAtRef.current = performance.now();
 
+      // Both movement and aim ride the low-latency RTC channel when it is open, even in
+      // Jetpack Rumble; Socket.IO stays the reliable fallback when UDP is unavailable.
+      const aim = isJetpack ? { aimX: aimRef.current.x, aimY: aimRef.current.y } : {};
       if (
-        !isJetpack &&
         sendRtcPacket({
           t: 'i',
           roomCode: activeRoomCode,
@@ -154,6 +189,7 @@ export function App() {
           dy,
           seq: seqRef.current,
           sentAt: Date.now(),
+          ...aim,
         })
       ) {
         return;
@@ -167,21 +203,51 @@ export function App() {
         dy,
         seq: seqRef.current,
         sentAt: Date.now(),
-        ...(isJetpack ? { aimX: aimRef.current.x, aimY: aimRef.current.y } : {}),
+        ...aim,
       });
     },
     [activeRoomCode, isJetpack, roomPhase, sendRtcPacket]
   );
 
+  const aimFlushTimerRef = useRef<number | null>(null);
+
   const handleAimChange = useCallback(
     (ax: number, ay: number) => {
       aimRef.current = { x: ax, y: ay };
-      if (performance.now() - lastAimEmitAtRef.current < 40) return;
-      lastAimEmitAtRef.current = performance.now();
-      const { dx, dy } = activeVectorRef.current;
-      emitInput(dx, jetHeldRef.current ? -1 : dy);
+      const now = performance.now();
+      const wait = 40 - (now - lastAimEmitAtRef.current);
+      if (wait <= 0) {
+        if (aimFlushTimerRef.current !== null) {
+          window.clearTimeout(aimFlushTimerRef.current);
+          aimFlushTimerRef.current = null;
+        }
+        lastAimEmitAtRef.current = now;
+        const { dx, dy } = activeVectorRef.current;
+        emitInput(dx, jetHeldRef.current ? -1 : dy);
+        return;
+      }
+      // Throttled aim still needs the final sample: schedule one trailing flush so a
+      // quick flick under 40 ms does not get swallowed.
+      if (aimFlushTimerRef.current === null) {
+        aimFlushTimerRef.current = window.setTimeout(() => {
+          aimFlushTimerRef.current = null;
+          lastAimEmitAtRef.current = performance.now();
+          const { dx, dy } = activeVectorRef.current;
+          emitInput(dx, jetHeldRef.current ? -1 : dy);
+        }, wait);
+      }
     },
     [emitInput]
+  );
+
+  useEffect(
+    () => () => {
+      if (aimFlushTimerRef.current !== null) {
+        window.clearTimeout(aimFlushTimerRef.current);
+        aimFlushTimerRef.current = null;
+      }
+    },
+    []
   );
 
   const handleJetDown = useCallback(() => {
@@ -205,28 +271,35 @@ export function App() {
     [activeRoomCode, roomPhase]
   );
 
-  // Send-on-change input with lightweight stale-guard keepalive only when held steady >220ms
+  // Send-on-change input with a tighter stale-guard keepalive while held steady.
   useEffect(() => {
     if (!player || roomPhase !== 'playing') return;
     const handle = setInterval(() => {
       const { dx, dy } = activeVectorRef.current;
-      if ((dx !== 0 || dy !== 0) && performance.now() - lastEmitAtRef.current >= 220) {
-        emitInput(dx, dy);
+      const outDy = jetHeldRef.current ? -1 : dy;
+      if ((dx !== 0 || outDy !== 0) && performance.now() - lastEmitAtRef.current >= 180) {
+        emitInput(dx, outDy);
       }
-    }, 240);
+    }, 100);
     return () => clearInterval(handle);
   }, [emitInput, player, roomPhase]);
 
+  /**
+   * Stores the raw stick vector and sends it with the FLY lift applied. The FLY
+   * button never writes into the stick vector, so releasing it cannot leave
+   * thrust on.
+   */
   const handleVectorChange = useCallback(
     (dx: number, dy: number) => {
       activeVectorRef.current = { dx, dy };
+      const outDy = jetHeldRef.current ? -1 : dy;
       const prev = lastSentVectorRef.current;
-      const isStop = dx === 0 && dy === 0;
+      const isStop = dx === 0 && outDy === 0;
       const wasStopped = prev.dx === 0 && prev.dy === 0;
-      const delta = Math.hypot(dx - prev.dx, dy - prev.dy);
+      const delta = Math.hypot(dx - prev.dx, outDy - prev.dy);
 
       if ((isStop && !wasStopped) || (!isStop && (wasStopped || delta >= 0.02))) {
-        emitInput(dx, dy);
+        emitInput(dx, outDy);
       }
     },
     [emitInput]
@@ -237,25 +310,18 @@ export function App() {
       if (!activeRoomCode || roomPhase !== 'playing') return;
       actionSeqRef.current += 1;
 
-      const sentViaRtc = sendRtcPacket({
-        t: 'a',
+      // Actions are discrete one-shot events; a dropped packet loses a shot or dash, so
+      // always send them on the reliable Socket.IO channel instead of lossy UDP.
+      const socket = socketRef.current;
+      if (!socket || !socket.connected) return;
+      socket.emit('player:action', {
         roomCode: activeRoomCode,
         action,
         seq: actionSeqRef.current,
       });
-
-      if (!sentViaRtc) {
-        const socket = socketRef.current;
-        if (!socket || !socket.connected) return;
-        socket.emit('player:action', {
-          roomCode: activeRoomCode,
-          action,
-          seq: actionSeqRef.current,
-        });
-      }
       triggerTactile(action === 'heavy' || action === 'super' ? 'heavy' : 'medium');
     },
-    [activeRoomCode, roomPhase, sendRtcPacket]
+    [activeRoomCode, roomPhase]
   );
 
   const handleShakeAction = useCallback(() => {
@@ -321,7 +387,8 @@ export function App() {
   const profile: ControllerProfile = libraryActive
     ? 'pro-gamepad'
     : (roomGameInfo?.controllerProfile ?? 'arena-shooter');
-  const profileData = loadControllerProfile(profile);
+  const profileData = loadControllerProfile(profile === 'motion-sword' ? 'arena-shooter' : profile);
+  const isMotionSword = profile === 'motion-sword' && roomPhase === 'playing' && joined;
   const libraryPad = useLibraryPad(libraryActive, profileData, emitPadState);
 
   useEffect(() => {
@@ -343,19 +410,29 @@ export function App() {
   }, [emitPadState, handleVectorChange, roomPhase]);
 
   const stopFireHold = useCallback(() => {
+    fireHeldRef.current = false;
     if (fireHoldTimerRef.current !== null) {
-      window.clearInterval(fireHoldTimerRef.current);
+      window.clearTimeout(fireHoldTimerRef.current);
       fireHoldTimerRef.current = null;
     }
   }, []);
 
   const beginFireHold = useCallback(() => {
     emitAction('fire');
-    stopFireHold();
-    fireHoldTimerRef.current = window.setInterval(() => {
+    fireHeldRef.current = true;
+    if (fireHoldTimerRef.current !== null) {
+      window.clearTimeout(fireHoldTimerRef.current);
+      fireHoldTimerRef.current = null;
+    }
+    // Each shot reads the current cadence, so a weapon swap or rapid buff applies
+    // on the next shot without restarting the hold.
+    const tick = () => {
+      if (!fireHeldRef.current) return;
       emitAction('fire');
-    }, 240);
-  }, [emitAction, stopFireHold]);
+      fireHoldTimerRef.current = window.setTimeout(tick, fireCadenceRef.current);
+    };
+    fireHoldTimerRef.current = window.setTimeout(tick, fireCadenceRef.current);
+  }, [emitAction]);
 
   useEffect(() => {
     if (roomPhase !== 'playing') {
@@ -421,6 +498,12 @@ export function App() {
       setErrorMsg('Please enter your nickname.');
       return;
     }
+    // Must run inside the submit gesture, or the browser rejects the fullscreen request.
+    if (phoneGuards.fullscreenSupported) {
+      void phoneGuards.enterLockdown('landscape');
+    } else if (!phoneGuards.isStandalone) {
+      setShowIosFullscreenTip(true);
+    }
     performJoin({ roomCode: code, name });
   };
 
@@ -430,13 +513,20 @@ export function App() {
       socket.emit('player:leave', { roomCode: activeRoomCode });
     }
     void phoneGuards.exitLockdown();
-    clearSession(activeRoomCode);
-    activeVectorRef.current = { dx: 0, dy: 0 };
+    resetRoomState(activeRoomCode);
+    jetHeldRef.current = false;
     setRtcRttMs(null);
-    setPlayer(null);
-    setActiveRoomCode(null);
-    setRoomPhase('lobby');
   };
+
+  const handleVoteRematch = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || !activeRoomCode) return;
+    setRematchVoted(true);
+    recordControllerTelemetry({ type: 'rematch_clicked' });
+    socket.emit('player:vote_rematch', { roomCode: activeRoomCode }, (res) => {
+      if (!res?.ok) setRematchVoted(false);
+    });
+  }, [activeRoomCode]);
 
   if (!player || !activeRoomCode) {
     return (
@@ -465,9 +555,16 @@ export function App() {
         roomGameInfo={roomGameInfo}
         roomPhase={roomPhase}
         rematchVoted={rematchVoted}
-        setRematchVoted={setRematchVoted}
+        onVoteRematch={handleVoteRematch}
         tlsInfo={tlsInfo}
         handleLeave={handleLeave}
+        fullscreenSupported={phoneGuards.fullscreenSupported}
+        isStandalone={phoneGuards.isStandalone}
+        isFullscreen={phoneGuards.isFullscreen}
+        showFullscreenTip={showIosFullscreenTip || (!phoneGuards.fullscreenSupported && !phoneGuards.isStandalone)}
+        onEnterFullscreen={() => {
+          void phoneGuards.enterLockdown('landscape');
+        }}
       />
     );
   }
@@ -486,7 +583,11 @@ export function App() {
     const controlsDisabled = !socketConnected || !player.alive;
 
     return (
-      <div className="sx-root" data-screen="controller">
+      <div
+        className={`sx-root ${mobileSettings.settings.leftHanded ? 'sx-left-handed' : ''}`}
+        data-screen="controller"
+        data-left-handed={mobileSettings.settings.leftHanded ? 'true' : undefined}
+      >
         {killFlash && (
           <div className="sx-killflash" data-testid="kill-flash">
             {killFlash}
@@ -522,11 +623,61 @@ export function App() {
               )}
               <button
                 type="button"
+                className={`sx-exit ${phoneGuards.isFullscreen ? 'on' : ''}`}
+                onClick={() => {
+                  void phoneGuards.toggleLockdown('landscape');
+                }}
+                data-testid="phone-lock-toggle"
+                title="Lock fullscreen and landscape on mobile"
+              >
+                {phoneGuards.orientationLocked
+                  ? 'LOCKED'
+                  : phoneGuards.isFullscreen
+                    ? 'FULL'
+                    : 'LOCK'}
+              </button>
+              <button
+                type="button"
+                className="sx-exit"
+                onClick={() => setSettingsOpen(true)}
+                data-testid="mobile-settings-btn"
+                title="Stick, sensitivity, layout, and vibration settings"
+              >
+                SETTINGS
+              </button>
+              {gyro.isSecureContext && (
+                <button
+                  type="button"
+                  className={`sx-exit ${gyro.enabled ? 'gyro-btn-live' : ''}`}
+                  disabled={!socketConnected || !player.alive}
+                  onClick={() => void gyro.toggleGyro()}
+                  data-testid="gyro-quick-toggle"
+                >
+                  {gyro.enabled ? 'GYRO ON' : 'GYRO'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="sx-exit"
+                onClick={() => {
+                  void phoneGuards.toggleLockdown('landscape');
+                }}
+                data-testid="phone-lock-toggle"
+                title="Lock fullscreen & landscape orientation on mobile"
+              >
+                {phoneGuards.orientationLocked
+                  ? 'LOCKED'
+                  : phoneGuards.isFullscreen
+                    ? 'FULL'
+                    : 'LOCK'}
+              </button>
+              <button
+                type="button"
                 className="sx-exit"
                 onClick={handleLeave}
                 data-testid="leave-game-btn"
               >
-                EXIT
+                LEAVE
               </button>
             </div>
           </div>
@@ -658,7 +809,11 @@ export function App() {
         <MoveStick
           accentColor={player.colorHex}
           disabled={controlsDisabled}
-          onVectorChange={(dx, dy) => handleVectorChange(dx, jetHeldRef.current ? -1 : dy)}
+          onVectorChange={handleVectorChange}
+          stickMode={mobileSettings.settings.stickMode}
+          deadzone={mobileSettings.settings.deadzone}
+          sensitivity={mobileSettings.settings.sensitivity}
+          vibration={mobileSettings.settings.vibration}
         />
 
         {isJetpack && (
@@ -668,6 +823,10 @@ export function App() {
             onAimChange={handleAimChange}
             onFireStart={beginFireHold}
             onFireStop={stopFireHold}
+            stickMode={mobileSettings.settings.stickMode}
+            deadzone={mobileSettings.settings.deadzone}
+            sensitivity={mobileSettings.settings.sensitivity}
+            vibration={mobileSettings.settings.vibration}
           />
         )}
 
@@ -680,11 +839,13 @@ export function App() {
                 disabled={controlsDisabled}
                 onPointerDown={(e) => {
                   e.preventDefault();
+                  // Capture the pointer so a thumb sliding off the circle keeps flying.
+                  e.currentTarget.setPointerCapture(e.pointerId);
                   handleJetDown();
                 }}
                 onPointerUp={handleJetUp}
                 onPointerCancel={handleJetUp}
-                onPointerLeave={handleJetUp}
+                onLostPointerCapture={handleJetUp}
                 onContextMenu={(e) => e.preventDefault()}
                 data-testid="jetpack-btn"
               >
@@ -758,7 +919,55 @@ export function App() {
             </>
           )}
         </div>
+
+        <MobileSettingsModal
+          open={settingsOpen}
+          settings={mobileSettings.settings}
+          onUpdate={mobileSettings.updateSettings}
+          onReset={mobileSettings.resetSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
       </div>
+    );
+  }
+
+  if (isMotionSword) {
+    return (
+      <MotionControllerScreen
+        socket={socketRef.current ?? null}
+        roomCode={activeRoomCode}
+        playerName={player.name}
+        playerColor={player.colorHex}
+        onAttack={(seq) => {
+          const socket = socketRef.current;
+          if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
+          motionSender.sendMotion({
+            seq,
+            timestamp: Date.now(),
+            latencyMs: motionSender.rttMs ?? 0,
+            orientation: { x: 0, y: 0, z: 0, w: 1 },
+            rawOrientation: { alpha: 0, beta: 0, gamma: 0 },
+            angularVelocity: { x: 0, y: 0, z: 0 },
+            acceleration: { x: 0, y: 0, z: 0 },
+            gesture: 'slash-down' as const,
+          });
+        }}
+        onGuard={(seq) => {
+          const socket = socketRef.current;
+          if (!socket || !socket.connected || !activeRoomCode || roomPhase !== 'playing') return;
+          motionSender.sendMotion({
+            seq,
+            timestamp: Date.now(),
+            latencyMs: motionSender.rttMs ?? 0,
+            orientation: { x: 0, y: 0, z: 0, w: 1 },
+            rawOrientation: { alpha: 0, beta: 0, gamma: 0 },
+            angularVelocity: { x: 0, y: 0, z: 0 },
+            acceleration: { x: 0, y: 0, z: 0 },
+            gesture: 'guard' as const,
+          });
+        }}
+        onLeave={handleLeave}
+      />
     );
   }
 
@@ -775,6 +984,9 @@ export function App() {
         meter={player.maxAmmo > 0 ? Math.round((player.ammo / player.maxAmmo) * 100) : undefined}
         ammo={player.ammo}
         onVectorChange={libraryActive ? libraryPad.onStick : handleVectorChange}
+        stickMode={mobileSettings.settings.stickMode}
+        deadzone={mobileSettings.settings.deadzone}
+        sensitivity={mobileSettings.settings.sensitivity}
         onSlotDown={(slot) => {
           if (libraryActive) libraryPad.onButton(slot, true);
           else if (slot === 'main') beginFireHold();
@@ -784,8 +996,10 @@ export function App() {
           if (libraryActive) libraryPad.onButton(slot, false);
           else if (slot === 'main') stopFireHold();
         }}
-        onGesture={() => {
-          if (!libraryActive) emitAction('dash');
+        onGesture={(gesture) => {
+          // releaseAll sends gesture 0 on every pointer/data release; it is not a flick.
+          if (libraryActive || gesture === 0) return;
+          emitAction('dash');
         }}
         onPause={() => setErrorMsg('Pause is controlled by the host')}
       />

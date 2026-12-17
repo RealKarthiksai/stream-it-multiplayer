@@ -13,6 +13,7 @@ import {
   type ConsoleState,
   type GameId,
   type GameSnapshot,
+  type ModeKind,
   type RemotePolicy,
   type RoomPhase,
   type RoomPublicState,
@@ -24,6 +25,7 @@ import { getModeRules } from '../../shared/game/layouts.js';
 import { ArenaSimulation } from '../game/ArenaSimulation.js';
 import { JetpackSimulation } from '../game/JetpackSimulation.js';
 import { SumoSimulation } from '../game/SumoSimulation.js';
+import { SwordDuelSimulation } from '../game/SwordDuelSimulation.js';
 import type { GameSimulation } from '../game/types.js';
 import {
   buildJoinUrl,
@@ -35,9 +37,12 @@ import {
   pickPrimaryLanIp,
 } from '../networking/networkDiscovery.js';
 import { PlayerRegistry } from '../players/PlayerRegistry.js';
-import type { RoomStore } from './RoomStore.js';
+import type { RoomRecord, RoomStore } from './RoomStore.js';
+import type { PersistedPlayer } from '../players/PlayerRegistry.js';
 
 const HOST_GONE_LIMIT_MS = 30 * 60_000;
+/** Rooms one server may hold at once; override with PULSE_MAX_ROOMS. */
+const MAX_ROOMS = Math.max(1, Number(process.env.PULSE_MAX_ROOMS ?? 64) || 64);
 const IDLE_LIMIT_MS = 6 * 60 * 60_000;
 const CONSOLE_CATEGORIES: readonly ConsoleCategory[] = ['all', 'party', 'action', 'arcade'];
 const CONSOLE_SCREENS: readonly ConsoleScreen[] = ['library', 'slots', 'controls', 'settings'];
@@ -51,6 +56,8 @@ export interface ManagedRoom {
   roomCode: string;
   telemetrySessionId: string;
   gameId: GameId;
+  /** Game kind of the running simulation; a change swaps the engine. */
+  modeKind: ModeKind;
   maxPlayers: number;
   consoleMode: boolean;
   console: ConsoleState;
@@ -71,6 +78,11 @@ export interface ManagedRoom {
   lastStepAtPerf: number;
   /** Combat state changed between ticks; the tick loop flushes it as one room:updated. */
   publicStateDirty: boolean;
+  /** Last QR image sent to clients, so unchanged images are not re-sent. */
+  lastEmittedQr: string | null;
+  qrEmittedAt: number;
+  /** Time of the last combat broadcast, capped by the tick loop. */
+  lastCombatEmitAt: number;
 }
 
 function createSimulationForGame(players: PlayerRegistry, gameId: GameId): GameSimulation {
@@ -79,6 +91,11 @@ function createSimulationForGame(players: PlayerRegistry, gameId: GameId): GameS
   }
   if (gameId === 'pulse-sumo') {
     return new SumoSimulation(players, gameId);
+  }
+  if (gameId === 'sword-duel') {
+    const sim = new SwordDuelSimulation();
+    sim.setGameId(gameId);
+    return sim;
   }
   return new ArenaSimulation(players, gameId);
 }
@@ -226,6 +243,11 @@ export class RoomManager {
     return snapshot;
   }
 
+  /** False when the room table is full; callers answer with a clear error. */
+  hasRoomCapacity(): boolean {
+    return this.rooms.size < MAX_ROOMS;
+  }
+
   async createRoom(params: {
     hostSocketId: string;
     preferredIp?: string;
@@ -239,6 +261,10 @@ export class RoomManager {
       if (prevRoom && prevRoom.hostSocketId === params.hostSocketId) {
         this.deleteRoom(previousCode);
       }
+    }
+
+    if (!this.hasRoomCapacity()) {
+      throw new Error('Room capacity reached');
     }
 
     const consoleMode = Boolean(params.consoleMode);
@@ -256,6 +282,7 @@ export class RoomManager {
       roomCode,
       telemetrySessionId: crypto.randomUUID(),
       gameId: game.id,
+      modeKind: game.modeKind,
       maxPlayers: game.maxPlayers,
       consoleMode,
       console: {
@@ -285,23 +312,125 @@ export class RoomManager {
       simulation,
       lastStepAtPerf: performance.now(),
       publicStateDirty: false,
+      lastEmittedQr: null,
+      qrEmittedAt: 0,
+      lastCombatEmitAt: 0,
     };
 
     await this.refreshRoomQr(managed);
     this.rooms.set(roomCode, managed);
     this.roomCodeBySocket.set(params.hostSocketId, roomCode);
-    this.roomStore?.create({
-      roomCode,
-      lastActivityAt: Date.now(),
-      phase: managed.phase,
-      gameId: managed.gameId,
-    });
+    this.persistRoom(managed);
 
     return {
       room: this.toPublicState(managed),
       hostToken,
       managed,
     };
+  }
+
+  /** Writes the room, its players and its host token so a restart can rebuild it. */
+  persistRoom(room: ManagedRoom): void {
+    if (!this.roomStore) return;
+    room.lastActivityAt = performance.now();
+    const record = this.toStoreRecord(room);
+    // update() also proves the row is there; create() is the upsert fallback.
+    const updated = this.roomStore.update(record.roomCode, record);
+    if (!updated) this.roomStore.create(record);
+  }
+
+  persistAll(): void {
+    if (!this.roomStore) return;
+    for (const room of this.rooms.values()) this.persistRoom(room);
+  }
+
+  private toStoreRecord(room: ManagedRoom): RoomRecord {
+    return {
+      roomCode: room.roomCode,
+      lastActivityAt: Date.now(),
+      phase: room.phase,
+      gameId: room.gameId,
+      hostToken: room.hostToken,
+      consoleMode: room.consoleMode,
+      maxPlayers: room.maxPlayers,
+      selectedHostIp: room.selectedHostIp,
+      protocol: room.protocol,
+      console: { ...room.console },
+      players: room.players.snapshotForPersist(),
+    };
+  }
+
+  /**
+   * Rebuilds rooms, seats and reconnect tokens from the store after a restart.
+   * A match that was running comes back in the lobby: its simulation cannot resume.
+   */
+  async restoreFromStore(): Promise<number> {
+    if (!this.roomStore) return 0;
+    this.roomStore.sweepExpired(Date.now());
+    let restored = 0;
+    for (const record of this.roomStore.list()) {
+      const roomCode = typeof record.roomCode === 'string' ? record.roomCode : '';
+      if (!roomCode || this.rooms.has(roomCode)) continue;
+
+      const game = getGameDefinition(typeof record.gameId === 'string' ? record.gameId : undefined);
+      const consoleMode = record.consoleMode === true;
+      const maxPlayers = typeof record.maxPlayers === 'number' ? record.maxPlayers : game.maxPlayers;
+      const players = new PlayerRegistry(maxPlayers, game.id, consoleMode);
+      if (Array.isArray(record.players)) {
+        players.restorePlayers(record.players as PersistedPlayer[]);
+      }
+      const simulation = createSimulationForGame(players, game.id);
+      const storedConsole = (record.console ?? {}) as Partial<ConsoleState>;
+
+      const room: ManagedRoom = {
+        roomCode,
+        telemetrySessionId: crypto.randomUUID(),
+        gameId: game.id,
+        modeKind: game.modeKind,
+        maxPlayers,
+        consoleMode,
+        console: {
+          enabled: consoleMode,
+          screen: storedConsole.screen ?? 'library',
+          category: storedConsole.category ?? 'all',
+          focusedGameId: game.id,
+          leaderPlayerId: null,
+          remotePolicy: storedConsole.remotePolicy ?? 'leader',
+          quickMenuOpen: false,
+          paused: false,
+          launchingGameId: null,
+          bootStartedAt: null,
+        },
+        hostSocketId: '',
+        hostToken:
+          typeof record.hostToken === 'string'
+            ? record.hostToken
+            : crypto.randomBytes(24).toString('hex'),
+        hostConnected: false,
+        hostGoneAt: performance.now(),
+        lastActivityAt: performance.now(),
+        phase: record.phase === 'ended' ? 'ended' : 'lobby',
+        selectedHostIp:
+          typeof record.selectedHostIp === 'string' ? record.selectedHostIp : null,
+        protocol: record.protocol === 'https' ? 'https' : 'http',
+        trustUrl: null,
+        joinUrl: null,
+        qrDataUrl: null,
+        players,
+        simulation,
+        lastStepAtPerf: performance.now(),
+        publicStateDirty: false,
+        lastEmittedQr: null,
+        qrEmittedAt: 0,
+        lastCombatEmitAt: 0,
+      };
+
+      simulation.setGameId(game.id);
+      await this.refreshRoomQr(room);
+      this.rooms.set(roomCode, room);
+      restored += 1;
+    }
+    return restored;
   }
 
   getRoom(roomCode: string): ManagedRoom | null {
@@ -366,6 +495,7 @@ export class RoomManager {
 
   /** Deletes abandoned rooms. `onExpire` runs first so sockets can be told and detached. */
   sweep(now: number, onExpire: (room: ManagedRoom) => void = () => undefined): void {
+    this.roomStore?.sweepExpired(Date.now());
     for (const room of this.listRooms()) {
       const hostGone = room.hostGoneAt !== null && now - room.hostGoneAt > HOST_GONE_LIMIT_MS;
       if (!hostGone && now - room.lastActivityAt <= IDLE_LIMIT_MS) continue;
@@ -437,6 +567,7 @@ export class RoomManager {
 
     const prevModeKind = getGameDefinition(room.gameId).modeKind;
     room.gameId = game.id;
+    room.modeKind = game.modeKind;
     room.maxPlayers = game.maxPlayers;
     room.console.focusedGameId = game.id;
     room.players.setMaxPlayers(game.maxPlayers, game.id);
@@ -447,6 +578,7 @@ export class RoomManager {
     }
     room.simulation.setGameId(game.id);
     this.refreshLeader(room);
+    this.persistRoom(room);
     return { ok: true, room: this.toPublicState(room) };
   }
 
@@ -585,6 +717,7 @@ export class RoomManager {
       }
     }
 
+    this.persistRoom(room);
     return { ok: true, room: this.toPublicState(room), managed: room };
   }
 

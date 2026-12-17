@@ -30,8 +30,27 @@ function getRoomCodeFromPath(): string {
   return match?.[1]?.toUpperCase() ?? '';
 }
 
+const LAST_SESSION_KEY = 'pulse-arena:player:last';
+
 function getSessionKey(roomCode: string): string {
   return `pulse-arena:player:${roomCode.toUpperCase()}`;
+}
+
+function readSavedSession(storage: Storage, key: string): SavedControllerSession | null {
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedControllerSession;
+    if (!parsed?.roomCode || !parsed?.reconnectToken || !parsed?.name) return null;
+    return parsed;
+  } catch {
+    storage.removeItem(key);
+    return null;
+  }
+}
+
+function getLastSession(): SavedControllerSession | null {
+  return typeof window === 'undefined' ? null : readSavedSession(window.localStorage, LAST_SESSION_KEY);
 }
 
 
@@ -55,13 +74,17 @@ export function useControllerSocket() {
 
   const socketRef = useRef<ControllerSocket | null>(null);
   const seqRef = useRef(0);
+  const actionSeqRef = useRef(0);
   const activeVectorRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const sessionRef = useRef<SavedControllerSession | null>(null);
 
   const [roomCodeInput, setRoomCodeInput] = useState(initialRoomCode);
   const [nickname, setNickname] = useState('');
   const [socketConnected, setSocketConnected] = useState(false);
+  /** True once the join ack bound this socket to a seat (WebRTC may only offer after that). */
+  const [joined, setJoined] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [iceServers, setIceServers] = useState<RTCIceServer[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [player, setPlayer] = useState<PlayerPublicState | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
@@ -80,6 +103,17 @@ export function useControllerSocket() {
   } | null>(null);
 
   useEffect(() => {
+    fetch('/api/webrtc/ice')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { iceServers?: RTCIceServer[] } | null) => {
+        if (Array.isArray(data?.iceServers)) setIceServers(data.iceServers);
+      })
+      .catch(() => {
+        // LAN/direct play still works without a configured STUN/TURN server.
+      });
+  }, []);
+
+  useEffect(() => {
     ensureIosHapticSwitch();
     fetch('/api/tls/status')
       .then((res) => (res.ok ? res.json() : null))
@@ -96,7 +130,15 @@ export function useControllerSocket() {
 
   const saveSession = useCallback((session: SavedControllerSession) => {
     sessionRef.current = session;
-    sessionStorage.setItem(getSessionKey(session.roomCode), JSON.stringify(session));
+    const raw = JSON.stringify(session);
+    try {
+      sessionStorage.setItem(getSessionKey(session.roomCode), raw);
+      // localStorage survives killing the tab or reopening at `/`, so the seat can be
+      // reclaimed even when the `/join/CODE` URL is no longer in the address bar.
+      localStorage.setItem(LAST_SESSION_KEY, raw);
+    } catch {
+      // Private mode can reject storage; the in-memory session still works.
+    }
     saveGuestProfile({
       nickname: session.name,
       color: session.player.colorHex,
@@ -105,10 +147,31 @@ export function useControllerSocket() {
 
   const clearSession = useCallback((code: string | null) => {
     sessionRef.current = null;
-    if (code) {
-      sessionStorage.removeItem(getSessionKey(code));
+    try {
+      if (code) sessionStorage.removeItem(getSessionKey(code));
+      const last = getLastSession();
+      if (!code || last?.roomCode === code) localStorage.removeItem(LAST_SESSION_KEY);
+    } catch {
+      // Ignore storage failures while leaving.
     }
   }, []);
+
+  /** Leaves the room on this phone and returns it to the join screen. */
+  const resetRoomState = useCallback(
+    (code: string | null, reason: string | null = null) => {
+      clearSession(code);
+      activeVectorRef.current = { dx: 0, dy: 0 };
+      setJoined(false);
+      setAbilityStates({});
+      setLibraryActive(false);
+      setMatchClock(null);
+      setPlayer(null);
+      setActiveRoomCode(null);
+      setRoomPhase('lobby');
+      setErrorMsg(reason);
+    },
+    [clearSession]
+  );
 
   const performJoin = useCallback(
     (payload: { roomCode: string; name: string; reconnectToken?: string }) => {
@@ -123,7 +186,14 @@ export function useControllerSocket() {
       setJoining(true);
       setErrorMsg(null);
 
-      socket.emit('player:join', payload, (res) => {
+      socket.emit(
+        'player:join',
+        {
+          ...payload,
+          inputSeq: seqRef.current,
+          actionSeq: actionSeqRef.current,
+        },
+        (res) => {
         setJoining(false);
         if (!res.ok) {
           recordControllerTelemetry({ type: 'join_failed', reason: 'unknown' });
@@ -144,7 +214,9 @@ export function useControllerSocket() {
           player: res.player,
         };
         saveSession(nextSession);
-        seqRef.current = 0;
+        // Keep seqRef/actionSeqRef monotonic across reconnects; the server adopted the
+        // counters sent with the join above, so resetting here would only reopen the race.
+        setJoined(true);
         setActiveRoomCode(res.roomCode);
         setRoomCodeInput(res.roomCode);
         setPlayer(res.player);
@@ -186,26 +258,23 @@ export function useControllerSocket() {
       }
 
       const pathCode = getRoomCodeFromPath();
-      if (pathCode) {
-        const rawSaved = sessionStorage.getItem(getSessionKey(pathCode));
-        if (rawSaved) {
-          try {
-            const parsed = JSON.parse(rawSaved) as SavedControllerSession;
-            setNickname(parsed.name);
-            performJoin({
-              roomCode: parsed.roomCode,
-              name: parsed.name,
-              reconnectToken: parsed.reconnectToken,
-            });
-          } catch {
-            sessionStorage.removeItem(getSessionKey(pathCode));
-          }
-        }
+      const saved = pathCode
+        ? readSavedSession(sessionStorage, getSessionKey(pathCode))
+        : getLastSession();
+      if (saved) {
+        setRoomCodeInput(saved.roomCode);
+        setNickname(saved.name);
+        performJoin({
+          roomCode: saved.roomCode,
+          name: saved.name,
+          reconnectToken: saved.reconnectToken,
+        });
       }
     });
 
     socket.on('disconnect', () => {
       setSocketConnected(false);
+      setJoined(false);
       setAbilityStates({});
       activeVectorRef.current = { dx: 0, dy: 0 };
     });
@@ -220,10 +289,14 @@ export function useControllerSocket() {
         connectedCount: room.connectedCount,
       });
       const current = sessionRef.current;
-      if (current) {
+      if (current && current.roomCode === room.roomCode) {
         const updatedPlayer = room.players.find((p) => p.id === current.player.id);
         if (updatedPlayer) {
           setPlayer(updatedPlayer);
+        } else {
+          // Kicked or removed: drop the phone back to the join screen instead of
+          // leaving a ghost gamepad that still thinks it is seated.
+          resetRoomState(room.roomCode, 'You are no longer in this room.');
         }
       }
     });
@@ -260,21 +333,14 @@ export function useControllerSocket() {
     });
 
     socket.on('room:closed', ({ roomCode: closedCode, reason }) => {
-      setLibraryActive(false);
-      setMatchClock(null);
-      clearSession(closedCode);
-      activeVectorRef.current = { dx: 0, dy: 0 };
-      setPlayer(null);
-      setActiveRoomCode(null);
-      setRoomPhase('lobby');
-      setErrorMsg(reason);
+      resetRoomState(closedCode, reason);
     });
 
     return () => {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [clearSession, performJoin]);
+  }, [performJoin, resetRoomState]);
 
   // Verify room exists when landing on join screen
   useEffect(() => {
@@ -308,13 +374,16 @@ export function useControllerSocket() {
   return {
     socketRef,
     seqRef,
+    actionSeqRef,
     activeVectorRef,
     roomCodeInput,
     setRoomCodeInput,
     nickname,
     setNickname,
     socketConnected,
+    joined,
     joining,
+    iceServers,
     errorMsg,
     setErrorMsg,
     player,
@@ -329,6 +398,7 @@ export function useControllerSocket() {
     roomGameInfo,
     matchClock,
     clearSession,
+    resetRoomState,
     performJoin,
   };
 }

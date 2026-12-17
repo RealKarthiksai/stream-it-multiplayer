@@ -88,6 +88,30 @@ export interface ServerToClientEvents {
   'player:ping_report': (payload: { playerId: string; rttMs: number }) => void;
   'rtc:answer': (payload: { sdp: string; type: 'answer' }) => void;
   'rtc:ice': (payload: { candidate: RtcIceCandidateInit | null }) => void;
+  /** The offer arrived before the socket's player seat was bound (join in flight). */
+  'rtc:offer_failed': (payload: { reason: 'not_ready' | 'error' }) => void;
+  /** A newer host screen reclaimed the room; this host no longer owns it. */
+  'host:evicted': (payload: { roomCode: string; reason: string }) => void;
+  /** A phone tapped VOTE REMATCH after a match; the host sees how many want another. */
+  'rematch:vote': (payload: {
+    roomCode: string;
+    playerId: string;
+    playerName: string;
+    votes: number;
+    needed: number;
+  }) => void;
+  'motion:state': (payload: {
+    roomCode: string;
+    playerId: string;
+    seq: number;
+    timestamp: number;
+    latencyMs: number;
+    orientation: { x: number; y: number; z: number; w: number };
+    rawOrientation: { alpha: number; beta: number; gamma: number };
+    angularVelocity: { x: number; y: number; z: number };
+    acceleration: { x: number; y: number; z: number };
+    gesture: 'none' | 'slash-left' | 'slash-right' | 'slash-up' | 'slash-down' | 'thrust' | 'guard';
+  }) => void;
 }
 
 export type PlayerActionKind =
@@ -242,7 +266,14 @@ export interface ClientToServerEvents {
     ) => void
   ) => void;
   'player:join': (
-    payload: { roomCode: string; name: string; reconnectToken?: string },
+    payload: {
+      roomCode: string;
+      name: string;
+      reconnectToken?: string;
+      /** The phone's current counters, so a reconnect resumes without a seq race. */
+      inputSeq?: number;
+      actionSeq?: number;
+    },
     callback: (res: PlayerJoinResponse) => void
   ) => void;
   'player:input': (payload: {
@@ -279,6 +310,21 @@ export interface ClientToServerEvents {
     callback?: (res: BasicAckResponse) => void
   ) => void;
   'player:ping_report': (payload: { roomCode: string; rttMs: number }) => void;
+  'player:motion': (payload: {
+    roomCode: string;
+    seq: number;
+    timestamp: number;
+    latencyMs: number;
+    orientation: { x: number; y: number; z: number; w: number };
+    rawOrientation: { alpha: number; beta: number; gamma: number };
+    angularVelocity: { x: number; y: number; z: number };
+    acceleration: { x: number; y: number; z: number };
+    gesture: 'none' | 'slash-left' | 'slash-right' | 'slash-up' | 'slash-down' | 'thrust' | 'guard';
+  }) => void;
+  'player:vote_rematch': (
+    payload: { roomCode: string },
+    callback?: (res: { ok: boolean; votes?: number; needed?: number; error?: string }) => void
+  ) => void;
   'rtc:offer': (payload: { roomCode: string; sdp: string; type: 'offer' }) => void;
   'rtc:ice': (payload: { roomCode: string; candidate: RtcIceCandidateInit | null }) => void;
 }

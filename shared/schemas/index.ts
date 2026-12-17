@@ -13,6 +13,7 @@ export const GameIdSchema = z.enum([
   'mega-arena',
   'pulse-sumo',
   'jetpack-rumble',
+  'sword-duel',
 ]);
 
 export const RoomCodeSchema = z
@@ -70,6 +71,9 @@ export const PlayerJoinSchema = z.object({
   roomCode: RoomCodeSchema,
   name: NicknameSchema,
   reconnectToken: z.string().trim().min(1).optional(),
+  /** The phone's current input/action counters, so reconnects resume without a seq race. */
+  inputSeq: z.number().int().min(0).optional(),
+  actionSeq: z.number().int().min(-1).optional(),
 });
 
 export const PlayerInputSchema = z.object({
@@ -137,6 +141,46 @@ export const PlayerPingReportSchema = z.object({
   rttMs: z.number().finite().min(0).max(5000),
 });
 
+export const PlayerMotionSchema = z.object({
+  roomCode: RoomCodeSchema,
+  seq: z.number().int().min(0),
+  timestamp: z.number().finite(),
+  latencyMs: z.number().finite().min(0).max(5000),
+  orientation: z.object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    z: z.number().finite(),
+    w: z.number().finite(),
+  }),
+  rawOrientation: z.object({
+    alpha: z.number().finite(),
+    beta: z.number().finite(),
+    gamma: z.number().finite(),
+  }),
+  angularVelocity: z.object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    z: z.number().finite(),
+  }),
+  acceleration: z.object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    z: z.number().finite(),
+  }),
+  gesture: z.enum(['none', 'slash-left', 'slash-right', 'slash-up', 'slash-down', 'thrust', 'guard']),
+});
+
+/** Host-only telemetry: one motion packet per player, relayed from controllers. */
+export const HostMotionStateSchema = z.object({
+  roomCode: RoomCodeSchema,
+  playerId: z.string().trim().min(1),
+  motion: PlayerMotionSchema,
+});
+
+export const PlayerRematchVoteSchema = z.object({
+  roomCode: RoomCodeSchema,
+});
+
 /** Server -> that player's phone only; the phone validates it before playing anything. */
 export const ControllerHapticSchema = z.object({
   cues: z
@@ -175,6 +219,9 @@ export const RtcDataPacketSchema = z.discriminatedUnion('t', [
     dy: z.number().finite(),
     seq: z.number().int().min(0),
     sentAt: z.number().finite().optional(),
+    /** Jetpack Rumble aim rides with the movement packet over the same channel. */
+    aimX: z.number().finite().optional(),
+    aimY: z.number().finite().optional(),
   }),
   z.object({
     t: z.literal('a'),

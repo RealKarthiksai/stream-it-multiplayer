@@ -7,20 +7,62 @@ export function TiltedCard({
   style,
   maxTilt = 6,
   glareColor = 'rgba(34, 211, 238, 0.14)',
+  onPointerMove,
+  onPointerLeave,
   ...rest
 }: React.HTMLAttributes<HTMLDivElement> & {
   maxTilt?: number;
   glareColor?: string;
 }) {
-  void maxTilt;
-  void glareColor;
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+  const [glare, setGlare] = useState({ x: 50, y: 50, visible: false });
+
+  const reset = () => {
+    setTilt({ rx: 0, ry: 0 });
+    setGlare((prev) => ({ ...prev, visible: false }));
+  };
+
   return (
     <div
+      ref={cardRef}
       className={`vp-tilted-card ${className}`}
-      style={style}
+      style={{
+        ...style,
+        transform: `perspective(900px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+      }}
+      onPointerMove={(event) => {
+        onPointerMove?.(event);
+        if (event.pointerType === 'touch') return;
+        const rect = cardRef.current?.getBoundingClientRect();
+        if (!rect || rect.width === 0 || rect.height === 0) return;
+        const nx = (event.clientX - rect.left) / rect.width;
+        const ny = (event.clientY - rect.top) / rect.height;
+        setTilt({
+          rx: (0.5 - ny) * maxTilt * 2,
+          ry: (nx - 0.5) * maxTilt * 2,
+        });
+        setGlare({
+          x: Math.round(nx * 100),
+          y: Math.round(ny * 100),
+          visible: true,
+        });
+      }}
+      onPointerLeave={(event) => {
+        onPointerLeave?.(event);
+        reset();
+      }}
       {...rest}
     >
       {children}
+      <div
+        className="vp-tilt-glare"
+        aria-hidden="true"
+        style={{
+          opacity: glare.visible ? 1 : 0,
+          background: `radial-gradient(circle at ${glare.x}% ${glare.y}%, ${glareColor}, transparent 58%)`,
+        }}
+      />
     </div>
   );
 }
@@ -34,10 +76,19 @@ export function BorderBeam({
   colorTo?: string;
   durationSec?: number;
 }) {
-  void colorFrom;
-  void colorTo;
-  void durationSec;
-  return null;
+  return (
+    <div
+      className="vp-border-beam"
+      aria-hidden="true"
+      style={
+        {
+          '--beam-from': colorFrom,
+          '--beam-to': colorTo,
+          '--beam-duration': `${durationSec}s`,
+        } as React.CSSProperties
+      }
+    />
+  );
 }
 
 export function NumberTicker({

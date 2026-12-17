@@ -67,25 +67,64 @@ export function useHostSocket() {
   const [selectedGameId, setSelectedGameId] = useState<GameId>(DEFAULT_GAME_ID);
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
+  const roomRef = useRef<RoomPublicState | null>(null);
+  const selectedGameIdRef = useRef<GameId>(selectedGameId);
+  const snapshotRef = useRef<GameSnapshot | null>(null);
+  const snapshotSubscribersRef = useRef(new Set<(next: GameSnapshot) => void>());
+  const lastSnapshotUiAtRef = useRef(0);
+  selectedGameIdRef.current = selectedGameId;
   const [pingByPlayer, setPingByPlayer] = useState<Record<string, number>>({});
   const [interfaces, setInterfaces] = useState<NetworkInterfaceInfo[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showQrModal, setShowQrModal] = useState(false);
   const [rematchCountdown, setRematchCountdown] = useState<number | null>(null);
+  const [rematchVotes, setRematchVotes] = useState<{ votes: number; needed: number } | null>(null);
   const [tlsStatus, setTlsStatus] = useState<TlsStatus | null>(null);
+  const motionByPlayerRef = useRef(new Map<string, HostMotionStatePayload>());
+  const [motionByPlayerState, setMotionByPlayerState] = useState<Map<string, HostMotionStatePayload>>(new Map());
+
+  const motionByPlayer = motionByPlayerState;
+
+  /**
+   * The arena scene draws at the full 35 Hz, but React only needs the HUD a few times a
+   * second. The scene subscribes directly, so a snapshot does not re-render <App />.
+   */
+  const subscribeSnapshot = useCallback((callback: (next: GameSnapshot) => void) => {
+    snapshotSubscribersRef.current.add(callback);
+    if (snapshotRef.current) callback(snapshotRef.current);
+    return () => {
+      snapshotSubscribersRef.current.delete(callback);
+    };
+  }, []);
+
+  const publishSnapshot = useCallback((next: GameSnapshot | null) => {
+    snapshotRef.current = next;
+    if (!next) {
+      lastSnapshotUiAtRef.current = 0;
+      setSnapshot(null);
+      return;
+    }
+    for (const callback of snapshotSubscribersRef.current) callback(next);
+    const now = performance.now();
+    if (now - lastSnapshotUiAtRef.current >= 100) {
+      lastSnapshotUiAtRef.current = now;
+      setSnapshot(next);
+    }
+  }, []);
 
   const handleBotCommand = useCallback(
     (kind: 'host:add_bot' | 'host:remove_bot') => {
       const socket = socketRef.current;
       const hostToken = hostTokenRef.current;
-      if (!socket || !room || !hostToken) return;
+      const currentRoom = roomRef.current;
+      if (!socket || !currentRoom || !hostToken) return;
       setErrorMsg(null);
-      socket.emit(kind, { roomCode: room.roomCode, hostToken }, (res) => {
+      socket.emit(kind, { roomCode: currentRoom.roomCode, hostToken }, (res) => {
         if (!res.ok) setErrorMsg(res.error);
         else setRoom(res.room);
       });
     },
-    [room]
+    []
   );
 
   const fetchNetworkInterfaces = useCallback(async (forceRefresh = false) => {
@@ -119,7 +158,7 @@ export function useHostSocket() {
     (preferredIp?: string, gameId?: GameId, stayInConsole = true) => {
       const socket = socketRef.current;
       if (!socket) return;
-      const targetGameId = gameId ?? selectedGameId;
+      const targetGameId = gameId ?? selectedGameIdRef.current;
       setErrorMsg(null);
       setSelectedGameId(targetGameId);
       socket.emit(
@@ -138,28 +177,29 @@ export function useHostSocket() {
             JSON.stringify({ roomCode: res.room.roomCode, hostToken: res.hostToken })
           );
           setRoom(res.room);
-          setSnapshot(null);
+          publishSnapshot(null);
           setView(stayInConsole ? 'console' : 'room');
         }
       );
     },
-    [selectedGameId]
+    [publishSnapshot]
   );
 
   const handleChooseGame = useCallback(
     (game: GameDefinition) => {
       const socket = socketRef.current;
       const hostToken = hostTokenRef.current;
+      const currentRoom = roomRef.current;
       setSelectedGameId(game.id);
       setErrorMsg(null);
 
-      if (socket && room && hostToken && room.phase === 'lobby') {
+      if (socket && currentRoom && hostToken && currentRoom.phase === 'lobby') {
         socket.emit(
           'host:select_game',
-          { roomCode: room.roomCode, hostToken, gameId: game.id, allowBench: true },
+          { roomCode: currentRoom.roomCode, hostToken, gameId: game.id, allowBench: true },
           (res) => {
             if (!res.ok) {
-              createNewRoom(room.selectedHostIp ?? undefined, game.id, false);
+              createNewRoom(currentRoom.selectedHostIp ?? undefined, game.id, false);
               return;
             }
             setRoom(res.room);
@@ -169,9 +209,9 @@ export function useHostSocket() {
         return;
       }
 
-      createNewRoom(room?.selectedHostIp ?? undefined, game.id, true);
+      createNewRoom(currentRoom?.selectedHostIp ?? undefined, game.id, true);
     },
-    [createNewRoom, room]
+    [createNewRoom]
   );
 
   useEffect(() => {
@@ -202,7 +242,7 @@ export function useHostSocket() {
           );
           setSelectedGameId(res.room.gameId);
           setRoom(res.room);
-          setSnapshot(null);
+          publishSnapshot(null);
         }
       );
     };
@@ -242,6 +282,16 @@ export function useHostSocket() {
       setSocketConnected(false);
     });
 
+    socket.on('host:evicted', ({ reason }) => {
+      // A newer tab/device reclaimed this room with the stored host token. Stop showing
+      // a room whose commands this socket can no longer authorize.
+      sessionStorage.removeItem(HOST_SESSION_KEY);
+      hostTokenRef.current = null;
+      setRoom(null);
+      publishSnapshot(null);
+      setErrorMsg(reason);
+    });
+
     socket.on('room:updated', (nextRoom) => {
       // Combat updates omit qrDataUrl to stay small; keep the last QR for this room.
       setRoom((prev) =>
@@ -252,7 +302,11 @@ export function useHostSocket() {
     });
 
     socket.on('game:state', (nextSnapshot) => {
-      setSnapshot(nextSnapshot);
+      publishSnapshot(nextSnapshot);
+    });
+
+    socket.on('rematch:vote', ({ votes, needed }) => {
+      setRematchVotes({ votes, needed });
     });
 
     const pingTimers = new Map<string, number>();
@@ -268,13 +322,19 @@ export function useHostSocket() {
       );
     });
 
+    socket.on('motion:state', (motion: HostMotionStatePayload) => {
+      motionByPlayerRef.current.set(motion.playerId, motion);
+      setMotionByPlayerState(new Map(motionByPlayerRef.current));
+    });
+
     return () => {
       for (const timer of pingTimers.values()) window.clearTimeout(timer);
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [fetchNetworkInterfaces]);
+  }, [fetchNetworkInterfaces, publishSnapshot]);
 
+  roomRef.current = room;
   const phase = room?.phase ?? 'lobby';
 
   useEffect(() => {
@@ -302,7 +362,7 @@ export function useHostSocket() {
       matchStartedAtRef.current = null;
     }
     lastTelemetryPhaseRef.current = phase;
-  }, [phase, room]);
+  }, [phase, room?.roomCode]);
 
   useEffect(() => {
     const handlePageHide = () =>
@@ -315,9 +375,10 @@ export function useHostSocket() {
     (event: HostPhaseCommand) => {
       const socket = socketRef.current;
       const hostToken = hostTokenRef.current;
-      if (!socket || !room || !hostToken) return;
+      const currentRoom = roomRef.current;
+      if (!socket || !currentRoom || !hostToken) return;
       setErrorMsg(null);
-      socket.emit(event, { roomCode: room.roomCode, hostToken }, (res) => {
+      socket.emit(event, { roomCode: currentRoom.roomCode, hostToken }, (res) => {
         if (!res.ok) {
           setErrorMsg(res.error);
         } else {
@@ -334,11 +395,17 @@ export function useHostSocket() {
         }
       });
     },
-    [room]
+    []
   );
 
   useEffect(() => {
     if (rematchCountdown === null) return;
+    // Leaving the recap (lobby/home/new room) must cancel a pending rematch instead of
+    // firing host:restart_game against a room that is no longer on the ended screen.
+    if (phase !== 'ended') {
+      setRematchCountdown(null);
+      return;
+    }
     if (rematchCountdown <= 1) {
       setRematchCountdown(null);
       sendHostCommand('host:restart_game');
@@ -348,38 +415,50 @@ export function useHostSocket() {
       setRematchCountdown((current) => current === null ? null : current - 1);
     }, 1000);
     return () => window.clearTimeout(timeout);
-  }, [rematchCountdown, sendHostCommand]);
+  }, [phase, rematchCountdown, sendHostCommand]);
+
+  useEffect(() => {
+    // Votes and countdowns are per-match; a new room or a fresh match starts clean.
+    setRematchVotes(null);
+    setRematchCountdown(null);
+  }, [room?.roomCode]);
+
+  useEffect(() => {
+    if (phase !== 'ended') setRematchVotes(null);
+  }, [phase]);
 
   const handleSelectIp = useCallback(
     (ip: string) => {
       const socket = socketRef.current;
       const hostToken = hostTokenRef.current;
-      if (!socket || !room || !hostToken) return;
+      const currentRoom = roomRef.current;
+      if (!socket || !currentRoom || !hostToken) return;
       setErrorMsg(null);
-      socket.emit('host:select_ip', { roomCode: room.roomCode, hostToken, ip }, (res) => {
+      socket.emit('host:select_ip', { roomCode: currentRoom.roomCode, hostToken, ip }, (res) => {
         if (!res.ok) setErrorMsg(res.error);
         else setRoom(res.room);
       });
     },
-    [room]
+    []
   );
 
   const handleSetProtocol = useCallback(
     (protocol: TransportProtocol) => {
       const socket = socketRef.current;
       const hostToken = hostTokenRef.current;
-      if (!socket || !room || !hostToken) return;
+      const currentRoom = roomRef.current;
+      if (!socket || !currentRoom || !hostToken) return;
       setErrorMsg(null);
       socket.emit(
         'host:set_protocol',
-        { roomCode: room.roomCode, hostToken, protocol },
+        { roomCode: currentRoom.roomCode, hostToken, protocol },
         (res) => {
           if (!res.ok) setErrorMsg(res.error);
           else setRoom(res.room);
         }
       );
     },
-    [room]
+    []
   );
 
   const consoleState: ConsoleState = room?.console ?? {
@@ -398,22 +477,24 @@ export function useHostSocket() {
   const handleConsoleNav = useCallback(
     (dir: ConsoleNavDirection) => {
       const socket = socketRef.current;
-      if (!socket || !room) return;
+      const currentRoom = roomRef.current;
+      if (!socket || !currentRoom) return;
       setErrorMsg(null);
-      socket.emit('console:navigate', { roomCode: room.roomCode, dir }, (res) => {
+      socket.emit('console:navigate', { roomCode: currentRoom.roomCode, dir }, (res) => {
         if (!res.ok) setErrorMsg(res.error);
         else setRoom(res.room);
       });
     },
-    [room]
+    []
   );
 
   const handleConsoleSetScreen = useCallback(
     (payload: { screen?: ConsoleScreen; category?: ConsoleCategory; focusedGameId?: GameId }) => {
       const socket = socketRef.current;
-      if (!socket || !room) return;
+      const currentRoom = roomRef.current;
+      if (!socket || !currentRoom) return;
       setErrorMsg(null);
-      socket.emit('console:set_screen', { roomCode: room.roomCode, ...payload }, (res) => {
+      socket.emit('console:set_screen', { roomCode: currentRoom.roomCode, ...payload }, (res) => {
         if (!res.ok) setErrorMsg(res.error);
         else {
           setRoom(res.room);
@@ -421,39 +502,47 @@ export function useHostSocket() {
         }
       });
     },
-    [room]
+    []
   );
 
   const handleConsoleLaunch = useCallback(
     (gameId?: GameId) => {
       const socket = socketRef.current;
-      if (!socket || !room) return;
+      const currentRoom = roomRef.current;
+      if (!socket || !currentRoom) return;
       setErrorMsg(null);
-      socket.emit('console:launch_game', { roomCode: room.roomCode, gameId }, (res) => {
-        if (!res.ok) setErrorMsg(res.error);
-        else setRoom(res.room);
-      });
+      // The host screen runs its own transition: no 1.1 s server boot splash.
+      socket.emit(
+        'console:launch_game',
+        { roomCode: currentRoom.roomCode, gameId, skipSplash: true },
+        (res) => {
+          if (!res.ok) setErrorMsg(res.error);
+          else setRoom(res.room);
+        }
+      );
     },
-    [room]
+    []
   );
 
   const handleConsoleQuickMenu = useCallback(
     (open: boolean) => {
       const socket = socketRef.current;
-      if (!socket || !room) return;
-      socket.emit('console:quick_menu', { roomCode: room.roomCode, open }, (res) => {
+      const currentRoom = roomRef.current;
+      if (!socket || !currentRoom) return;
+      socket.emit('console:quick_menu', { roomCode: currentRoom.roomCode, open }, (res) => {
         if (!res.ok) setErrorMsg(res.error);
         else setRoom(res.room);
       });
     },
-    [room]
+    []
   );
 
   const handleConsoleReturnHome = useCallback(
     (targetScreen: ConsoleScreen = 'library') => {
       const socket = socketRef.current;
-      if (!socket || !room) return;
-      socket.emit('console:return_home', { roomCode: room.roomCode, targetScreen }, (res) => {
+      const currentRoom = roomRef.current;
+      if (!socket || !currentRoom) return;
+      socket.emit('console:return_home', { roomCode: currentRoom.roomCode, targetScreen }, (res) => {
         if (!res.ok) setErrorMsg(res.error);
         else {
           setRoom(res.room);
@@ -461,10 +550,16 @@ export function useHostSocket() {
         }
       });
     },
-    [room]
+    []
   );
 
-  return {
+  // Clear motion state when the room changes so stale packets do not linger.
+  useEffect(() => {
+    motionByPlayerRef.current.clear();
+    setMotionByPlayerState(new Map());
+  }, [room?.roomCode]);
+
+    return {
     socketRef, hostTokenRef,
     socketConnected,
     view,
@@ -473,6 +568,7 @@ export function useHostSocket() {
     setSelectedGameId,
     room,
     snapshot,
+    subscribeSnapshot,
     pingByPlayer,
     interfaces,
     errorMsg,
@@ -481,6 +577,7 @@ export function useHostSocket() {
     tlsStatus,
     rematchCountdown,
     setRematchCountdown,
+    rematchVotes,
     phase,
     consoleState,
     fetchNetworkInterfaces,
@@ -495,5 +592,19 @@ export function useHostSocket() {
     handleConsoleLaunch,
     handleConsoleQuickMenu,
     handleConsoleReturnHome,
+    motionByPlayer: motionByPlayerState,
   };
 }
+export interface HostMotionStatePayload {
+  roomCode: string;
+  playerId: string;
+  seq: number;
+  timestamp: number;
+  latencyMs: number | null;
+  orientation: { x: number; y: number; z: number; w: number };
+  rawOrientation: { alpha: number; beta: number; gamma: number };
+  angularVelocity: { x: number; y: number; z: number };
+  acceleration: { x: number; y: number; z: number };
+  gesture: 'none' | 'slash-left' | 'slash-right' | 'slash-up' | 'slash-down' | 'thrust' | 'guard';
+}
+

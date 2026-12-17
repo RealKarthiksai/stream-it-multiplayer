@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { triggerTactile } from '../../apps/controller/src/controls/tactile.js';
+import { getHapticStatus, triggerTactile } from '../../apps/controller/src/utils/tactile.js';
 
 describe('tactile fallback', () => {
   it('never throws when vibration APIs are unsupported or reject calls', () => {
@@ -19,6 +19,8 @@ describe('tactile fallback', () => {
     });
 
     expect(() => triggerTactile('light')).not.toThrow();
+    expect(getHapticStatus().lastVibrateAccepted).toBe(false);
+    expect(getHapticStatus().audioFallbackActive).toBe(true);
 
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: originalNavigator });
     Object.defineProperty(globalThis, 'document', { configurable: true, value: originalDocument });

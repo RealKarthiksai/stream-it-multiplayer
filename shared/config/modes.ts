@@ -7,6 +7,7 @@ export const MODE_CONFIG: readonly { id: GameId; enabled: true }[] = [
   { id: 'mega-arena', enabled: true },
   { id: 'pulse-sumo', enabled: true },
   { id: 'jetpack-rumble', enabled: true },
+  { id: 'sword-duel', enabled: true },
 ];
 
 export function isModeEnabled(gameId: string): boolean {

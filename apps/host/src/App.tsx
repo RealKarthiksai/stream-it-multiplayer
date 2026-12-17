@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { motion } from 'motion/react';
 import {
@@ -13,8 +13,15 @@ import {
   InlineAccent,
   TiltedCard,
 } from '../../shared/ui/ViralPrimitives.js';
-import { hostSoundEngine } from './audio/SoundEngine.js';
-import { ArenaCanvas } from './components/ArenaCanvas.js';
+import { hostSfx } from './audio/Sfx.js';
+// Phaser (1.4 MB) loads only when the arena mounts, not on the landing screen.
+const ArenaCanvas = lazy(() =>
+  import('./components/ArenaCanvas.js').then((module) => ({ default: module.ArenaCanvas }))
+);
+// Three.js loads only for Sword Duel.
+const SwordDuelCanvas = lazy(() =>
+  import('./components/SwordDuelCanvas.js').then((module) => ({ default: module.SwordDuelCanvas }))
+);
 import { LandingHero } from './components/LandingHero.js';
 import { DoodleCursor } from '../../shared/DoodleCursor.js';
 import { ModeTacticalMap } from './components/Doodles.js';
@@ -24,6 +31,7 @@ import { LibraryLauncher } from './components/LibraryLauncher.js';
 import { LobbyPanel } from './components/LobbyPanel.js';
 import { PlayerRoster } from './components/PlayerRoster.js';
 import { useHostSocket } from './hooks/useHostSocket.js';
+import { HostMotionTelemetry } from './components/HostMotionTelemetry.js';
 
 type CatalogFilter = 'all' | 'big-tier' | 'classic-arena';
 
@@ -61,6 +69,11 @@ const MODE_SPEC_META: Record<
     specLabel: 'ARSENAL',
     specValue: '8 WEAPONS',
   },
+  'sword-duel': {
+    genreTag: 'MOTION DUEL',
+    specLabel: 'INPUT',
+    specValue: 'GYRO SWORD',
+  },
 };
 
 function formatClock(ms: number): string {
@@ -87,6 +100,7 @@ export function App() {
     tlsStatus,
     rematchCountdown,
     setRematchCountdown,
+    rematchVotes,
     phase,
     consoleState,
     fetchNetworkInterfaces,
@@ -101,8 +115,10 @@ export function App() {
     handleConsoleLaunch,
     handleConsoleQuickMenu,
     handleConsoleReturnHome,
+    subscribeSnapshot,
     socketRef,
     hostTokenRef,
+    motionByPlayer,
   } = useHostSocket();
   const confettiFiredRef = useRef<string | null>(null);
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
@@ -111,15 +127,29 @@ export function App() {
   const toggleSound = useCallback(() => {
     setSoundMuted((prev) => {
       const next = !prev;
-      hostSoundEngine.setMuted(next);
+      hostSfx.setMuted(next);
       return next;
     });
   }, []);
 
+  // Browsers start WebAudio only after a user gesture, so unlock the SFX engine
+  // on the host's first click, key press or touch.
   useEffect(() => {
-    const key = room ? `${room.roomCode}:${phase}:${snapshot?.tick ?? 0}` : null;
-    if (phase === 'ended' && key && confettiFiredRef.current !== `${room?.roomCode}:ended`) {
-      confettiFiredRef.current = `${room?.roomCode}:ended`;
+    const unlock = () => hostSfx.unlock();
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    window.addEventListener('touchstart', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      window.removeEventListener('touchstart', unlock);
+    };
+  }, []);
+
+  useEffect(() => {
+    // Keyed on the room and phase only: the 35 Hz snapshot must not re-run this effect.
+    if (phase === 'ended' && room && confettiFiredRef.current !== `${room.roomCode}:ended`) {
+      confettiFiredRef.current = `${room.roomCode}:ended`;
       try {
         void confetti({
           particleCount: 85,
@@ -133,7 +163,7 @@ export function App() {
     } else if (phase !== 'ended') {
       confettiFiredRef.current = null;
     }
-  }, [phase, room, snapshot?.tick]);
+  }, [phase, room?.roomCode]);
 
   // Mirror phone remote navigation with host arrow keys / Enter / Escape
   useEffect(() => {
@@ -242,7 +272,7 @@ export function App() {
               {(
                 [
                   { id: 'all', label: `ALL ${GAME_CATALOG.length} MODES` },
-                  { id: 'big-tier', label: '60HZ PRO MODES' },
+                  { id: 'big-tier', label: 'PRO MODES' },
                   { id: 'classic-arena', label: 'CLASSIC ARENAS' },
                 ] as const
               ).map((tab) => {
@@ -430,9 +460,32 @@ export function App() {
           )}
 
           <div className="arena-canvas-frame">
-            <ArenaCanvas
-              snapshot={snapshot}
-            />
+            {(snapshot?.gameId ?? room?.gameId) === 'sword-duel' ? (
+              <div className="sword-duel-stage" data-testid="sword-duel-stage">
+                <div className="sword-duel-viewport">
+                  <Suspense fallback={<div className="arena-mount" />}>
+                    <SwordDuelCanvas
+                      motionByPlayer={motionByPlayer}
+                      room={room}
+                      snapshot={snapshot}
+                    />
+                  </Suspense>
+                </div>
+                <div className="sword-duel-telemetry">
+                  <HostMotionTelemetry
+                    room={room}
+                    snapshot={snapshot}
+                    motionByPlayer={motionByPlayer}
+                    pingByPlayer={pingByPlayer}
+                    phase={phase}
+                  />
+                </div>
+              </div>
+            ) : (
+              <Suspense fallback={<div className="arena-mount" />}>
+                <ArenaCanvas snapshot={snapshot} subscribe={subscribeSnapshot} />
+              </Suspense>
+            )}
 
             {phase === 'ended' && (
               <div className="ended-overlay">
@@ -477,14 +530,12 @@ export function App() {
                     players={snapshot?.players ?? room?.players ?? []}
                     onPlayAgain={() => setRematchCountdown(5)}
                   />
+                  {rematchVotes && (
+                    <div className="pa-victory-sub" data-testid="rematch-votes">
+                      {rematchVotes.votes}/{rematchVotes.needed} PHONES WANT A REMATCH
+                    </div>
+                  )}
                   <div className="ended-actions">
-                    <button
-                      type="button"
-                      className="pa-btn pa-btn-tangerine"
-                      onClick={() => setRematchCountdown(5)}
-                    >
-                      {rematchCountdown === null ? 'PLAY AGAIN' : `REMATCH IN ${rematchCountdown}`}
-                    </button>
                     <button
                       type="button"
                       className="pa-btn pa-btn-ceramic"

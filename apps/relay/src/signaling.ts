@@ -1,4 +1,4 @@
-import type { RelayMessage, RelayTransport } from '../../../shared/relay/protocol.js';
+import type { IceServerConfig, RelayMessage, RelayTransport } from '../../../shared/relay/protocol.js';
 import { parseRelayMessage, RelayRoomCodeSchema } from '../../../shared/relay/protocol.js';
 import type { RelayRoomStore } from './rooms.js';
 import { tokensEqual } from '../../../server/security/tokens.js';
@@ -21,7 +21,7 @@ export function buildWebRtcIceServers(options: {
   turnUrl?: string;
   turnUsername?: string;
   turnCredential?: string;
-}): RTCIceServer[] {
+}): IceServerConfig[] {
   if (!options.turnUrl || !options.turnUsername || !options.turnCredential) return [];
   return [{
     urls: options.turnUrl,

@@ -9,9 +9,27 @@ export type GameId =
   | 'octo-scramble'
   | 'mega-arena'
   | 'pulse-sumo'
-  | 'jetpack-rumble';
+  | 'jetpack-rumble'
+  | 'sword-duel';
 
-export type ModeKind = 'arena';
+/** The simulation family a game runs on: one engine per kind. */
+export type ModeKind = 'arena' | 'sumo' | 'jetpack' | 'sword';
+export type SwordGesture = 'none' | 'slash-left' | 'slash-right' | 'slash-up' | 'slash-down' | 'thrust' | 'guard';
+export interface NormalizedQuaternion { x: number; y: number; z: number; w: number; }
+export interface RawOrientation { alpha: number; beta: number; gamma: number; }
+export interface Vector3 { x: number; y: number; z: number; }
+export interface AngularVelocity { x: number; y: number; z: number; }
+export interface Acceleration { x: number; y: number; z: number; }
+export interface MotionPacket {
+  seq: number;
+  timestamp: number;
+  latencyMs: number;
+  orientation: NormalizedQuaternion;
+  rawOrientation: RawOrientation;
+  angularVelocity: Vector3;
+  acceleration: Vector3;
+  gesture: SwordGesture;
+}
 
 export type ConsoleScreen = 'library' | 'slots' | 'controls' | 'settings';
 export type ConsoleCategory = 'all' | 'party' | 'action' | 'arcade';
@@ -31,7 +49,7 @@ export interface ConsoleState {
 }
 
 /** `pro-gamepad` drives an external library game: stick plus face buttons, sent as pad state. */
-export type ControllerProfile = 'arena-shooter' | 'pro-gamepad';
+export type ControllerProfile = 'arena-shooter' | 'pro-gamepad' | 'motion-sword';
 
 export interface GameDefinition {
   id: GameId;
@@ -141,7 +159,7 @@ export const GAME_CATALOG: readonly GameDefinition[] = [
     maxPlayers: 8,
     accentColor: '#3CE582',
     arenaLabel: 'PULSE SUMO // BURN RING',
-    modeKind: 'arena',
+    modeKind: 'sumo',
     controllerProfile: 'arena-shooter',
     tickRate: 35,
     coverPath: '/art/pulse-sumo.jpg',
@@ -162,7 +180,7 @@ export const GAME_CATALOG: readonly GameDefinition[] = [
     maxPlayers: 8,
     accentColor: '#FF8A2B',
     arenaLabel: 'JETPACK RUMBLE // SKY ARENA',
-    modeKind: 'arena',
+    modeKind: 'jetpack',
     controllerProfile: 'arena-shooter',
     tickRate: 35,
     coverPath: '/art/jetpack-rumble.jpg',
@@ -170,6 +188,24 @@ export const GAME_CATALOG: readonly GameDefinition[] = [
       'Left thumb runs and flies; the right stick aims 360° and keeps firing while held.',
       'Walk into crates for SMG, shotgun, bank-shot pistol, sniper, rocket, katana or minigun; grab SHIELD, RAPID, DAMAGE and NANO drops.',
       'First to 12 knockouts, or lead when 3:00 hits zero. A tie goes to sudden death — next KO wins.',
+    ],
+    category: 'big-tier',
+    consoleCategory: 'action',
+  },
+  {
+    id: 'sword-duel',
+    name: 'Sword Duel',
+    tagline: 'Motion sword duel: slash and thrust with your phone. First to 3 wins.',
+    badge: 'SWORD DUEL • 2 PLAYERS',
+    maxPlayers: 2,
+    accentColor: '#F2C94C',
+    arenaLabel: 'SWORD DUEL // MOTION',
+    modeKind: 'sword',
+    controllerProfile: 'motion-sword',
+    tickRate: 60,
+    howToPlay: [
+      'Hold your phone like a sword. Twist and swing to slash left, right, up, down or thrust.',
+      'Guard to block. First to 3 hits wins the duel.',
     ],
     category: 'big-tier',
     consoleCategory: 'action',

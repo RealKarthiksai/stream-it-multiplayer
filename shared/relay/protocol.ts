@@ -5,6 +5,20 @@ export const RELAY_ROOM_CODE_LENGTH = 6;
 
 const roomCodePattern = new RegExp(`^[${RELAY_ROOM_CODE_ALPHABET}]{6}$`);
 
+/** Marks the Socket.IO namespace the relay contract is mounted on. */
+export const RELAY_NAMESPACE = '/relay';
+export const RELAY_MESSAGE_EVENT = 'relay:message';
+
+/**
+ * Plain ICE server shape, safe on both sides of the wire: the browser's `RTCIceServer` type
+ * only exists in the DOM lib, so the server build must not depend on it.
+ */
+export interface IceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
 export const RelayRoomCodeSchema = z
   .string()
   .transform((value) => value.trim().toUpperCase())

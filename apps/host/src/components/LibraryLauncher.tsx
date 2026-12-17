@@ -36,6 +36,9 @@ export function LibraryLauncher({ socketRef, hostTokenRef, room }: LibraryLaunch
     const socket = socketRef.current;
     const hostToken = hostTokenRef.current;
     if (!socket || !roomCode || !hostToken) return;
+    const onState = (next: LibraryState) => setState(next);
+    // Listen before asking: the list reply also pushes the current state to this socket.
+    socket.on('library:state', onState);
     socket.emit('host:library_list', { roomCode, hostToken }, (res) => {
       if (!res.ok) {
         setError(res.error);
@@ -44,8 +47,6 @@ export function LibraryLauncher({ socketRef, hostTokenRef, room }: LibraryLaunch
       setLocalHost(res.localHost);
       setGames(res.games.filter((game) => game.installed));
     });
-    const onState = (next: LibraryState) => setState(next);
-    socket.on('library:state', onState);
     return () => {
       socket.off('library:state', onState);
     };

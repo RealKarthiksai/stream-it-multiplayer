@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import express, { type Express } from 'express';
+import express, { type Express, type Request } from 'express';
 import type { ViteDevServer } from 'vite';
 import { RoomCodeSchema } from '../../shared/schemas/index.js';
 import { getGameDefinition, type TransportProtocol } from '../../shared/types/index.js';
@@ -14,6 +14,7 @@ import type { ServerLogger } from '../networking/logger.js';
 import { renderTrustSetupHtml } from '../networking/trustPageHtml.js';
 import type { RoomManager } from '../rooms/RoomManager.js';
 import type { SessionManager } from '../sessions/SessionManager.js';
+import { RateLimiter } from '../security/RateLimiter.js';
 import { loopbackOnly } from './createHttpServer.js';
 import type { HttpsSetup } from './httpsSetup.js';
 
@@ -26,11 +27,22 @@ export interface ApiRouteDeps {
   logger: ServerLogger;
   roomManager: RoomManager;
   sessionManager: SessionManager;
+  /** STUN/TURN servers configured on this host, if any. */
+  iceServers?: ReadonlyArray<{ urls: string | string[]; username?: string; credential?: string }>;
 }
 
 export function registerApiRoutes(app: Express, deps: ApiRouteDeps): void {
   const { host, port: actualPort, https, logger, roomManager, sessionManager } = deps;
   const actualHttpsPort = https.port;
+
+  const clientKey = (req: Request): string =>
+    req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  // Expensive endpoints get a per-address budget; QR images are cached per target.
+  const qrRequests = new RateLimiter(30, 10_000);
+  const interfaceRefreshes = new RateLimiter(10, 10_000);
+  const QR_CACHE_TTL_MS = 60_000;
+  const QR_CACHE_MAX_ENTRIES = 32;
+  const qrCache = new Map<string, { at: number; trustUrl: string; qrDataUrl: string }>();
 
   app.get('/api/health', loopbackOnly, (_req, res) => {
     const interfaces = discoverLanInterfaces();
@@ -58,16 +70,26 @@ export function registerApiRoutes(app: Express, deps: ApiRouteDeps): void {
     res.json({ ok: true });
   });
 
-  app.get('/api/network-interfaces', (req, res) => {
-    const forceRefresh = req.query.refresh === '1';
-    const interfaces = discoverLanInterfaces(undefined, { forceRefresh });
+  app.get('/api/network-interfaces', async (req, res) => {
+    const wantsRefresh = req.query.refresh === '1';
+    if (wantsRefresh && !interfaceRefreshes.check(clientKey(req)).allowed) {
+      res.status(429).json({ error: 'Too many network scans. Try again in a few seconds.' });
+      return;
+    }
+    const interfaces = discoverLanInterfaces(undefined, { forceRefresh: wantsRefresh });
     if (interfaces.length > 0) {
-      https.ensureSanForIps(interfaces.map((i) => i.address));
+      // Cert work runs in child processes; only the response waits for the new SAN list.
+      await https.ensureSanForIps(interfaces.map((i) => i.address));
     }
     res.json({
       interfaces,
       primaryIp: deps.primaryIp ?? pickPrimaryLanIp(interfaces),
     });
+  });
+
+  app.get('/api/webrtc/ice', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ iceServers: deps.iceServers ?? [] });
   });
 
   app.get('/api/tls/status', (_req, res) => {
@@ -110,9 +132,24 @@ export function registerApiRoutes(app: Express, deps: ApiRouteDeps): void {
       res.status(400).json({ ok: false, error: 'No LAN IPv4 address available' });
       return;
     }
+    if (!qrRequests.check(clientKey(req)).allowed) {
+      res.status(429).json({ ok: false, error: 'Too many QR requests. Try again in a few seconds.' });
+      return;
+    }
+    const cacheKey = `${targetIp}|${rawRoom ?? ''}`;
+    const cached = qrCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < QR_CACHE_TTL_MS) {
+      res.json({ ok: true, trustUrl: cached.trustUrl, qrDataUrl: cached.qrDataUrl });
+      return;
+    }
     try {
       const trustUrl = buildTrustUrl(targetIp, actualPort, rawRoom);
       const qrDataUrl = await generateJoinQrDataUrl(trustUrl);
+      if (qrCache.size >= QR_CACHE_MAX_ENTRIES) {
+        const oldest = qrCache.keys().next().value;
+        if (oldest !== undefined) qrCache.delete(oldest);
+      }
+      qrCache.set(cacheKey, { at: Date.now(), trustUrl, qrDataUrl });
       res.json({ ok: true, trustUrl, qrDataUrl });
     } catch (err) {
       res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -210,6 +247,29 @@ export async function registerClientRoutes(
         next(err);
       }
     });
+
+    app.get('/motion', async (req, res, next) => {
+      try {
+        const htmlPath = path.join(resourcesDir, 'apps', 'controller', 'index.html');
+        const rawHtml = fs.readFileSync(htmlPath, 'utf-8');
+        const transformed = await viteDevServer.transformIndexHtml(req.originalUrl, rawHtml);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
+      } catch (err) {
+        next(err);
+      }
+    });
+
+    app.get('/motion/:roomCode', async (req, res, next) => {
+      try {
+        const htmlPath = path.join(resourcesDir, 'apps', 'controller', 'index.html');
+        const rawHtml = fs.readFileSync(htmlPath, 'utf-8');
+        const transformed = await viteDevServer.transformIndexHtml(req.originalUrl, rawHtml);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     return viteDevServer;
   }
 
@@ -228,6 +288,22 @@ export async function registerClientRoutes(
         }
       });
       app.get(['/join', '/join/:roomCode'], (_req, res) => {
+        if (fs.existsSync(controllerHtmlPath)) {
+          res.sendFile(controllerHtmlPath);
+        } else {
+          res.status(404).send('Controller build not found. Run npm run build.');
+        }
+      });
+
+      app.get('/motion', (_req, res) => {
+        if (fs.existsSync(controllerHtmlPath)) {
+          res.sendFile(controllerHtmlPath);
+        } else {
+          res.status(404).send('Controller build not found. Run npm run build.');
+        }
+      });
+
+      app.get('/motion/:roomCode', (_req, res) => {
         if (fs.existsSync(controllerHtmlPath)) {
           res.sendFile(controllerHtmlPath);
         } else {

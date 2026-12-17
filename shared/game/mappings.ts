@@ -98,6 +98,22 @@ const PROFILE_SPECS: Record<ControllerProfile, ProfileMappingSpec> = {
       },
     ],
   },
+  // Motion-controlled sword duel: no pad buttons, gestures from phone sensors.
+  'motion-sword': {
+    slots: [],
+    actions: [],
+    presets: [
+      {
+        id: 'motion-default',
+        name: 'Motion Sword',
+        description: 'Phone motion controls: swing to attack, tilt to guard',
+        bindings: {},
+        stickDeadzone: 0,
+        autoFireHold: false,
+        leftHanded: false,
+      },
+    ],
+  },
 };
 
 export function getProfileButtonSlots(profile: ControllerProfile): readonly MappingButtonSlot[] {

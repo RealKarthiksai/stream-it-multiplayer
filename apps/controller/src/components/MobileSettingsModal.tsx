@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { MobileControlSettings } from '../hooks/useMobileSettings.js';
 import { triggerTactile, type VibrationIntensity } from '../utils/tactile.js';
+import { HapticStatusPill } from './HapticStatusPill.js';
 import {
   isTelemetryEnabled,
   setTelemetryEnabled,
@@ -171,6 +172,8 @@ export function MobileSettingsModal({
               ))}
             </div>
           </div>
+
+          <HapticStatusPill />
 
           <div className="ms-row">
             <div className="ms-label">

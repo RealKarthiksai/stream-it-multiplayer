@@ -73,6 +73,40 @@ export interface InternalPlayer extends PlayerPublicState {
   damageBoostMs: number;
 }
 
+/** The part of a player that survives a server restart. Sockets are not kept. */
+export interface PersistedPlayer {
+  id: string;
+  slotIndex: number;
+  activeSlotIndex: number | null;
+  seated: boolean;
+  manualBench: boolean;
+  ready: boolean;
+  name: string;
+  colorHex: string;
+  colorName: string;
+  isBot: boolean;
+  loadoutId: string;
+  loadoutsByGame: Partial<Record<GameId, string>>;
+  mappingsByGame: Partial<Record<GameId, { presetName: string; summary: string }>>;
+  reconnectToken: string;
+  score: number;
+  deaths: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  ammo: number;
+  maxAmmo: number;
+  invulnMs: number;
+  weapon: JetpackWeaponId;
+  shieldCharges: number;
+  megaMs: number;
+  turboMs: number;
+  comboStreak: number;
+  shieldHp: number;
+  rapidMs: number;
+  damageBoostMs: number;
+}
+
 export type JoinPlayerResult =
   | {
       ok: true;
@@ -348,11 +382,61 @@ export class PlayerRegistry {
     };
   }
 
+  /**
+   * Re-binds a seat to a new socket. The phone's input/action sequence counters ride along
+   * on the join handshake so a late pre-ack packet can never ratchet the server floor past
+   * the post-ack stream (which would silently drop every input until the counter caught up).
+   */
+  private reattachPlayer(
+    existing: InternalPlayer,
+    socketId: string,
+    seq?: { inputSeq?: number; actionSeq?: number }
+  ): JoinPlayerResult {
+    const previousSocketId = existing.socketId;
+    if (previousSocketId && previousSocketId !== socketId) {
+      this.idBySocketId.delete(previousSocketId);
+    }
+    // A socket switching to another seat must not leave its old seat marked connected.
+    if (this.idBySocketId.get(socketId) !== existing.id) {
+      this.markDisconnected(socketId);
+    }
+    existing.socketId = socketId;
+    existing.connected = true;
+    existing.disconnectedAt = null;
+    existing.inputDx = 0;
+    existing.inputDy = 0;
+    existing.vx = 0;
+    existing.vy = 0;
+    existing.dashActiveMs = 0;
+    existing.padButtons = {};
+    existing.rx = 0;
+    existing.ry = 0;
+    existing.lastInputSeq =
+      seq?.inputSeq !== undefined && Number.isFinite(seq.inputSeq) ? Math.max(0, Math.trunc(seq.inputSeq)) : 0;
+    existing.lastActionSeq =
+      seq?.actionSeq !== undefined && Number.isFinite(seq.actionSeq)
+        ? Math.max(-1, Math.trunc(seq.actionSeq))
+        : -1;
+    this.idBySocketId.set(socketId, existing.id);
+
+    return {
+      ok: true,
+      player: this.toPublicState(existing),
+      reconnectToken: existing.reconnectToken,
+      isReconnect: true,
+      ...(previousSocketId && previousSocketId !== socketId
+        ? { replacedSocketId: previousSocketId }
+        : {}),
+    };
+  }
+
   joinPlayer(params: {
     socketId: string;
     name: string;
     reconnectToken?: string;
     joinToBench?: boolean;
+    inputSeq?: number;
+    actionSeq?: number;
   }): JoinPlayerResult {
     const cleanName = params.name.trim();
 
@@ -360,37 +444,7 @@ export class PlayerRegistry {
       const existingId = this.idByReconnectToken.get(params.reconnectToken);
       if (existingId) {
         const existing = this.playersById.get(existingId);
-        if (existing) {
-          const previousSocketId = existing.socketId;
-          if (previousSocketId && previousSocketId !== params.socketId) {
-            this.idBySocketId.delete(previousSocketId);
-          }
-          // A socket switching to another seat must not leave its old seat marked connected.
-          if (this.idBySocketId.get(params.socketId) !== existing.id) {
-            this.markDisconnected(params.socketId);
-          }
-          existing.socketId = params.socketId;
-          existing.connected = true;
-          existing.disconnectedAt = null;
-          existing.inputDx = 0;
-          existing.inputDy = 0;
-          existing.vx = 0;
-          existing.vy = 0;
-          existing.dashActiveMs = 0;
-          existing.lastInputSeq = 0;
-          existing.lastActionSeq = -1;
-          this.idBySocketId.set(params.socketId, existing.id);
-
-          return {
-            ok: true,
-            player: this.toPublicState(existing),
-            reconnectToken: existing.reconnectToken,
-            isReconnect: true,
-            ...(previousSocketId && previousSocketId !== params.socketId
-              ? { replacedSocketId: previousSocketId }
-              : {}),
-          };
-        }
+        if (existing) return this.reattachPlayer(existing, params.socketId, params);
       }
     }
 
@@ -400,11 +454,35 @@ export class PlayerRegistry {
       if (existing) {
         existing.connected = true;
         existing.disconnectedAt = null;
+        if (params.inputSeq !== undefined && Number.isFinite(params.inputSeq)) {
+          existing.lastInputSeq = Math.max(0, Math.trunc(params.inputSeq));
+        }
+        if (params.actionSeq !== undefined && Number.isFinite(params.actionSeq)) {
+          existing.lastActionSeq = Math.max(-1, Math.trunc(params.actionSeq));
+        }
         return {
           ok: true,
           player: this.toPublicState(existing),
           reconnectToken: existing.reconnectToken,
           isReconnect: true,
+        };
+      }
+    }
+
+    // Reclaim by nickname before the capacity check: a room full of seats (including this
+    // phone's own disconnected one) must let its owner back in.
+    const lowerTarget = cleanName.toLowerCase();
+    for (const player of this.playersById.values()) {
+      if (player.name.trim().toLowerCase() === lowerTarget) {
+        // A phone that lost its saved session (cleared storage, killed tab) can take its
+        // own disconnected seat back by nickname instead of waiting out the unseat grace.
+        if (!player.isBot && !player.connected) {
+          return this.reattachPlayer(player, params.socketId, params);
+        }
+        return {
+          ok: false,
+          code: 'DUPLICATE_NAME',
+          error: `Nickname "${cleanName}" is already taken in this room.`,
         };
       }
     }
@@ -416,17 +494,6 @@ export class PlayerRegistry {
         code: 'ROOM_FULL',
         error: `Room is full (${roomCapacity}/${roomCapacity} players).`,
       };
-    }
-
-    const lowerTarget = cleanName.toLowerCase();
-    for (const player of this.playersById.values()) {
-      if (player.name.trim().toLowerCase() === lowerTarget) {
-        return {
-          ok: false,
-          code: 'DUPLICATE_NAME',
-          error: `Nickname "${cleanName}" is already taken in this room.`,
-        };
-      }
     }
 
     const slotIndex = this.findFreeSlotIndex();
@@ -454,6 +521,13 @@ export class PlayerRegistry {
       activeSlotIndex,
       isBot: false,
     });
+
+    if (params.inputSeq !== undefined && Number.isFinite(params.inputSeq)) {
+      created.lastInputSeq = Math.max(0, Math.trunc(params.inputSeq));
+    }
+    if (params.actionSeq !== undefined && Number.isFinite(params.actionSeq)) {
+      created.lastActionSeq = Math.max(-1, Math.trunc(params.actionSeq));
+    }
 
     this.playersById.set(created.id, created);
     this.idBySocketId.set(params.socketId, created.id);
@@ -786,6 +860,9 @@ export class PlayerRegistry {
     player.vx = 0;
     player.vy = 0;
     player.dashActiveMs = 0;
+    player.padButtons = {};
+    player.rx = 0;
+    player.ry = 0;
     this.idBySocketId.delete(socketId);
     return this.toPublicState(player);
   }
@@ -876,6 +953,68 @@ export class PlayerRegistry {
       player.ry = Math.max(-1, Math.min(1, pad.ry));
     }
     return true;
+  }
+
+  snapshotForPersist(): PersistedPlayer[] {
+    return Array.from(this.playersById.values()).map((player) => ({
+      id: player.id,
+      slotIndex: player.slotIndex,
+      activeSlotIndex: player.activeSlotIndex,
+      seated: player.seated,
+      manualBench: player.manualBench,
+      ready: player.ready,
+      name: player.name,
+      colorHex: player.colorHex,
+      colorName: player.colorName,
+      isBot: player.isBot,
+      loadoutId: player.loadoutId,
+      loadoutsByGame: { ...player.loadoutsByGame },
+      mappingsByGame: { ...player.mappingsByGame },
+      reconnectToken: player.reconnectToken,
+      score: player.score,
+      deaths: player.deaths,
+      hp: player.hp,
+      maxHp: player.maxHp,
+      alive: player.alive,
+      ammo: player.ammo,
+      maxAmmo: player.maxAmmo,
+      invulnMs: player.invulnMs,
+      weapon: player.weapon,
+      shieldCharges: player.shieldCharges,
+      megaMs: player.megaMs,
+      turboMs: player.turboMs,
+      comboStreak: player.comboStreak,
+      shieldHp: player.shieldHp,
+      rapidMs: player.rapidMs,
+      damageBoostMs: player.damageBoostMs,
+    }));
+  }
+
+  /**
+   * Rebuilds players from a persisted snapshot. Humans come back disconnected: their seat
+   * and reconnect token stay, so the phone can reclaim the same player after the restart.
+   */
+  restorePlayers(records: readonly PersistedPlayer[], now: number = performance.now()): void {
+    for (const record of records) {
+      if (!record || typeof record.id !== 'string') continue;
+      const created = this.createInternalPlayer({
+        socketId: '',
+        name: record.name,
+        slotIndex: record.slotIndex,
+        activeSlotIndex: record.activeSlotIndex,
+        isBot: record.isBot,
+      });
+      const player: InternalPlayer = {
+        ...created,
+        ...record,
+        socketId: record.isBot ? `bot:${record.id}` : '',
+        connected: record.isBot,
+        disconnectedAt: record.isBot ? null : now,
+        lastInputReceivedAt: now,
+      };
+      this.playersById.set(player.id, player);
+      this.idByReconnectToken.set(player.reconnectToken, player.id);
+    }
   }
 
   getInput(playerId: string): { dx: number; dy: number } | null {

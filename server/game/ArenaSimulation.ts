@@ -44,6 +44,8 @@ interface InternalProjectile extends ProjectilePublicState {
   ageMs: number;
   initialBounces: number;
   ownerId: string;
+  /** Weapon damage (Heavy/Sniper hit for 2, Standard/Rapid for 1). */
+  damage: number;
 }
 
 export class ArenaSimulation implements GameSimulation {
@@ -71,6 +73,7 @@ export class ArenaSimulation implements GameSimulation {
     this.registry = registry;
     this.gameId = gameId;
     this.obstacles = getArenaObstaclesForMap(gameId, this.mapId);
+    this.roundsToWin = Math.max(1, getModeRules(gameId).scoreLimit);
     for (const p of registry.getActiveInternal()) {
       this.playerWeapons.set(p.id, 'standard');
       this.roundWins.set(p.id, 0);
@@ -80,6 +83,7 @@ export class ArenaSimulation implements GameSimulation {
   setGameId(gameId: GameId): void {
     this.gameId = gameId;
     this.obstacles = getArenaObstaclesForMap(gameId, this.mapId);
+    this.roundsToWin = Math.max(1, getModeRules(gameId).scoreLimit);
     this.registry.setGameId(gameId);
     this.resetPlayerPositions();
     this.resetTick();
@@ -115,6 +119,7 @@ export class ArenaSimulation implements GameSimulation {
     this.winnerId = null;
     this.winnerName = null;
     this.projectiles = [];
+    this.roundsToWin = Math.max(1, getModeRules(this.gameId).scoreLimit);
     this.roundWins = new Map();
     for (const p of this.registry.getActiveInternal()) {
       this.roundWins.set(p.id, 0);
@@ -266,6 +271,7 @@ export class ArenaSimulation implements GameSimulation {
         initialBounces: weapon.bounces,
         ttlMs: rules.projectileTtlMs,
         ageMs: 0,
+        damage: weapon.damage,
       };
 
       for (const obs of this.obstacles) {
@@ -470,8 +476,13 @@ export class ArenaSimulation implements GameSimulation {
         player.respawnMs = Math.max(0, player.respawnMs - dtMs);
         if (player.respawnMs <= 0) {
           const spawn = getSpawnPoint(player.activeSlotIndex ?? player.slotIndex, maxPlayers);
-          player.x = spawn.x;
-          player.y = spawn.y;
+          // Respawn inside the current safe ring, never in the burn zone of a shrunk arena.
+          const ringMinX = minX + this.ringInset;
+          const ringMaxX = maxX - this.ringInset;
+          const ringMinY = minY + this.ringInset;
+          const ringMaxY = maxY - this.ringInset;
+          player.x = clamp(spawn.x, ringMinX, ringMaxX);
+          player.y = clamp(spawn.y, ringMinY, ringMaxY);
           player.angle = spawn.angle;
           player.hp = rules.maxHp;
           player.maxHp = rules.maxHp;
@@ -630,15 +641,15 @@ export class ArenaSimulation implements GameSimulation {
 
         for (const target of alivePlayers) {
           if (target.invulnMs > 0) continue;
-          const isSelf = target.id === proj.ownerId;
-          if (isSelf && proj.bouncesLeft === proj.initialBounces) continue;
+          // A ricochet never kills its own shooter, no matter how many walls it banked off.
+          if (target.id === proj.ownerId) continue;
 
           const hitR = PLAYER_RADIUS + proj.radius;
           const dx = target.x - proj.x;
           const dy = target.y - proj.y;
           if (dx * dx + dy * dy <= hitR * hitR) {
             destroyed = true;
-            target.hp = Math.max(0, target.hp - 1);
+            target.hp = Math.max(0, target.hp - proj.damage);
             combatChanged = true;
 
             if (target.hp <= 0) {

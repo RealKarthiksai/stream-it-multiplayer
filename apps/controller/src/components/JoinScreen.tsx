@@ -1,9 +1,16 @@
+import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { BorderBeam } from '../../../shared/ui/ViralPrimitives.js';
 import type { TlsStatusInfo } from '../hooks/useGyroMotion.js';
 import type { RoomGameInfo } from '../hooks/useControllerSocket.js';
 import { ConnectionStatus } from './ConnectionStatus.js';
 import { PocketEraLogo } from './Doodles.js';
+import {
+  JoinKeypad,
+  NICKNAME_MAX,
+  ROOM_CODE_MAX,
+  type JoinField,
+} from './JoinKeypad.js';
 
 interface JoinScreenProps {
   connectionState: React.ComponentProps<typeof ConnectionStatus>['state'];
@@ -19,6 +26,16 @@ interface JoinScreenProps {
   handleJoinSubmit: (e: React.FormEvent) => void;
 }
 
+function detectTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    return coarse || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function JoinScreen({
   connectionState,
   socketConnected,
@@ -32,6 +49,56 @@ export function JoinScreen({
   joining,
   handleJoinSubmit,
 }: JoinScreenProps) {
+  const [activeField, setActiveField] = useState<JoinField | null>(null);
+  const [isTouchDevice] = useState(detectTouchDevice);
+  const [nativeKeyboard, setNativeKeyboard] = useState(false);
+  const roomCodeRef = useRef<HTMLDivElement | null>(null);
+  const nicknameRef = useRef<HTMLDivElement | null>(null);
+
+  // A touch phone without the phone keyboard gets our own keypad; everything else keeps
+  // the normal field behaviour so desktop typing is untouched.
+  const customKeypadVisible =
+    isTouchDevice && !nativeKeyboard && activeField !== null;
+
+  // Never let the docked keypad hide the field being edited.
+  useEffect(() => {
+    if (activeField === null) return;
+    const target = activeField === 'roomCode' ? roomCodeRef.current : nicknameRef.current;
+    if (!target) return;
+    const timer = window.setTimeout(() => {
+      try {
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } catch {
+        target.scrollIntoView();
+      }
+      // The docked keypad is sticky, so centre-scrolling can leave the field under it.
+      const keypadEl = document.querySelector('[data-testid="join-keypad"]');
+      if (!keypadEl) return;
+      const fieldRect = target.getBoundingClientRect();
+      const keypadRect = keypadEl.getBoundingClientRect();
+      const overlap = fieldRect.bottom - (keypadRect.top - 8);
+      if (overlap > 0) {
+        const scroller = target.closest('.ctrl-card') as HTMLElement | null;
+        scroller?.scrollBy({ top: overlap + 12, behavior: 'smooth' });
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [activeField, roomCodeInput.length, nickname.length]);
+
+  const focusNickname = () => {
+    setActiveField('nickname');
+    try {
+      document.getElementById('nickname-input')?.focus({ preventScroll: true });
+    } catch {
+      // Ignore focus errors on older WebViews
+    }
+  };
+
+  const closeKeypad = () => {
+    setActiveField(null);
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  };
+
   return (
     <div className="controller-shell" data-screen="join">
       <header className="ctrl-header">
@@ -64,33 +131,64 @@ export function JoinScreen({
           </div>
         )}
 
-        <div className="field-group">
+        <div className="field-group" ref={roomCodeRef}>
           <label htmlFor="room-code-input">ROOM CODE</label>
           <input
             id="room-code-input"
             className="ctrl-input mono"
             value={roomCodeInput}
-            maxLength={6}
+            maxLength={ROOM_CODE_MAX}
             autoComplete="off"
             autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="next"
+            inputMode={customKeypadVisible ? 'none' : 'text'}
             placeholder="XXXXXX"
-            onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
+            onFocus={() => setActiveField('roomCode')}
+            onClick={() => setActiveField('roomCode')}
+            onChange={(e) =>
+              setRoomCodeInput(e.target.value.toUpperCase().slice(0, ROOM_CODE_MAX))
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                focusNickname();
+              }
+            }}
             data-testid="room-code-input"
           />
         </div>
 
-        <div className="field-group">
+        <div className="field-group" ref={nicknameRef}>
           <label htmlFor="nickname-input">PLAYER NAME</label>
           <input
             id="nickname-input"
             className="ctrl-input"
             value={nickname}
-            maxLength={16}
+            maxLength={NICKNAME_MAX}
             autoComplete="off"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
+            inputMode={customKeypadVisible ? 'none' : 'text'}
             placeholder="e.g. ALEX, NOVA, KAI"
-            onChange={(e) => setNickname(e.target.value)}
+            onFocus={() => setActiveField('nickname')}
+            onClick={() => setActiveField('nickname')}
+            onChange={(e) => setNickname(e.target.value.slice(0, NICKNAME_MAX))}
             data-testid="nickname-input"
           />
+          {isTouchDevice && activeField === 'nickname' && (
+            <button
+              type="button"
+              className="jk-toggle"
+              onClick={() => setNativeKeyboard((prev) => !prev)}
+              data-testid="nickname-keyboard-toggle"
+            >
+              {nativeKeyboard ? 'SHOW KEYPAD' : 'USE PHONE KEYBOARD'}
+            </button>
+          )}
         </div>
 
         <div className="join-rig-legend" aria-hidden="true">
@@ -130,6 +228,18 @@ export function JoinScreen({
         >
           {joining ? 'PAIRING...' : 'CONNECT CONTROLLER →'}
         </button>
+
+        {customKeypadVisible && (
+          <JoinKeypad
+            activeField={activeField}
+            roomCode={roomCodeInput}
+            nickname={nickname}
+            onRoomCode={setRoomCodeInput}
+            onNickname={setNickname}
+            onNext={focusNickname}
+            onDone={closeKeypad}
+          />
+        )}
       </form>
     </div>
   );

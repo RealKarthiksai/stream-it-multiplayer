@@ -10,7 +10,7 @@ describe('mode configuration', () => {
     expect(isModeEnabled('not-a-mode')).toBe(false);
   });
 
-  it('enables all six party and arena modes', () => {
+  it('enables all seven party and arena modes including sword-duel', () => {
     const enabled = getEnabledModes();
     expect(enabled.map((m) => m.id)).toEqual([
       'duel-1v1',
@@ -19,6 +19,7 @@ describe('mode configuration', () => {
       'mega-arena',
       'pulse-sumo',
       'jetpack-rumble',
+      'sword-duel',
     ]);
     expect(MODE_CONFIG.filter((mode) => mode.enabled)).toEqual(enabled);
   });

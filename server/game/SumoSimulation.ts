@@ -316,8 +316,11 @@ export class SumoSimulation implements GameSimulation {
     this.winnerName = null;
 
     const safe = this.safeRect();
-    for (const player of this.registry.getAllInternal()) {
-      const spawn = getSpawnPoint(player.slotIndex, this.registry.getMaxPlayers());
+    for (const player of this.registry.getActiveInternal()) {
+      const spawn = getSpawnPoint(
+        player.activeSlotIndex ?? player.slotIndex,
+        this.registry.getMaxPlayers()
+      );
       player.x = this.insideRing(spawn.x, safe.minX, safe.maxX);
       player.y = this.insideRing(spawn.y, safe.minY, safe.maxY);
       player.vx = 0;
@@ -337,9 +340,72 @@ export class SumoSimulation implements GameSimulation {
     }
   }
 
+  /** Ring-aware bot pilot: chase the closest rival, pulse at range, dash in close. */
+  private stepBotAi(bot: InternalPlayer, dtMs: number, players: InternalPlayer[]): void {
+    bot.botDecisionMs -= dtMs;
+    const enemies = players.filter(
+      (candidate) => candidate.id !== bot.id && candidate.connected && candidate.alive && candidate.hp > 0
+    );
+    if (enemies.length === 0) {
+      bot.inputDx = 0;
+      bot.inputDy = 0;
+      return;
+    }
+
+    let nearest = enemies[0]!;
+    let bestDist = Math.hypot(nearest.x - bot.x, nearest.y - bot.y);
+    for (let i = 1; i < enemies.length; i++) {
+      const candidate = enemies[i]!;
+      const dist = Math.hypot(candidate.x - bot.x, candidate.y - bot.y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearest = candidate;
+      }
+    }
+
+    const tx = nearest.x - bot.x;
+    const ty = nearest.y - bot.y;
+    const angle = Math.atan2(ty, tx);
+
+    if (bot.botDecisionMs <= 0) {
+      bot.botDecisionMs = 140 + Math.random() * 160;
+      const strafe = Math.sin((this.elapsedMatchMs + bot.slotIndex * 113) * 0.0025) * 0.7;
+      const desired = bestDist > 240 ? 0.85 : bestDist < 130 ? -0.6 : 0.2;
+      const dx = Math.cos(angle) * desired - Math.sin(angle) * strafe;
+      const dy = Math.sin(angle) * desired + Math.cos(angle) * strafe;
+      // Steer back toward the safe ring so bots do not walk into the burn.
+      const safe = this.safeRect();
+      const cx = (safe.minX + safe.maxX) / 2;
+      const cy = (safe.minY + safe.maxY) / 2;
+      const margin = 70;
+      let steerX = dx;
+      let steerY = dy;
+      if (bot.x < safe.minX + margin) steerX += 0.9;
+      else if (bot.x > safe.maxX - margin) steerX -= 0.9;
+      if (bot.y < safe.minY + margin) steerY += 0.9;
+      else if (bot.y > safe.maxY - margin) steerY -= 0.9;
+      if (steerX === dx && steerY === dy && Math.hypot(bot.x - cx, bot.y - cy) > 260) {
+        const toCenter = Math.atan2(cy - bot.y, cx - bot.x);
+        steerX += Math.cos(toCenter) * 0.6;
+        steerY += Math.sin(toCenter) * 0.6;
+      }
+      const mag = Math.hypot(steerX, steerY) || 1;
+      bot.inputDx = clamp(steerX / mag, -1, 1);
+      bot.inputDy = clamp(steerY / mag, -1, 1);
+    }
+    bot.lastInputReceivedAt = Date.now();
+
+    if (bestDist < 520 && bot.fireCooldownMs <= 0 && bot.ammo > 0 && Math.random() < 0.18) {
+      bot.angle = angle;
+      this.triggerAction(bot.id, 'fire', bot.lastActionSeq + 1);
+    } else if (bestDist < 120 && bot.dashCooldownMs <= 0 && Math.random() < 0.08) {
+      this.triggerAction(bot.id, 'dash', bot.lastActionSeq + 1);
+    }
+  }
+
   step(phase: RoomPhase, dtSeconds: number, now: number = Date.now()): SimulationStepResult {
     this.tickCount += 1;
-    const players = Array.from(this.registry.getAllInternal());
+    const players = this.registry.getActiveInternal();
 
     if (phase !== 'playing') {
       for (const player of players) {
@@ -419,7 +485,9 @@ export class SumoSimulation implements GameSimulation {
         player.ammoRegenTimerMs = 0;
       }
 
-      if (
+      if (player.isBot) {
+        this.stepBotAi(player, dtMs, players);
+      } else if (
         (player.inputDx !== 0 || player.inputDy !== 0) &&
         now - player.lastInputReceivedAt > INPUT_STALE_MS
       ) {
@@ -766,7 +834,7 @@ export class SumoSimulation implements GameSimulation {
 
   private evaluateLastSurvivor(): boolean {
     if (this.winnerId || this.eliminations === 0) return false;
-    const contenders = Array.from(this.registry.getAllInternal()).filter(
+    const contenders = this.registry.getActiveInternal().filter(
       (player) => player.connected && player.hp > 0
     );
     if (contenders.length > 1) return false;
@@ -779,7 +847,7 @@ export class SumoSimulation implements GameSimulation {
   }
 
   private awardTimeoutWinner(): void {
-    const contenders = Array.from(this.registry.getAllInternal()).filter(
+    const contenders = this.registry.getActiveInternal().filter(
       (player) => player.connected
     );
     let best: InternalPlayer | null = null;
@@ -814,7 +882,10 @@ export class SumoSimulation implements GameSimulation {
 
   private respawnInsideRing(player: InternalPlayer): void {
     const safe = this.safeRect();
-    const spawn = getSpawnPoint(player.slotIndex, this.registry.getMaxPlayers());
+    const spawn = getSpawnPoint(
+      player.activeSlotIndex ?? player.slotIndex,
+      this.registry.getMaxPlayers()
+    );
     player.x = this.insideRing(spawn.x, safe.minX, safe.maxX);
     player.y = this.insideRing(spawn.y, safe.minY, safe.maxY);
     player.angle = spawn.angle;

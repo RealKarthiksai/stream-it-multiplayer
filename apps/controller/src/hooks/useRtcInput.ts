@@ -6,12 +6,22 @@ import type { ControllerSocket } from './useControllerSocket.js';
 interface RtcInputOptions {
   socketRef: MutableRefObject<ControllerSocket | null>;
   socketConnected: boolean;
+  /** The join ack has bound this socket to its seat; offers before that are rejected. */
+  playerReady: boolean;
   playerId: string | undefined;
   activeRoomCode: string | null;
+  iceServers: RTCIceServer[];
 }
 
 /** WebRTC input channel for the joined player, plus its keepalive RTT probe. */
-export function useRtcInput({ socketRef, socketConnected, playerId, activeRoomCode }: RtcInputOptions) {
+export function useRtcInput({
+  socketRef,
+  socketConnected,
+  playerReady,
+  playerId,
+  activeRoomCode,
+  iceServers,
+}: RtcInputOptions) {
   const dcRef = useRef<RTCDataChannel | null>(null);
   const [rtcReady, setRtcReady] = useState(false);
   const [rtcRttMs, setRtcRttMs] = useState<number | null>(null);
@@ -19,7 +29,7 @@ export function useRtcInput({ socketRef, socketConnected, playerId, activeRoomCo
   // Establish unordered, no-retransmit WebRTC DataChannel for low-latency input
   useEffect(() => {
     const socket = socketRef.current;
-    if (!socket || !socketConnected || !playerId || !activeRoomCode) {
+    if (!socket || !socketConnected || !playerReady || !playerId || !activeRoomCode) {
       setRtcReady(false);
       return;
     }
@@ -28,7 +38,7 @@ export function useRtcInput({ socketRef, socketConnected, playerId, activeRoomCo
     }
 
     const link = new RtcInputLink({
-      createPeer: () => new RTCPeerConnection({ iceServers: [] }),
+      createPeer: () => new RTCPeerConnection({ iceServers }),
       sendOffer: (sdp) => {
         socket.emit('rtc:offer', { roomCode: activeRoomCode, sdp, type: 'offer' });
       },
@@ -59,16 +69,19 @@ export function useRtcInput({ socketRef, socketConnected, playerId, activeRoomCo
     const handleAnswer = ({ sdp }: { sdp: string }) => void link.acceptAnswer(sdp);
     const handleRemoteIce = ({ candidate }: { candidate: RtcIceCandidateInit | null }) =>
       void link.acceptCandidate(candidate);
+    const handleOfferFailed = () => link.retrySoon();
     socket.on('rtc:answer', handleAnswer);
     socket.on('rtc:ice', handleRemoteIce);
+    socket.on('rtc:offer_failed', handleOfferFailed);
     link.start();
 
     return () => {
       socket.off('rtc:answer', handleAnswer);
       socket.off('rtc:ice', handleRemoteIce);
+      socket.off('rtc:offer_failed', handleOfferFailed);
       link.stop();
     };
-  }, [activeRoomCode, playerId, socketConnected]);
+  }, [activeRoomCode, iceServers, playerId, playerReady, socketConnected]);
 
   const sendRtcPacket = useCallback((packet: unknown): boolean => {
     const dc = dcRef.current;

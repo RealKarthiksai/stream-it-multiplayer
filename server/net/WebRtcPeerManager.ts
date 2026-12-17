@@ -16,8 +16,22 @@ interface ManagedPeer {
   pendingCandidates: RtcIceCandidateInit[];
 }
 
+/** ICE candidates cannot pile up without limit; a broken client would grow memory. */
+const MAX_PENDING_CANDIDATES = 64;
+/** Candidates that arrive before the offer are held this long, then dropped. */
+const EARLY_CANDIDATE_TTL_MS = 30_000;
+const MAX_EARLY_CANDIDATES = 32;
+/** A peer stuck in "disconnected" is closed after this long. */
+const DISCONNECTED_GRACE_MS = 10_000;
+
+interface EarlyCandidates {
+  at: number;
+  list: RtcIceCandidateInit[];
+}
+
 export class WebRtcPeerManager {
   private readonly peers = new Map<string, ManagedPeer>();
+  private readonly earlyCandidates = new Map<string, EarlyCandidates>();
   private readonly iceServers: RTCIceServer[];
 
   constructor(options: { iceServers?: RTCIceServer[] } = {}) {
@@ -33,6 +47,8 @@ export class WebRtcPeerManager {
     onFrame: (frame: InputFrame) => void;
     onChannelState?: (open: boolean) => void;
   }): Promise<void> {
+    // ICE that arrived before this offer belongs to it: carry it over the close.
+    const early = this.takeEarlyCandidates(params.socketId);
     this.closePeer(params.socketId);
 
     const pc = new RTCPeerConnection({ iceServers: this.iceServers });
@@ -40,12 +56,13 @@ export class WebRtcPeerManager {
       pc,
       channel: null,
       remoteDescSet: false,
-      pendingCandidates: [],
+      pendingCandidates: early.slice(0, MAX_PENDING_CANDIDATES),
     };
     this.peers.set(params.socketId, entry);
 
     pc.onicecandidate = ({ candidate }) => {
-      if (!this.peers.has(params.socketId)) return;
+      // Only the live peer may speak: a replaced offer must not send stale ICE.
+      if (this.peers.get(params.socketId) !== entry) return;
       if (!candidate) {
         params.onIceCandidate(null);
         return;
@@ -55,6 +72,24 @@ export class WebRtcPeerManager {
         sdpMid: candidate.sdpMid ?? null,
         sdpMLineIndex: candidate.sdpMLineIndex ?? null,
       });
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (this.peers.get(params.socketId) !== entry) return;
+      const state = pc.connectionState;
+      if (state === 'failed' || state === 'closed') {
+        this.closePeer(params.socketId);
+        return;
+      }
+      if (state === 'disconnected') {
+        // A short drop can recover; a long one would otherwise linger until disconnect.
+        setTimeout(() => {
+          if (this.peers.get(params.socketId) !== entry) return;
+          if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+            this.closePeer(params.socketId);
+          }
+        }, DISCONNECTED_GRACE_MS).unref?.();
+      }
     };
 
     pc.ondatachannel = ({ channel }) => {
@@ -114,11 +149,19 @@ export class WebRtcPeerManager {
   }
 
   async handleIce(socketId: string, candidate: RtcIceCandidateInit | null): Promise<void> {
+    if (!candidate || !candidate.candidate) return;
     const entry = this.peers.get(socketId);
-    if (!entry || !candidate || !candidate.candidate) return;
+
+    if (!entry) {
+      // The offer may still be on the wire; keep a short, bounded list for it.
+      this.storeEarlyCandidate(socketId, candidate);
+      return;
+    }
 
     if (!entry.remoteDescSet) {
-      entry.pendingCandidates.push(candidate);
+      if (entry.pendingCandidates.length < MAX_PENDING_CANDIDATES) {
+        entry.pendingCandidates.push(candidate);
+      }
       return;
     }
 
@@ -129,6 +172,25 @@ export class WebRtcPeerManager {
     }
   }
 
+  private storeEarlyCandidate(socketId: string, candidate: RtcIceCandidateInit): void {
+    const now = Date.now();
+    let bucket = this.earlyCandidates.get(socketId);
+    if (!bucket || now - bucket.at > EARLY_CANDIDATE_TTL_MS) {
+      bucket = { at: now, list: [] };
+      this.earlyCandidates.set(socketId, bucket);
+    }
+    bucket.at = now;
+    if (bucket.list.length < MAX_EARLY_CANDIDATES) bucket.list.push(candidate);
+  }
+
+  private takeEarlyCandidates(socketId: string): RtcIceCandidateInit[] {
+    const bucket = this.earlyCandidates.get(socketId);
+    if (!bucket) return [];
+    this.earlyCandidates.delete(socketId);
+    if (Date.now() - bucket.at > EARLY_CANDIDATE_TTL_MS) return [];
+    return bucket.list;
+  }
+
   getOpenChannelCount(): number {
     let count = 0;
     for (const entry of this.peers.values()) {
@@ -137,10 +199,17 @@ export class WebRtcPeerManager {
     return count;
   }
 
+  peerCount(): number {
+    return this.peers.size;
+  }
+
   closePeer(socketId: string): void {
+    this.earlyCandidates.delete(socketId);
     const existing = this.peers.get(socketId);
     if (!existing) return;
     this.peers.delete(socketId);
+    existing.pc.onicecandidate = null;
+    existing.pc.onconnectionstatechange = null;
     try {
       existing.channel?.close();
     } catch {
@@ -153,9 +222,17 @@ export class WebRtcPeerManager {
     }
   }
 
+  /** Drops early candidates whose socket never sent an offer. */
+  sweepEarlyCandidates(now = Date.now()): void {
+    for (const [socketId, bucket] of this.earlyCandidates) {
+      if (now - bucket.at > EARLY_CANDIDATE_TTL_MS) this.earlyCandidates.delete(socketId);
+    }
+  }
+
   closeAll(): void {
     for (const socketId of [...this.peers.keys()]) {
       this.closePeer(socketId);
     }
+    this.earlyCandidates.clear();
   }
 }

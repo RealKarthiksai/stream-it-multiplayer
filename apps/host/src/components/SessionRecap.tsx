@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { PlayerPublicState } from '../../../../shared/types/index.js';
 
 export interface SessionRecapProps {
@@ -26,6 +27,29 @@ export function SessionRecap({
   onShare,
 }: SessionRecapProps) {
   const sorted = [...players].sort((a, b) => b.score - a.score);
+  const [shareStatus, setShareStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const shareTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+    },
+    []
+  );
+
+  const handleShare = async () => {
+    const link = roomLink ?? (typeof window !== 'undefined' ? window.location.href : '');
+    try {
+      await navigator.clipboard.writeText(link);
+      setShareStatus('copied');
+      onShare?.();
+    } catch {
+      setShareStatus('failed');
+    }
+    if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+    shareTimerRef.current = window.setTimeout(() => setShareStatus('idle'), 1800);
+  };
+
   return (
     <section className="session-recap" aria-label="Session recap">
       <header>
@@ -42,7 +66,9 @@ export function SessionRecap({
       {roomLink && <div className="session-recap-link">CREW LINK<br /><code>{roomLink}</code></div>}
       <div className="ended-actions">
         <button type="button" className="pa-btn pa-btn-tangerine" onClick={onPlayAgain}>PLAY AGAIN</button>
-        <button type="button" className="pa-btn pa-btn-ceramic" onClick={onShare}>SHARE CARD</button>
+        <button type="button" className="pa-btn pa-btn-ceramic" onClick={() => void handleShare()}>
+          {shareStatus === 'copied' ? 'LINK COPIED!' : shareStatus === 'failed' ? 'COPY FAILED' : 'SHARE CARD'}
+        </button>
       </div>
     </section>
   );

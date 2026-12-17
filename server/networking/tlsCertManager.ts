@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -31,13 +31,18 @@ const RENEW_MARGIN_MS = 7 * 24 * 60 * 60 * 1000;
 /** Marker in the CA subject; a CA without it predates the name constraints and is replaced. */
 const CA_LAN_ONLY_MARKER = 'LAN-only';
 
-/** Private and loopback IPv4 ranges the CA may sign for, as [network, mask] pairs. */
+/**
+ * Private, loopback, link-local and overlay-VPN IPv4 ranges the CA may sign for, as
+ * [network, mask] pairs. 100.64.0.0/10 is shared address space (RFC 6598) used by
+ * Tailscale and carrier-grade NAT, so phones on a tailnet can trust the local CA too.
+ */
 const PERMITTED_IPV4_RANGES: ReadonlyArray<readonly [string, string]> = [
   ['10.0.0.0', '255.0.0.0'],
   ['172.16.0.0', '255.240.0.0'],
   ['192.168.0.0', '255.255.0.0'],
   ['169.254.0.0', '255.255.0.0'],
   ['127.0.0.0', '255.0.0.0'],
+  ['100.64.0.0', '255.192.0.0'],
 ];
 
 function ipv4ToInt(ip: string): number {
@@ -61,7 +66,23 @@ const CA_NAME_CONSTRAINTS = [
   'permitted;DNS:local',
 ].join(', ');
 
-function resolveOpenSslBinary(): string {
+/** Runs a helper process off the event loop, so cert work never stalls socket traffic. */
+function execFileAsync(
+  file: string,
+  args: readonly string[],
+  options: { stdio?: 'ignore' | ('ignore' | 'pipe')[]; windowsHide?: boolean } = {}
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      file,
+      [...args],
+      { windowsHide: options.windowsHide ?? true },
+      (err) => (err ? reject(err) : resolve())
+    );
+  });
+}
+
+async function resolveOpenSslBinary(): Promise<string> {
   const candidates = [
     process.env.OPENSSL_BIN,
     'C:\\Program Files\\Git\\usr\\bin\\openssl.exe',
@@ -75,7 +96,7 @@ function resolveOpenSslBinary(): string {
       continue;
     }
     try {
-      execFileSync(bin, ['version'], { stdio: 'ignore' });
+      await execFileAsync(bin, ['version'], { windowsHide: true });
       return bin;
     } catch {
       // Try next candidate
@@ -205,25 +226,23 @@ function buildLeafConfig(sanIps: readonly string[]): string {
   ].join('\n');
 }
 
-function runOpenSsl(opensslBin: string, args: string[]): void {
-  execFileSync(opensslBin, args, {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
+async function runOpenSsl(opensslBin: string, args: string[]): Promise<void> {
+  await execFileAsync(opensslBin, args, { windowsHide: true });
 }
 
 export type TlsWarningHandler = (code: string, message: string) => void;
 
 /** Owner-only access to a private key. chmod is a no-op for ACLs on Windows, hence icacls. */
-function restrictKeyFile(keyPath: string, onWarning: TlsWarningHandler): void {
+async function restrictKeyFile(keyPath: string, onWarning: TlsWarningHandler): Promise<void> {
   fs.chmodSync(keyPath, 0o600);
   if (process.platform !== 'win32') return;
   try {
-    execFileSync(
-      'icacls',
-      [keyPath, '/inheritance:r', '/grant:r', `${os.userInfo().username}:F`],
-      { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
-    );
+    await execFileAsync('icacls', [
+      keyPath,
+      '/inheritance:r',
+      '/grant:r',
+      `${os.userInfo().username}:F`,
+    ]);
   } catch (err) {
     onWarning(
       'TLS_KEY_ACL_WARN',
@@ -239,15 +258,23 @@ function restrictKeyFile(keyPath: string, onWarning: TlsWarningHandler): void {
  */
 export class LocalTlsCertManager {
   readonly certDir: string;
-  private readonly opensslBin: string;
+  private readonly configuredBin?: string;
+  private opensslBinPromise: Promise<string> | null = null;
   private readonly onWarning: TlsWarningHandler;
 
   private readonly warnedIps = new Set<string>();
 
   constructor(certDir: string, opensslBin?: string, onWarning: TlsWarningHandler = () => {}) {
     this.certDir = path.resolve(certDir);
-    this.opensslBin = opensslBin ?? resolveOpenSslBinary();
+    this.configuredBin = opensslBin;
     this.onWarning = onWarning;
+  }
+
+  private opensslBin(): Promise<string> {
+    if (!this.opensslBinPromise) {
+      this.opensslBinPromise = Promise.resolve(this.configuredBin ?? resolveOpenSslBinary());
+    }
+    return this.opensslBinPromise;
   }
 
   /**
@@ -266,8 +293,9 @@ export class LocalTlsCertManager {
     }
   }
 
-  ensureCerts(lanIps: readonly string[]): EnsureTlsResult {
+  async ensureCerts(lanIps: readonly string[]): Promise<EnsureTlsResult> {
     fs.mkdirSync(this.certDir, { recursive: true });
+    const opensslBin = await this.opensslBin();
 
     const caKeyPath = path.join(this.certDir, 'pulse-arena-ca.key');
     const caCertPath = path.join(this.certDir, 'pulse-arena-ca.crt');
@@ -288,7 +316,7 @@ export class LocalTlsCertManager {
       const tmpCaCfg = path.join(this.certDir, `.ca-${process.pid}-${Date.now()}.cnf`);
       try {
         fs.writeFileSync(tmpCaCfg, buildCaConfig(), 'utf8');
-        runOpenSsl(this.opensslBin, [
+        await runOpenSsl(opensslBin, [
           'ecparam',
           '-name',
           'prime256v1',
@@ -297,8 +325,8 @@ export class LocalTlsCertManager {
           '-out',
           caKeyPath,
         ]);
-        restrictKeyFile(caKeyPath, this.onWarning);
-        runOpenSsl(this.opensslBin, [
+        await restrictKeyFile(caKeyPath, this.onWarning);
+        await runOpenSsl(opensslBin, [
           'req',
           '-x509',
           '-new',
@@ -342,7 +370,7 @@ export class LocalTlsCertManager {
       try {
         fs.writeFileSync(tmpLeafCfg, buildLeafConfig(targetSanIps), 'utf8');
         if (!fs.existsSync(serverKeyPath)) {
-          runOpenSsl(this.opensslBin, [
+          await runOpenSsl(opensslBin, [
             'ecparam',
             '-name',
             'prime256v1',
@@ -351,9 +379,9 @@ export class LocalTlsCertManager {
             '-out',
             serverKeyPath,
           ]);
-          restrictKeyFile(serverKeyPath, this.onWarning);
+          await restrictKeyFile(serverKeyPath, this.onWarning);
         }
-        runOpenSsl(this.opensslBin, [
+        await runOpenSsl(opensslBin, [
           'req',
           '-new',
           '-key',
@@ -363,7 +391,7 @@ export class LocalTlsCertManager {
           '-config',
           tmpLeafCfg,
         ]);
-        runOpenSsl(this.opensslBin, [
+        await runOpenSsl(opensslBin, [
           'x509',
           '-req',
           '-in',

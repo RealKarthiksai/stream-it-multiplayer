@@ -17,6 +17,7 @@ import { listenWithFallback as listenHttpWithFallback } from './http/createHttpS
 import { startHttps } from './http/httpsSetup.js';
 import { registerApiRoutes, registerClientRoutes } from './http/routes.js';
 import { SqliteRoomStore } from './rooms/SqliteRoomStore.js';
+import { MemoryRoomStore } from './rooms/MemoryRoomStore.js';
 import { SessionManager } from './sessions/SessionManager.js';
 import { createOriginGuard, parseAllowedOrigins } from './security/originPolicy.js';
 import { startSimulationLoop } from './game/simulationLoop.js';
@@ -30,6 +31,26 @@ import {
   registerLibraryHandlers,
   type LibraryTestOptions,
 } from './sockets/libraryHandlers.js';
+import { InMemoryRoomRegistry, relaySignalingHandler } from '../apps/relay/src/index.js';
+import { buildWebRtcIceServers } from '../apps/relay/src/signaling.js';
+import {
+  RELAY_MESSAGE_EVENT,
+  RELAY_NAMESPACE,
+  type IceServerConfig,
+} from '../shared/relay/protocol.js';
+
+function configuredIceServers(): IceServerConfig[] {
+  const servers: IceServerConfig[] = [];
+  const turn = buildWebRtcIceServers({
+    turnUrl: process.env.PULSE_TURN_URL?.trim() || undefined,
+    turnUsername: process.env.PULSE_TURN_USERNAME?.trim() || undefined,
+    turnCredential: process.env.PULSE_TURN_CREDENTIAL?.trim() || undefined,
+  });
+  servers.push(...turn);
+  const stun = process.env.PULSE_STUN_URL?.trim();
+  if (stun) servers.push({ urls: stun });
+  return servers;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(
@@ -96,13 +117,10 @@ export async function createGameServer(
     logFilePath: options.logFilePath ?? null,
   });
 
+  const telemetryStore = new TelemetryStore(path.join(dataDir, 'telemetry', 'events.jsonl'));
   const app = express();
   app.use(express.json());
-  app.use(
-    createTelemetryRouter(
-      new TelemetryStore(path.join(dataDir, 'telemetry', 'events.jsonl'))
-    )
-  );
+  app.use(createTelemetryRouter(telemetryStore));
 
   const httpServer = http.createServer(app);
   httpServer.on('connection', (tcpSocket) => {
@@ -145,7 +163,12 @@ export async function createGameServer(
   const httpsServer = httpsSetup.server;
   const actualHttpsPort = httpsSetup.port;
 
-  const roomStore = new SqliteRoomStore(path.join(dataDir, 'rooms'));
+  // Tests must not write rooms/rooms.sqlite next to the repo: they share one temporary store
+  // unless a caller passes its own dataDir.
+  const roomStore =
+    process.env.VITEST && !options.dataDir
+      ? new MemoryRoomStore()
+      : new SqliteRoomStore(path.join(dataDir, 'rooms'));
   const sessionManager = new SessionManager();
   const roomManager = new RoomManager({
     port: actualPort,
@@ -155,6 +178,23 @@ export async function createGameServer(
     roomStore,
   });
 
+  const restoredRooms = await roomManager.restoreFromStore();
+  if (restoredRooms > 0) {
+    logger.log('ROOMS_RESTORED', `Restored ${restoredRooms} room(s) from disk`);
+    // Sessions live in memory only: re-issue them from the stored reconnect tokens.
+    for (const room of roomManager.listRooms()) {
+      for (const player of room.players.getAllInternal()) {
+        if (player.isBot) continue;
+        sessionManager.issueReconnectToken({
+          roomCode: room.roomCode,
+          playerId: player.id,
+          reconnectToken: player.reconnectToken,
+        });
+      }
+    }
+  }
+
+  const iceServers = configuredIceServers();
   registerApiRoutes(app, {
     host,
     port: actualPort,
@@ -164,6 +204,7 @@ export async function createGameServer(
     logger,
     roomManager,
     sessionManager,
+    iceServers,
   });
   const viteDevServer = await registerClientRoutes(app, {
     resourcesDir,
@@ -171,7 +212,7 @@ export async function createGameServer(
     serveStatic: options.serveStatic,
   });
 
-  const rtcManager = new WebRtcPeerManager();
+  const rtcManager = new WebRtcPeerManager({ iceServers });
   const library =
     (options.enableExternalGames ?? process.env.PULSE_EXTERNAL_GAMES !== '0')
       ? createLibraryRuntime({ io, roomManager, logger, resourcesDir, dataDir, overrides: options.library })
@@ -194,6 +235,25 @@ export async function createGameServer(
     registerRtcHandlers(sc, inputHandlers);
     if (library) registerLibraryHandlers(sc, library);
     registerDisconnectHandler(sc);
+  });
+
+  // The provider-neutral relay signaling contract lives under its own namespace; phones
+  // outside the LAN can use it (with TURN when configured) without touching LAN play.
+  const relayRegistry = new InMemoryRoomRegistry();
+  const relayHandler = relaySignalingHandler(relayRegistry);
+  type RelaySocketLike = {
+    on(event: string, handler: (message: unknown, ack?: (res: unknown) => void) => void): void;
+    emit(event: string, payload: unknown): void;
+  };
+  const relayNamespace = io.of(RELAY_NAMESPACE) as unknown as {
+    on(event: 'connection', handler: (relaySocket: RelaySocketLike) => void): void;
+  };
+  relayNamespace.on('connection', (relaySocket) => {
+    relaySocket.on(RELAY_MESSAGE_EVENT, (message, ack) => {
+      const result = relayHandler(message);
+      if (typeof ack === 'function') ack(result);
+      else relaySocket.emit('relay:result', result);
+    });
   });
 
   const simulationLoop = startSimulationLoop(ctx);
@@ -227,7 +287,9 @@ export async function createGameServer(
         room.simulation.close?.();
       }
       sessionManager.expire();
-      roomStore.close();
+      roomManager.persistAll();
+      await telemetryStore.close();
+      if (roomStore instanceof SqliteRoomStore) roomStore.close();
       if (viteDevServer) {
         await viteDevServer.close();
       }

@@ -24,7 +24,7 @@ export interface ServerContext {
   /** Last movement state per player, so start/stop logs fire only on change. */
   activeMovementState: Map<string, boolean>;
   lastLogTimeByRoom: Map<string, number>;
-  ensureHttpsSanForIps: (ips: readonly string[]) => void;
+  ensureHttpsSanForIps: (ips: readonly string[]) => Promise<void>;
   emitRoomUpdated: (room: ManagedRoom) => void;
   emitRoomUpdatedByCode: (roomCode: string) => void;
   emitHostSnapshot: (room: ManagedRoom) => void;
@@ -44,7 +44,7 @@ export interface ServerContextDeps {
   logger: ServerLogger;
   rtcManager: WebRtcPeerManager;
   library: LibraryRuntime | null;
-  ensureHttpsSanForIps: (ips: readonly string[]) => void;
+  ensureHttpsSanForIps: (ips: readonly string[]) => Promise<void>;
 }
 
 export function createServerContext(deps: ServerContextDeps): ServerContext {

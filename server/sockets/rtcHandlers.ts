@@ -14,7 +14,12 @@ export function registerRtcHandlers(
   on('rtc:offer', RtcOfferSchema, async ({ roomCode, sdp }) => {
     const room = roomManager.getRoom(roomCode);
     const player = room?.players.getPlayerBySocket(socket.id);
-    if (!room || !player) return;
+    if (!room || !player) {
+      // Reconnect: the phone offers as soon as the socket opens, a moment before the
+      // join ack binds its seat. Tell it to retry instead of letting it wait 15 s.
+      socket.emit('rtc:offer_failed', { reason: 'not_ready' });
+      return;
+    }
 
     const frameSeq = new SeqWidener();
     try {

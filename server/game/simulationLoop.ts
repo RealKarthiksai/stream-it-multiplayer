@@ -6,6 +6,13 @@ import type { ServerContext } from '../sockets/context.js';
 
 export type GameIo = SocketIOServer<ClientToServerEvents, ServerToClientEvents>;
 
+/** Lobby-only or empty servers wake this slowly instead of running the 35 Hz tick. */
+const IDLE_WAKE_MS = 100;
+/** Combat broadcasts are capped here; the host snapshot still arrives every tick. */
+const COMBAT_EMIT_MIN_MS = 40;
+/** The QR image is sent when it changes, plus this heartbeat so late joiners still see it. */
+const QR_RESEND_MS = 10_000;
+
 const SEAT_SWEEP_MS = 1_000;
 const SEAT_GRACE_IDLE_MS = 90_000;
 const SEAT_GRACE_IN_PLAY_MS = 180_000;
@@ -13,13 +20,31 @@ const ROOM_SWEEP_MS = 60_000;
 
 export function emitRoomUpdated(io: GameIo, roomManager: RoomManager, room: ManagedRoom): void {
   room.publicStateDirty = false;
-  io.to(`room:${room.roomCode}`).emit('room:updated', roomManager.toPublicState(room));
+  const now = performance.now();
+  const qrChanged = room.qrDataUrl !== null && room.qrDataUrl !== room.lastEmittedQr;
+  const qrStale = now - room.qrEmittedAt >= QR_RESEND_MS;
+  const includeQr = room.qrDataUrl !== null && (qrChanged || qrStale);
+  if (includeQr) {
+    room.lastEmittedQr = room.qrDataUrl;
+    room.qrEmittedAt = now;
+  }
+  io.to(`room:${room.roomCode}`).emit(
+    'room:updated',
+    roomManager.toPublicState(room, { includeQr })
+  );
 }
 
 // Combat changes (shots, hits, ammo regen) can fire many times per tick across 16
 // players; they go out at most once per tick per room and without the QR payload.
 export function emitCombatUpdate(io: GameIo, roomManager: RoomManager, room: ManagedRoom): void {
+  const now = performance.now();
+  if (now - room.lastCombatEmitAt < COMBAT_EMIT_MIN_MS) {
+    // Too soon: keep the dirty flag so this change goes out on the next tick.
+    room.publicStateDirty = true;
+    return;
+  }
   room.publicStateDirty = false;
+  room.lastCombatEmitAt = now;
   io.to(`room:${room.roomCode}`).emit(
     'room:updated',
     roomManager.toPublicState(room, { includeQr: false })
@@ -50,11 +75,34 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
     }
   };
 
+  /** Drops per-player log and movement keys whose player no longer exists in any room. */
+  const prunePlayerMaps = (): void => {
+    const live = new Set<string>();
+    for (const room of roomManager.listRooms()) {
+      for (const player of room.players.getAllInternal()) live.add(player.id);
+    }
+    for (const id of ctx.activeMovementState.keys()) {
+      if (!live.has(id)) ctx.activeMovementState.delete(id);
+    }
+    for (const id of ctx.lastLogTimeByRoom.keys()) {
+      if (!live.has(id)) ctx.lastLogTimeByRoom.delete(id);
+    }
+  };
+
   const sweepRooms = (now: number) => {
     roomManager.sweep(now, (room) => {
       logger.log('ROOM_EXPIRED', `Closed abandoned room ${room.roomCode}`);
       ctx.announceRoomClosed(room, 'This room was closed because it was left idle.');
+      for (const player of room.players.getAllInternal()) {
+        ctx.activeMovementState.delete(player.id);
+        ctx.lastLogTimeByRoom.delete(player.id);
+      }
     });
+    prunePlayerMaps();
+    ctx.sessionManager.expire();
+    ctx.rtcManager.sweepEarlyCandidates();
+    // Cheap upsert per room, so a crash loses at most a minute of seats and scores.
+    roomManager.persistAll();
   };
 
   let closed = false;
@@ -68,14 +116,22 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
    */
   let timerSlackMs = 2;
 
+  // A match whose host screen is gone is paused, not simulated headless: nobody sees it,
+  // and it would keep burning CPU (and score/bot time) until the host comes back.
   const anyRoomPlaying = (): boolean => {
-    for (const room of roomManager.listRooms()) if (room.phase === 'playing') return true;
+    for (const room of roomManager.listRooms()) {
+      if (room.phase === 'playing' && room.hostConnected) return true;
+    }
     return false;
   };
 
   const getDesiredIntervalMs = (): number => {
     for (const room of roomManager.listRooms()) {
-      if (room.phase === 'playing' && getGameDefinition(room.gameId).tickRate >= 60) {
+      if (
+        room.phase === 'playing' &&
+        room.hostConnected &&
+        getGameDefinition(room.gameId).tickRate >= 60
+      ) {
         return 1000 / 60;
       }
     }
@@ -86,6 +142,11 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
     tickHandle = null;
     immediateHandle = null;
     if (closed) return;
+    // No live match: a slow wake is enough to start one and to run the sweeps.
+    if (!anyRoomPlaying()) {
+      tickHandle = setTimeout(runSimulationTick, IDLE_WAKE_MS);
+      return;
+    }
     const wait = nextTickAt - performance.now();
     if (wait <= 0) {
       runSimulationTick();
@@ -129,6 +190,11 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
 
     for (const room of roomManager.listRooms()) {
       if (room.phase !== 'playing') continue;
+      if (!room.hostConnected) {
+        // Keep the clock anchored so a reclaim resumes smoothly with no catch-up burst.
+        room.lastStepAtPerf = nowPerf;
+        continue;
+      }
       if (room.console.launchingGameId) {
         if (roomManager.completeBootSplash(room, nowWall)) {
           ctx.emitRoomUpdated(room);
@@ -139,10 +205,9 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
         }
       }
       if (room.console.paused) {
+        // Freeze the simulation without pretending fresh input arrived: a stale timestamp
+        // makes the first unpaused tick drop held movement instantly instead of coasting.
         room.lastStepAtPerf = nowPerf;
-        for (const p of room.players.getActiveInternal()) {
-          p.lastInputReceivedAt = nowWall;
-        }
         continue;
       }
       const roomDef = getGameDefinition(room.gameId);
@@ -177,7 +242,7 @@ export function startSimulationLoop(ctx: ServerContext): SimulationLoop {
       io.to(`room:${room.roomCode}:host`).emit('game:state', roomManager.toGameSnapshot(room));
 
       const clock = room.simulation.getClockState?.();
-      if (clock && room.simulation.getTick() % 8 === 0) {
+      if (clock && room.simulation.getTick() % 4 === 0) {
         io.to(`room:${room.roomCode}:players`).emit('game:clock', {
           roomCode: room.roomCode,
           timeLeftMs: clock.timeLeftMs,

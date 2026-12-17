@@ -155,24 +155,24 @@ describe('privacy-first telemetry', () => {
     try {
       await store.append(event);
       await store.append(event);
+      // Writes are batched in memory, so the test flushes before reading.
+      await store.flush();
       const lines = (await readFile(filePath, 'utf8')).trim().split(/\r?\n/);
 
       expect(lines).toHaveLength(2);
       expect(lines.map((line) => JSON.parse(line))).toEqual([expected, expected]);
     } finally {
+      await store.close();
       await rm(filePath, { force: true });
     }
   });
 
   it('collects consented events in the local server JSONL store', async () => {
     const dataDir = resolve(process.cwd(), '.telemetry-api-test-data');
+    const store = new TelemetryStore(resolve(dataDir, 'telemetry', 'events.jsonl'));
     const app = express();
     app.use(express.json());
-    app.use(
-      createTelemetryRouter(
-        new TelemetryStore(resolve(dataDir, 'telemetry', 'events.jsonl'))
-      )
-    );
+    app.use(createTelemetryRouter(store));
     const server = app.listen(0, '127.0.0.1');
 
     try {
@@ -196,6 +196,8 @@ describe('privacy-first telemetry', () => {
       });
 
       expect(response.status).toBe(202);
+      // The router accepts the event, then the store writes it on its next batch.
+      await store.flush();
       const contents = await readFile(resolve(dataDir, 'telemetry', 'events.jsonl'), 'utf8');
       expect(JSON.parse(contents)).toEqual({
         type: 'join_failed',
@@ -208,6 +210,7 @@ describe('privacy-first telemetry', () => {
       await new Promise<void>((resolveClose, reject) =>
         server.close((error) => (error ? reject(error) : resolveClose()))
       );
+      await store.close();
       await rm(dataDir, { recursive: true, force: true });
     }
   });

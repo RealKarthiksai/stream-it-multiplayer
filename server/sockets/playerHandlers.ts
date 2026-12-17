@@ -5,15 +5,19 @@ import {
   PlayerLeaveSchema,
   PlayerPadStateSchema,
   PlayerPingReportSchema,
+  PlayerRematchVoteSchema,
   PlayerSelectLoadoutSchema,
   PlayerSlotActionSchema,
   PlayerTauntSchema,
   PlayerUpdateMappingSchema,
+  PlayerMotionSchema,
 } from '../../shared/schemas/index.js';
+import type { SwordDuelSimulation } from '../game/SwordDuelSimulation.js';
 import { getGameDefinition } from '../../shared/types/index.js';
 import { describeError } from '../networking/describeError.js';
 import type { ManagedRoom } from '../rooms/RoomManager.js';
 import type { SocketContext } from './context.js';
+import { applyPadToSimulation } from './padInput.js';
 
 export interface PlayerInputPayload {
   roomCode: string;
@@ -52,6 +56,8 @@ export interface PlayerInputHandlers {
 export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
   const { server, socket, on } = sc;
   const { io, roomManager, sessionManager, logger, rtcManager } = server;
+  /** Rematch votes are per-match and only meaningful while the room is on the recap screen. */
+  const rematchVotes = new Map<string, Set<string>>();
 
   on('player:slot_action', PlayerSlotActionSchema, ({ roomCode, ...rest }, ack) => {
     const res = roomManager.handleSlotAction(roomCode, socket.id, rest);
@@ -68,7 +74,7 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
     server.emitRoomUpdated(room);
   });
 
-  on('player:join', PlayerJoinSchema, async ({ roomCode, name, reconnectToken }, ack) => {
+  on('player:join', PlayerJoinSchema, async ({ roomCode, name, reconnectToken, inputSeq, actionSeq }, ack) => {
     const room = roomManager.getRoom(roomCode);
     if (!room) {
       logger.log('JOIN_REJECTED', `Room ${roomCode} not found for "${name}"`);
@@ -79,11 +85,18 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
       });
     }
 
+    // A session remembers which room its token belongs to, so a token is never
+    // accepted in a different room. Restored rooms re-issue these on boot.
+    const session = reconnectToken ? sessionManager.restore(reconnectToken) : null;
+    const usableToken = session && session.roomCode !== room.roomCode ? undefined : reconnectToken;
+
     const joinRes = room.players.joinPlayer({
       socketId: socket.id,
       name,
-      reconnectToken,
+      reconnectToken: usableToken,
       joinToBench: room.consoleMode && room.phase === 'playing',
+      inputSeq,
+      actionSeq,
     });
     if (!joinRes.ok) {
       logger.log('JOIN_REJECTED', `Join rejected in ${roomCode}: ${joinRes.code}`, {
@@ -99,13 +112,19 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
     });
 
     sc.leaveCurrentRoom({ roomCode: room.roomCode, as: 'player' });
-    if (joinRes.replacedSocketId) server.detachFromRoom(joinRes.replacedSocketId, room.roomCode);
+    if (joinRes.replacedSocketId) {
+      // A phone that reconnected on a new socket replaces its old one: close the old
+      // WebRTC peer so its data channel cannot keep feeding inputs or leak memory.
+      rtcManager.closePeer(joinRes.replacedSocketId);
+      server.detachFromRoom(joinRes.replacedSocketId, room.roomCode);
+    }
     if (joinRes.isReconnect) {
       room.simulation.onPlayerGone?.(joinRes.player.id);
       server.library?.service.playerGone(room.roomCode, joinRes.player.id);
     }
 
     roomManager.bindPlayerSocket(socket.id, room.roomCode);
+    if (room.phase !== 'ended') rematchVotes.delete(room.roomCode);
     room.lastActivityAt = performance.now();
     roomManager.refreshLeader(room);
     await socket.join(`room:${room.roomCode}`);
@@ -143,12 +162,30 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
 
     server.emitRoomUpdated(room);
     if (room.phase === 'playing') server.emitHostSnapshot(room);
+    const joinClock = room.simulation.getClockState?.();
+    if (joinClock) {
+      socket.emit('game:clock', {
+        roomCode: room.roomCode,
+        timeLeftMs: joinClock.timeLeftMs,
+        suddenDeath: joinClock.suddenDeath,
+        scoreLimit: joinClock.scoreLimit,
+      });
+    }
+    // Late joiners and phones that survived a host reload must learn whether this room is
+    // currently a library gamepad (idle when another room is running one).
+    if (server.library) {
+      socket.emit('library:state', server.library.service.getStateForRoom(room.roomCode));
+    }
   });
 
   const handlePlayerInput = (payload: PlayerInputPayload) => {
     const room = roomManager.getRoom(payload.roomCode);
     const player = room?.players.getPlayerBySocket(socket.id);
-    if (!room || !player || room.console.paused || room.console.launchingGameId) return;
+    if (!room || !player) return;
+    // A release is never repeated, so it must land even while paused/booting; otherwise a
+    // stick let go during a pause would keep driving the player after unpause.
+    const released = !payload.dx && !payload.dy;
+    if ((room.console.paused || room.console.launchingGameId) && !released) return;
 
     const aim =
       payload.aimX !== undefined && payload.aimY !== undefined
@@ -208,7 +245,7 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
     if (room.simulation.applyPadState) {
       room.simulation.applyPadState(player.id, pad);
     } else {
-      room.simulation.applyInput(player.id, pad.lx, pad.ly, pad.seq, pad.sentAt);
+      applyPadToSimulation(room.simulation, player, room.gameId, pad, room.phase === 'playing');
     }
   };
 
@@ -237,6 +274,37 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
   });
 
   let lastPingReportAt = -Infinity;
+  on('player:vote_rematch', PlayerRematchVoteSchema, ({ roomCode }, ack) => {
+    const room = roomManager.getRoom(roomCode);
+    const player = room?.players.getPlayerBySocket(socket.id);
+    if (!room || !player || !player.seated) {
+      ack?.({ ok: false, error: 'Room or player not found' });
+      return;
+    }
+    if (room.phase !== 'ended') {
+      ack?.({ ok: false, error: 'The match is still running' });
+      return;
+    }
+    let votes = rematchVotes.get(roomCode);
+    if (!votes) {
+      votes = new Set<string>();
+      rematchVotes.set(roomCode, votes);
+    }
+    votes.add(player.id);
+    const needed = Math.max(
+      1,
+      room.players.getActiveInternal().filter((candidate) => candidate.connected).length
+    );
+    io.to(`room:${room.roomCode}:host`).emit('rematch:vote', {
+      roomCode: room.roomCode,
+      playerId: player.id,
+      playerName: player.name,
+      votes: votes.size,
+      needed,
+    });
+    ack?.({ ok: true, votes: votes.size, needed });
+  });
+
   on('player:ping_report', PlayerPingReportSchema, ({ roomCode, rttMs }) => {
     const room = roomManager.getRoom(roomCode);
     const player = room?.players.getPlayerBySocket(socket.id);
@@ -244,6 +312,23 @@ export function registerPlayerHandlers(sc: SocketContext): PlayerInputHandlers {
     if (!room || !player || room.phase === 'playing' || now - lastPingReportAt < 1000) return;
     lastPingReportAt = now;
     io.to(`room:${room.roomCode}:host`).emit('player:ping_report', { playerId: player.id, rttMs });
+  });
+
+  on('player:motion', PlayerMotionSchema, ({ roomCode, ...motion }) => {
+    const room = roomManager.getRoom(roomCode);
+    const player = room?.players.getPlayerBySocket(socket.id);
+    if (!room || !player) return;
+    if (room.gameId !== 'sword-duel') return;
+    if (room.phase !== 'playing') return;
+    const sim = room.simulation as SwordDuelSimulation | undefined;
+    if (sim?.handleMotion) {
+      sim.handleMotion(player.id, motion);
+    }
+    io.to(`room:${room.roomCode}:host`).emit('motion:state', {
+      roomCode: room.roomCode,
+      playerId: player.id,
+      ...motion,
+    });
   });
 
   on('player:select_loadout', PlayerSelectLoadoutSchema, ({ roomCode, loadoutId }, ack) => {
@@ -290,6 +375,8 @@ export function registerDisconnectHandler({ server, socket }: SocketContext): vo
       if (!disconnected) return;
       server.activeMovementState.set(disconnected.id, false);
       room.simulation.onPlayerGone?.(disconnected.id);
+      // Release every held virtual pad button; the pad stays assigned for the reconnect.
+      server.library?.service.playerGone(room.roomCode, disconnected.id);
       roomManager.refreshLeader(room);
       logger.log(
         'PLAYER_DISCONNECTED',

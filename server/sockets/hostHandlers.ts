@@ -10,10 +10,14 @@ import { tokensEqual } from '../security/tokens.js';
 import type { SocketContext } from './context.js';
 
 export function registerHostHandlers({ server, socket, on, leaveCurrentRoom }: SocketContext): void {
-  const { roomManager, logger } = server;
+  const { io, roomManager, logger } = server;
 
   on('host:create_room', HostCreateRoomSchema, async (payload, ack) => {
     const previousRoom = roomManager.getRoomBySocket(socket.id);
+    // A full server answers before it closes the host's old room.
+    if (!roomManager.hasRoomCapacity() && !(previousRoom && previousRoom.hostSocketId === socket.id)) {
+      return ack({ ok: false, error: 'This server is hosting the maximum number of rooms. Try again later.' });
+    }
     if (previousRoom && previousRoom.hostSocketId === socket.id) {
       server.announceRoomClosed(
         previousRoom,
@@ -57,16 +61,30 @@ export function registerHostHandlers({ server, socket, on, leaveCurrentRoom }: S
       newHostSocketId: socket.id,
     });
     if (!res.ok) return ack(res);
-    if (res.replacedSocketId) server.detachFromRoom(res.replacedSocketId, res.room.roomCode);
+    if (res.replacedSocketId) {
+      // The old host tab stays open on another device: tell it clearly instead of
+      // letting its commands fail with "unauthorized" forever.
+      io.to(res.replacedSocketId).emit('host:evicted', {
+        roomCode: res.room.roomCode,
+        reason: 'Another host screen reclaimed this room.',
+      });
+      server.detachFromRoom(res.replacedSocketId, res.room.roomCode);
+    }
     await socket.join(`room:${res.room.roomCode}`);
     await socket.join(`room:${res.room.roomCode}:host`);
     logger.log('HOST_RECLAIMED', `Host reclaimed room ${res.room.roomCode}`);
     ack({ ok: true, room: res.room });
     server.emitRoomUpdated(res.managed);
+    // The new socket is in the host room now: replay the state it missed while away.
+    if (res.managed.phase === 'playing') server.emitHostSnapshot(res.managed);
+    if (server.library) {
+      socket.emit('library:state', server.library.service.getStateForRoom(res.room.roomCode));
+    }
   });
 
   on('host:select_ip', HostSelectIpSchema, async (payload, ack) => {
-    server.ensureHttpsSanForIps([payload.ip]);
+    // Cert regeneration runs in child processes, off the event loop.
+    await server.ensureHttpsSanForIps([payload.ip]);
     const res = await roomManager.selectIp({ ...payload, hostSocketId: socket.id });
     if (!res.ok) return ack(res);
     logger.log('HOST_IP_SELECTED', `Room ${payload.roomCode} switched IP to ${payload.ip}`, {

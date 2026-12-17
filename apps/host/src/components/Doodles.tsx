@@ -31,6 +31,70 @@ export function ModeTacticalMap({
     getSpawnPoint(idx, maxPlayers)
   );
 
+  if (gameId === 'jetpack-rumble') {
+    const groundY = ARENA_HEIGHT - 54;
+    return (
+      <svg
+        viewBox={`0 0 ${ARENA_WIDTH} ${ARENA_HEIGHT}`}
+        className="pa-tactical-map"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="jetpackSky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#131A2B" />
+            <stop offset="100%" stopColor="#0A0E18" />
+          </linearGradient>
+        </defs>
+        <rect
+          x="36"
+          y="36"
+          width={ARENA_WIDTH - 72}
+          height={ARENA_HEIGHT - 72}
+          rx="20"
+          fill="url(#jetpackSky)"
+          stroke="rgba(255, 255, 255, 0.18)"
+          strokeWidth="6"
+        />
+        {/* Side view: a floor plus floating platforms, no top-down ring. */}
+        <rect
+          x="36"
+          y={groundY}
+          width={ARENA_WIDTH - 72}
+          height={ARENA_HEIGHT - 36 - groundY}
+          fill="rgba(109, 186, 158, 0.18)"
+          stroke={accentColor}
+          strokeWidth="4"
+        />
+        {obstacles.map((obs, idx) => (
+          <rect
+            key={idx}
+            x={obs.x}
+            y={obs.y}
+            width={obs.w}
+            height={Math.max(10, obs.h)}
+            rx="6"
+            fill="#1B2236"
+            stroke={accentColor}
+            strokeWidth="5"
+          />
+        ))}
+        {spawns.map((spawn, idx) => (
+          <rect
+            key={idx}
+            x={spawn.x - 14}
+            y={groundY - 34}
+            width="28"
+            height="26"
+            rx="5"
+            fill={idx % 2 === 0 ? accentColor : '#FFFFFF'}
+            stroke="#090C14"
+            strokeWidth="4"
+          />
+        ))}
+      </svg>
+    );
+  }
+
   return (
     <svg
       viewBox={`0 0 ${ARENA_WIDTH} ${ARENA_HEIGHT}`}

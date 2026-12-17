@@ -193,6 +193,24 @@ const MODE_RULES: Partial<Record<GameId, GameModeRules>> = {
     shrinkRatePxPerSec: 6.5,
     maxRingInset: 155,
   },
+  'sword-duel': {
+    maxHp: 3,
+    bounces: 0,
+    fireCooldownMs: 0,
+    projectileSpeed: 0,
+    projectileRadius: 0,
+    projectileTtlMs: 0,
+    maxAmmo: 0,
+    ammoRegenMs: 0,
+    dashCooldownMs: 0,
+    dashDurationMs: 0,
+    dashSpeedMultiplier: 1,
+    respawnDelayMs: 1200,
+    scoreLimit: 3,
+    shrinkDelayMs: 0,
+    shrinkRatePxPerSec: 0,
+    maxRingInset: 0,
+  },
 };
 
 const MODE_OBSTACLES: Partial<Record<GameId, readonly ArenaObstacle[]>> = {
@@ -228,6 +246,7 @@ const MODE_OBSTACLES: Partial<Record<GameId, readonly ArenaObstacle[]>> = {
     { x: 300, y: 338, w: 40, h: 40 },
     { x: 860, y: 338, w: 40, h: 40 },
   ],
+  'sword-duel': [],
   'jetpack-rumble': [
     { x: 170, y: 470, w: 220, h: 26 },
     { x: 810, y: 470, w: 220, h: 26 },
@@ -242,10 +261,19 @@ export function getModeRules(gameId: GameId): GameModeRules {
   return MODE_RULES[gameId] ?? DEFAULT_ARENA_RULE;
 }
 
+export function isSwordDuelGame(gameId: GameId): boolean {
+  return gameId === 'sword-duel';
+}
+
 export function getArenaObstacles(gameId: GameId): ArenaObstacle[] {
   return (MODE_OBSTACLES[gameId] ?? []).map((o) => ({ ...o }));
 }
 
 export function getArenaObstaclesForMap(gameId: GameId, mapId: MapId | null | undefined): ArenaObstacle[] {
+  // Mega Arena is the mode with a selectable arena map; every other mode ships its own
+  // hand-tuned cover and must never silently inherit the classic map blocks.
+  if (gameId === 'mega-arena') return getMapObstacles(mapId);
+  const modeObstacles = MODE_OBSTACLES[gameId];
+  if (modeObstacles) return modeObstacles.map((obstacle) => ({ ...obstacle }));
   return getMapObstacles(mapId);
 }

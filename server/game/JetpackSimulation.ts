@@ -38,6 +38,8 @@ interface InternalShot extends ProjectilePublicState {
   fuseMs: number;
   /** Per-pellet damage, so the shotgun and sniper differ without new rules. */
   damage: number;
+  /** Launch speed of this shot, so knockback is normalised per weapon. */
+  speed: number;
   /** Rockets detonate at the impact point instead of damaging on contact. */
   explosive?: boolean;
 }
@@ -323,6 +325,7 @@ export class JetpackSimulation implements GameSimulation {
           ttlMs: weapon.bulletTtlMs,
           fuseMs: 0,
           damage,
+          speed: weapon.bulletSpeed,
           ...(weapon.explosive ? { explosive: true } : {}),
         });
       }
@@ -349,6 +352,7 @@ export class JetpackSimulation implements GameSimulation {
         ttlMs: JETPACK_RULES.grenadeFuseMs,
         fuseMs: JETPACK_RULES.grenadeFuseMs,
         damage: 0,
+        speed: JETPACK_RULES.grenadeSpeed,
       });
       return true;
     }
@@ -362,7 +366,7 @@ export class JetpackSimulation implements GameSimulation {
       let best: InternalPlayer | null = null;
       let bestDist = Number.POSITIVE_INFINITY;
 
-      for (const other of this.registry.getAllInternal()) {
+      for (const other of this.registry.getActiveInternal()) {
         if (other.id === player.id) continue;
         if (!other.connected || !other.alive || other.hp <= 0) continue;
         const dx = other.x - player.x;
@@ -422,8 +426,11 @@ export class JetpackSimulation implements GameSimulation {
     this.winnerId = null;
     this.winnerName = null;
 
-    for (const player of this.registry.getAllInternal()) {
-      const spawn = this.spawnPointFor(player.slotIndex, this.registry.getMaxPlayers());
+    for (const player of this.registry.getActiveInternal()) {
+      const spawn = this.spawnPointFor(
+        player.activeSlotIndex ?? player.slotIndex,
+        this.registry.getMaxPlayers()
+      );
       player.x = spawn.x;
       player.y = spawn.y;
       player.vx = 0;
@@ -448,7 +455,7 @@ export class JetpackSimulation implements GameSimulation {
 
   step(phase: RoomPhase, dtSeconds: number, now: number = Date.now()): SimulationStepResult {
     this.tickCount += 1;
-    const players = Array.from(this.registry.getAllInternal());
+    const players = this.registry.getActiveInternal();
 
     if (phase !== 'playing') {
       for (const player of players) {
@@ -480,6 +487,8 @@ export class JetpackSimulation implements GameSimulation {
       if (player.damageBoostMs > 0) {
         player.damageBoostMs = Math.max(0, player.damageBoostMs - dtMs);
       }
+      // Buff timers are drawn on the phone HUD, so a decaying timer is a visible change.
+      if (player.rapidMs > 0 || player.damageBoostMs > 0) combatChanged = true;
 
       if (player.hp <= 0) {
         player.alive = false;
@@ -516,7 +525,9 @@ export class JetpackSimulation implements GameSimulation {
         player.ammoRegenTimerMs = 0;
       }
 
-      if (
+      if (player.isBot) {
+        this.stepBotAi(player, dtMs, players);
+      } else if (
         (player.inputDx !== 0 || player.inputDy !== 0) &&
         now - player.lastInputReceivedAt > INPUT_STALE_MS
       ) {
@@ -524,6 +535,8 @@ export class JetpackSimulation implements GameSimulation {
         player.inputDy = 0;
       }
 
+      const fuelBefore = player.jetFuel;
+      const jettingBefore = player.jetting;
       let grounded = player.y >= groundY - 0.5;
 
       // Horizontal control: crisp on the ground, floatier in the air
@@ -570,6 +583,10 @@ export class JetpackSimulation implements GameSimulation {
       }
 
       player.jetting = jetting;
+      if (player.jetting !== jettingBefore || Math.abs(player.jetFuel - fuelBefore) >= 0.5) {
+        // Fuel drain/refuel drives the phone's JET bar; flush it even without a shot.
+        combatChanged = true;
+      }
       player.angle = Math.atan2(player.aimY, player.aimX);
       player.vx = clamp(player.vx, -rules.moveSpeed * 3, rules.moveSpeed * 3);
       player.vy = clamp(player.vy, -rules.jetMaxRiseSpeed * 2, rules.maxFallSpeed);
@@ -594,6 +611,59 @@ export class JetpackSimulation implements GameSimulation {
     if (this.winnerId) matchEnded = true;
 
     return { matchEnded, combatChanged };
+  }
+
+  /** Simple seek-and-fire pilot so host-added bots actually fly and fight. */
+  private stepBotAi(bot: InternalPlayer, dtMs: number, players: InternalPlayer[]): void {
+    bot.botDecisionMs -= dtMs;
+    const enemies = players.filter(
+      (candidate) =>
+        candidate.id !== bot.id && candidate.connected && candidate.alive && candidate.hp > 0
+    );
+    if (enemies.length === 0) {
+      bot.inputDx = 0;
+      bot.inputDy = 0;
+      return;
+    }
+
+    let nearest = enemies[0]!;
+    let bestDist = Math.hypot(nearest.x - bot.x, nearest.y - bot.y);
+    for (let i = 1; i < enemies.length; i++) {
+      const candidate = enemies[i]!;
+      const dist = Math.hypot(candidate.x - bot.x, candidate.y - bot.y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearest = candidate;
+      }
+    }
+
+    const dx = nearest.x - bot.x;
+    const dy = nearest.y - bot.y;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    bot.aimX = dx / dist;
+    bot.aimY = dy / dist;
+
+    if (bot.botDecisionMs <= 0) {
+      bot.botDecisionMs = 120 + Math.random() * 140;
+      const strafe = Math.sin((this.elapsedMs + bot.slotIndex * 97) * 0.003) * 0.55;
+      const approach = Math.abs(dx) > 140 ? Math.sign(dx) * 0.9 : 0;
+      bot.inputDx = clamp(approach + strafe * 0.35, -1, 1);
+    }
+    // Fly when the target is above; otherwise let gravity handle it.
+    bot.inputDy = dy < -50 && bot.jetFuel > 2 ? -1 : 0;
+    bot.lastInputReceivedAt = Date.now();
+
+    if (bestDist < 70 && bot.meleeCooldownMs <= 0 && Math.random() < 0.12) {
+      this.triggerAction(bot.id, 'melee', bot.lastActionSeq + 1);
+      return;
+    }
+    if (bestDist < 420 && bot.ammo > 0 && Math.random() < 0.02) {
+      this.triggerAction(bot.id, 'grenade', bot.lastActionSeq + 1);
+      return;
+    }
+    if (bestDist < 620 && bot.fireCooldownMs <= 0 && Math.random() < 0.28) {
+      this.triggerAction(bot.id, 'fire', bot.lastActionSeq + 1);
+    }
   }
 
   /**
@@ -753,7 +823,7 @@ export class JetpackSimulation implements GameSimulation {
       (player.damageBoostMs > 0 ? JETPACK_POWER_UP_RULES.overchargeDamageScale : 1) *
       (this.suddenDeath ? JETPACK_RULES.suddenDeathDamageScale : 1);
 
-    for (const other of this.registry.getAllInternal()) {
+    for (const other of this.registry.getActiveInternal()) {
       if (other.id === player.id) continue;
       if (!other.connected || !other.alive || other.hp <= 0) continue;
       const dx = other.x - player.x;
@@ -860,11 +930,6 @@ export class JetpackSimulation implements GameSimulation {
         continue;
       }
 
-      const prevX = shot.x;
-      const prevY = shot.y;
-      shot.x += shot.vx * dtSeconds;
-      shot.y += shot.vy * dtSeconds;
-
       let spent = false;
       const bounceX = () => {
         shot.vx = -shot.vx;
@@ -875,75 +940,90 @@ export class JetpackSimulation implements GameSimulation {
         shot.bouncesLeft -= 1;
       };
 
-      if (shot.x < minX + shot.radius) {
-        shot.x = minX + shot.radius;
-        if (shot.bouncesLeft > 0) bounceX();
-        else spent = true;
-      } else if (shot.x > maxX - shot.radius) {
-        shot.x = maxX - shot.radius;
-        if (shot.bouncesLeft > 0) bounceX();
-        else spent = true;
-      }
+      // Fast bullets can cross a whole player in a single tick (sniper ~1200 px/s = 20 px per
+      // 60Hz tick, radius 10 px), so move in small sub-steps and test collisions each slice.
+      const totalDist = Math.hypot(shot.vx, shot.vy) * dtSeconds;
+      const maxStep = Math.max(4, shot.radius + PLAYER_RADIUS * 0.75);
+      const subSteps = Math.max(1, Math.min(24, Math.ceil(totalDist / maxStep)));
+      const stepDt = dtSeconds / subSteps;
 
-      if (!spent) {
-        if (shot.y < minY + shot.radius) {
-          shot.y = minY + shot.radius;
-          if (shot.bouncesLeft > 0) bounceY();
+      for (let step = 0; step < subSteps && !spent; step++) {
+        const prevX = shot.x;
+        const prevY = shot.y;
+        shot.x += shot.vx * stepDt;
+        shot.y += shot.vy * stepDt;
+
+        if (shot.x < minX + shot.radius) {
+          shot.x = minX + shot.radius;
+          if (shot.bouncesLeft > 0) bounceX();
           else spent = true;
-        } else if (shot.y > groundY - shot.radius) {
-          shot.y = groundY - shot.radius;
-          if (shot.bouncesLeft > 0) bounceY();
+        } else if (shot.x > maxX - shot.radius) {
+          shot.x = maxX - shot.radius;
+          if (shot.bouncesLeft > 0) bounceX();
           else spent = true;
         }
-      }
 
-      if (!spent) {
-        for (const platform of this.obstacles) {
-          const hitX = shot.x > platform.x - shot.radius && shot.x < platform.x + platform.w + shot.radius;
-          const hitY = shot.y > platform.y - shot.radius && shot.y < platform.y + platform.h + shot.radius;
-          if (!hitX || !hitY) continue;
-          if (shot.bouncesLeft <= 0) {
+        if (!spent) {
+          if (shot.y < minY + shot.radius) {
+            shot.y = minY + shot.radius;
+            if (shot.bouncesLeft > 0) bounceY();
+            else spent = true;
+          } else if (shot.y > groundY - shot.radius) {
+            shot.y = groundY - shot.radius;
+            if (shot.bouncesLeft > 0) bounceY();
+            else spent = true;
+          }
+        }
+
+        if (!spent) {
+          for (const platform of this.obstacles) {
+            const hitX = shot.x > platform.x - shot.radius && shot.x < platform.x + platform.w + shot.radius;
+            const hitY = shot.y > platform.y - shot.radius && shot.y < platform.y + platform.h + shot.radius;
+            if (!hitX || !hitY) continue;
+            if (shot.bouncesLeft <= 0) {
+              spent = true;
+              break;
+            }
+            // Bank off the face the bullet actually came from, so ricochets read
+            // like the wall did the deflecting.
+            const cameFromSide =
+              prevX <= platform.x || prevX >= platform.x + platform.w;
+            const cameFromTop = prevY <= platform.y || prevY >= platform.y + platform.h;
+            if (cameFromTop && !cameFromSide) {
+              shot.y = prevY <= platform.y ? platform.y - shot.radius : platform.y + platform.h + shot.radius;
+              bounceY();
+            } else if (cameFromSide && !cameFromTop) {
+              shot.x = prevX <= platform.x ? platform.x - shot.radius : platform.x + platform.w + shot.radius;
+              bounceX();
+            } else if (cameFromTop) {
+              shot.y = prevY <= platform.y ? platform.y - shot.radius : platform.y + platform.h + shot.radius;
+              bounceY();
+            } else {
+              shot.x = prevX <= platform.x ? platform.x - shot.radius : platform.x + platform.w + shot.radius;
+              bounceX();
+            }
+          }
+        }
+
+        if (!spent) {
+          for (const target of players) {
+            if (target.id === shot.ownerId) continue;
+            if (!target.connected || !target.alive || target.hp <= 0) continue;
+            if (Math.hypot(target.x - shot.x, target.y - shot.y) > PLAYER_RADIUS + shot.radius) {
+              continue;
+            }
             spent = true;
+            combatChanged = true;
+            if (!shot.explosive) {
+              const launchSpeed = shot.speed > 0 ? shot.speed : rules.bulletSpeed;
+              this.applyDamage(target, shot.damage, shot.ownerId, {
+                x: shot.vx / launchSpeed,
+                y: shot.vy / launchSpeed,
+                power: 60 + shot.damage * 2.4,
+              });
+            }
             break;
           }
-          // Bank off the face the bullet actually came from, so ricochets read
-          // like the wall did the deflecting.
-          const cameFromSide =
-            prevX <= platform.x || prevX >= platform.x + platform.w;
-          const cameFromTop = prevY <= platform.y || prevY >= platform.y + platform.h;
-          if (cameFromTop && !cameFromSide) {
-            shot.y = prevY <= platform.y ? platform.y - shot.radius : platform.y + platform.h + shot.radius;
-            bounceY();
-          } else if (cameFromSide && !cameFromTop) {
-            shot.x = prevX <= platform.x ? platform.x - shot.radius : platform.x + platform.w + shot.radius;
-            bounceX();
-          } else if (cameFromTop) {
-            shot.y = prevY <= platform.y ? platform.y - shot.radius : platform.y + platform.h + shot.radius;
-            bounceY();
-          } else {
-            shot.x = prevX <= platform.x ? platform.x - shot.radius : platform.x + platform.w + shot.radius;
-            bounceX();
-          }
-        }
-      }
-
-      if (!spent) {
-        for (const target of players) {
-          if (target.id === shot.ownerId) continue;
-          if (!target.connected || !target.alive || target.hp <= 0) continue;
-          if (Math.hypot(target.x - shot.x, target.y - shot.y) > PLAYER_RADIUS + shot.radius) {
-            continue;
-          }
-          spent = true;
-          combatChanged = true;
-          if (!shot.explosive) {
-            this.applyDamage(target, shot.damage, shot.ownerId, {
-              x: shot.vx / rules.bulletSpeed,
-              y: shot.vy / rules.bulletSpeed,
-              power: 60 + shot.damage * 2.4,
-            });
-          }
-          break;
         }
       }
 
@@ -987,7 +1067,7 @@ export class JetpackSimulation implements GameSimulation {
       ttlMs: EXPLOSION_TTL_MS,
     });
 
-    for (const target of this.registry.getAllInternal()) {
+    for (const target of this.registry.getActiveInternal()) {
       if (!target.connected || !target.alive || target.hp <= 0) continue;
       if (target.invulnMs > 0) continue;
       const dx = target.x - params.x;
@@ -1099,7 +1179,10 @@ export class JetpackSimulation implements GameSimulation {
   }
 
   private respawnInternal(player: InternalPlayer): void {
-    const spawn = this.spawnPointFor(player.slotIndex, this.registry.getMaxPlayers());
+    const spawn = this.spawnPointFor(
+      player.activeSlotIndex ?? player.slotIndex,
+      this.registry.getMaxPlayers()
+    );
     player.x = spawn.x;
     player.y = spawn.y;
     player.vx = 0;
@@ -1133,7 +1216,7 @@ export class JetpackSimulation implements GameSimulation {
     let bestAngle: number | null = null;
     let bestDelta = JETPACK_RULES.aimAssistRadians;
 
-    for (const other of this.registry.getAllInternal()) {
+    for (const other of this.registry.getActiveInternal()) {
       if (other.id === player.id) continue;
       if (!other.connected || !other.alive || other.hp <= 0) continue;
       const dx = other.x - player.x;

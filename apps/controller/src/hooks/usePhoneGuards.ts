@@ -5,13 +5,24 @@ interface ScreenOrientationWithLock {
   unlock?: () => void;
 }
 
+/** Why `enterLockdown()` did or did not take over the screen. */
+export type LockdownResult =
+  | 'fullscreen'
+  | 'already-fullscreen'
+  | 'unsupported'
+  | 'denied';
+
 export interface PhoneGuardsState {
   wakeLockSupported: boolean;
   wakeLockActive: boolean;
   isFullscreen: boolean;
   orientationLocked: boolean;
   isPortrait: boolean;
-  enterLockdown: (orientation?: 'landscape' | 'any') => Promise<void>;
+  /** False on iPhone Safari and on any page inside a frame that blocks fullscreen. */
+  fullscreenSupported: boolean;
+  /** True when opened from the home screen (display-mode or old iOS flag). */
+  isStandalone: boolean;
+  enterLockdown: (orientation?: 'landscape' | 'any') => Promise<LockdownResult>;
   exitLockdown: () => Promise<void>;
   toggleLockdown: (orientation?: 'landscape' | 'any') => Promise<void>;
 }
@@ -74,6 +85,25 @@ export function usePhoneGuards(options: {
     'wakeLock' in navigator &&
     typeof navigator.wakeLock?.request === 'function';
 
+  // iPhone Safari has no Fullscreen API, so borderless play needs the home-screen PWA.
+  const fullscreenSupported =
+    typeof document !== 'undefined' && document.fullscreenEnabled === true;
+
+  const isStandalone = (() => {
+    if (typeof window === 'undefined') return false;
+    const iosStandalone =
+      (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    let displayMode = false;
+    try {
+      displayMode =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(display-mode: standalone)').matches;
+    } catch {
+      displayMode = false;
+    }
+    return iosStandalone || displayMode;
+  })();
+
   const requestWakeLock = useCallback(async () => {
     if (!active || !wakeLockSupported || document.visibilityState !== 'visible') return;
     if (wakeSentinelRef.current && !wakeSentinelRef.current.released) return;
@@ -135,7 +165,14 @@ export function usePhoneGuards(options: {
 
   useEffect(() => {
     if (!active || !onPopStateLeave || typeof window === 'undefined') return;
-    return installHistoryGuard(window.history as unknown as HistoryGuardTarget, onPopStateLeave);
+    return installHistoryGuard(
+      {
+        pushState: (data, unused, url) => window.history.pushState(data, unused, url),
+        addEventListener: (type, listener) => window.addEventListener(type, listener),
+        removeEventListener: (type, listener) => window.removeEventListener(type, listener),
+      },
+      onPopStateLeave
+    );
   }, [active, onPopStateLeave]);
 
   useEffect(() => {
@@ -186,19 +223,30 @@ export function usePhoneGuards(options: {
   }, [active, strictTouchLock]);
 
   const enterLockdown = useCallback(
-    async (orientation: 'landscape' | 'any' = 'landscape') => {
+    async (orientation: 'landscape' | 'any' = 'landscape'): Promise<LockdownResult> => {
       await requestWakeLock();
-      const root = document.documentElement;
-      if (!document.fullscreenElement && typeof root.requestFullscreen === 'function') {
+
+      if (!fullscreenSupported) {
+        // Nothing to request (iPhone Safari, sandboxed frame). The caller shows the PWA tip.
+        return 'unsupported';
+      }
+
+      let result: LockdownResult = 'already-fullscreen';
+      if (!document.fullscreenElement) {
+        const root = document.documentElement;
+        if (typeof root.requestFullscreen !== 'function') return 'unsupported';
         try {
           await root.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
           setIsFullscreen(true);
+          result = 'fullscreen';
         } catch {
           try {
             await root.requestFullscreen();
             setIsFullscreen(true);
+            result = 'fullscreen';
           } catch {
-            // Browser denied fullscreen; continue gracefully
+            // The gesture was rejected or the OS refused; report it instead of failing silently.
+            return 'denied';
           }
         }
       }
@@ -212,8 +260,10 @@ export function usePhoneGuards(options: {
           setOrientationLocked(false);
         }
       }
+
+      return result;
     },
-    [requestWakeLock]
+    [fullscreenSupported, requestWakeLock]
   );
 
   const exitLockdown = useCallback(async () => {
@@ -260,6 +310,8 @@ export function usePhoneGuards(options: {
     isFullscreen,
     orientationLocked,
     isPortrait,
+    fullscreenSupported,
+    isStandalone,
     enterLockdown,
     exitLockdown,
     toggleLockdown,

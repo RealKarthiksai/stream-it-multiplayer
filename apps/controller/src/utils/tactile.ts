@@ -10,6 +10,61 @@ let audioCtx: AudioContext | null = null;
 let audioClickEnabled = true;
 let hapticsEnabled = true;
 let vibrationIntensity: VibrationIntensity = 'medium';
+/** Result of the last `navigator.vibrate` call; false means the OS refused it. */
+let lastVibrateAccepted: boolean | null = null;
+/** True once the audio micro-click carries the feedback instead of the motor. */
+let audioFallbackActive = false;
+
+export interface HapticStatus {
+  vibrateSupported: boolean;
+  lastVibrateAccepted: boolean | null;
+  isIos: boolean;
+  audioFallbackActive: boolean;
+}
+
+function isVibrateSupported(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+}
+
+function detectIos(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent ?? '';
+  if (/iPad|iPhone|iPod/.test(ua)) return true;
+  // iPadOS reports a desktop user agent but keeps multi-touch.
+  return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1;
+}
+
+/**
+ * The single place that touches `navigator.vibrate`. It records whether the browser accepted
+ * the pattern, because `false` means the OS silenced it (iOS, muted vibration, battery saver).
+ * The audio click then takes over as the fallback cue.
+ */
+function vibrate(pattern: number | number[]): boolean {
+  if (!isVibrateSupported()) {
+    lastVibrateAccepted = null;
+    audioFallbackActive = true;
+    return false;
+  }
+  try {
+    const accepted = navigator.vibrate(pattern);
+    lastVibrateAccepted = accepted === true;
+    if (accepted !== true) audioFallbackActive = true;
+    return accepted === true;
+  } catch {
+    lastVibrateAccepted = false;
+    audioFallbackActive = true;
+    return false;
+  }
+}
+
+export function getHapticStatus(): HapticStatus {
+  return {
+    vibrateSupported: isVibrateSupported(),
+    lastVibrateAccepted,
+    isIos: detectIos(),
+    audioFallbackActive,
+  };
+}
 
 const INTENSITY_SCALE: Record<VibrationIntensity, number> = {
   off: 0,
@@ -63,13 +118,7 @@ export function triggerGameHaptic(profile: ControllerProfile, action: string): v
 
 export function setHapticsEnabled(enabled: boolean): void {
   hapticsEnabled = enabled;
-  if (!enabled && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-    try {
-      navigator.vibrate(0);
-    } catch {
-      // Ignore browser vibrate errors
-    }
-  }
+  if (!enabled) vibrate(0);
 }
 
 export function isHapticsEnabled(): boolean {
@@ -77,13 +126,7 @@ export function isHapticsEnabled(): boolean {
 }
 
 export function unlockHaptics(): void {
-  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function' && hapticsEnabled) {
-    try {
-      navigator.vibrate(1);
-    } catch {
-      // Ignore browser vibrate errors
-    }
-  }
+  if (hapticsEnabled) vibrate(1);
   if (typeof window !== 'undefined' && audioClickEnabled) {
     try {
       if (!audioCtx) {
@@ -103,13 +146,7 @@ export function unlockHaptics(): void {
 
 export function triggerHapticPattern(pattern: readonly number[]): void {
   if (!hapticsEnabled || pattern.length === 0) return;
-  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-    try {
-      navigator.vibrate([...pattern]);
-    } catch {
-      // Ignore browser vibrate errors
-    }
-  }
+  vibrate([...pattern]);
   if (typeof document !== 'undefined') {
     ensureIosHapticSwitch();
     const label = document.getElementById(HAPTIC_LABEL_ID);
@@ -212,13 +249,7 @@ export function triggerTactile(strength: HapticStrength = 'light'): void {
   if (hapticsEnabled && vibrationIntensity !== 'off') {
     const base = strength === 'heavy' ? [22, 12, 30] : strength === 'medium' ? [16] : [8];
     const scaled = scalePattern(base);
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function' && scaled.length > 0) {
-      try {
-        navigator.vibrate(scaled);
-      } catch {
-        // Ignore browser vibrate errors
-      }
-    }
+    if (scaled.length > 0) vibrate(scaled);
 
     if (typeof document !== 'undefined') {
       ensureIosHapticSwitch();

@@ -51,6 +51,7 @@ const GAMEPLAY_BUDGETS: ReadonlyMap<ClientEvent, number> = new Map<ClientEvent, 
   ['player:input', 600],
   ['player:action', 150],
   ['player:ping_report', 20],
+  ['player:motion', 600],
   ['rtc:ice', 100],
 ]);
 /** Host events that allocate rooms; a tight cap stops room flooding. */
@@ -65,6 +66,18 @@ const ROOM_EVENTS: ReadonlySet<ClientEvent> = new Set<ClientEvent>([
 const JOIN_BUDGET = { limit: 10, windowMs: 10_000 };
 const LIMITER_KEY = 'socket';
 
+/**
+ * Process-wide budgets: opening more sockets must not buy more capacity, and the costly
+ * events (new rooms, renegotiating WebRTC offers) get a hard server cap.
+ */
+const GLOBAL_LIMITS: ReadonlyMap<ClientEvent | 'room', RateLimiter> = new Map([
+  ['room', new RateLimiter(20, 10_000)],
+  ['player:join', new RateLimiter(40, 10_000)],
+  ['rtc:offer', new RateLimiter(30, 10_000)],
+  ['player:pad_state', new RateLimiter(4_000, 5_000)],
+  ['player:input', new RateLimiter(4_000, 5_000)],
+]);
+
 export interface SocketRateLimits {
   /** False (and a recorded protocol drop) when the socket is over budget for this event. */
   allow(event: ClientEvent, now?: number): boolean;
@@ -77,14 +90,23 @@ export function createSocketRateLimits(socket: object): SocketRateLimits {
     perEvent.set(event, new RateLimiter(budget, GAMEPLAY_WINDOW_MS));
   }
   perEvent.set('player:join', new RateLimiter(JOIN_BUDGET.limit, JOIN_BUDGET.windowMs));
+  // An offer costs a peer connection and a renegotiation, so it gets its own tight budget.
+  perEvent.set('rtc:offer', new RateLimiter(10, 5_000));
   const rooms = new RateLimiter(5, 10_000);
   const other = new RateLimiter(20, 1_000);
   return {
     allow(event, now = Date.now()) {
       const limiter = perEvent.get(event) ?? (ROOM_EVENTS.has(event) ? rooms : other);
-      if (limiter.check(LIMITER_KEY, now).allowed) return true;
-      recordDrop(socket);
-      return false;
+      if (!limiter.check(LIMITER_KEY, now).allowed) {
+        recordDrop(socket);
+        return false;
+      }
+      const global = GLOBAL_LIMITS.get(ROOM_EVENTS.has(event) ? 'room' : event);
+      if (global && !global.check('process', now).allowed) {
+        recordDrop(socket);
+        return false;
+      }
+      return true;
     },
   };
 }

@@ -186,7 +186,18 @@ export function HostHeader({
             <button
               type="button"
               className="pa-btn pa-btn-glass"
-              onClick={() => createNewRoom(room?.selectedHostIp ?? undefined, room?.gameId, true)}
+              onClick={() => {
+                const hasPlayers = seatedCount > 0 || phase !== 'lobby';
+                if (
+                  hasPlayers &&
+                  typeof window !== 'undefined' &&
+                  typeof window.confirm === 'function' &&
+                  !window.confirm('Start a new room? The current room code and connected phones will be replaced.')
+                ) {
+                  return;
+                }
+                createNewRoom(room?.selectedHostIp ?? undefined, room?.gameId, true);
+              }}
               data-testid="create-room-btn"
             >
               NEW

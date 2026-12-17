@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
+import { triggerTactile, type HapticStrength, type VibrationIntensity } from '../utils/tactile.js';
 
 interface CombatStickProps {
   accentColor: string;
@@ -7,11 +8,17 @@ interface CombatStickProps {
   onAimChange: (x: number, y: number) => void;
   onFireStart: () => void;
   onFireStop: () => void;
+  stickMode?: 'fixed' | 'floating';
+  deadzone?: number;
+  sensitivity?: number;
+  /** Player's vibration level; 'off' skips the press buzz entirely. */
+  vibration?: VibrationIntensity;
 }
 
 const MAX_TRAVEL_PX = 58;
 const DEADZONE = 0.1;
 const EDGE_PAD = 84;
+const FIXED_ANCHOR_FROM_BOTTOM = 202;
 
 /**
  * Bottom-right combat stick, matching how mobile shooters bind the right thumb:
@@ -24,7 +31,15 @@ export function CombatStick({
   onAimChange,
   onFireStart,
   onFireStop,
+  stickMode = 'fixed',
+  deadzone = DEADZONE,
+  sensitivity = 1,
+  vibration = 'medium',
 }: CombatStickProps) {
+  const effectiveDeadzone = Math.min(0.4, Math.max(0.01, deadzone));
+  const maxTravel = MAX_TRAVEL_PX / Math.max(0.5, Math.min(2, sensitivity));
+  const pressStrength: HapticStrength | null =
+    vibration === 'off' ? null : vibration === 'light' ? 'light' : vibration === 'strong' ? 'heavy' : 'medium';
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
   const originRef = useRef({ x: 0, y: 0 });
@@ -50,17 +65,17 @@ export function CombatStick({
       const rawY = clientY - originRef.current.y;
       const distance = Math.hypot(rawX, rawY);
       const angle = Math.atan2(rawY, rawX);
-      const clamped = Math.min(distance, MAX_TRAVEL_PX);
+      const clamped = Math.min(distance, maxTravel);
 
       setKnob({ x: Math.cos(angle) * clamped, y: Math.sin(angle) * clamped });
 
-      if (distance < 1 || clamped / MAX_TRAVEL_PX < DEADZONE) return;
+      if (distance < 1 || clamped / maxTravel < effectiveDeadzone) return;
 
       aimRef.current = { x: Math.cos(angle), y: Math.sin(angle) };
       setLockedDeg(Math.round((angle * 180) / Math.PI));
       onAimChange(aimRef.current.x, aimRef.current.y);
     },
-    [onAimChange]
+    [effectiveDeadzone, maxTravel, onAimChange]
   );
 
   useEffect(() => {
@@ -90,8 +105,14 @@ export function CombatStick({
     const zone = zoneRef.current;
     if (!zone) return;
     const rect = zone.getBoundingClientRect();
-    const x = Math.min(Math.max(e.clientX - rect.left, EDGE_PAD), rect.width - EDGE_PAD);
-    const y = Math.min(Math.max(e.clientY - rect.top, EDGE_PAD), rect.height - EDGE_PAD);
+    const x =
+      stickMode === 'fixed'
+        ? rect.width / 2
+        : Math.min(Math.max(e.clientX - rect.left, EDGE_PAD), Math.max(EDGE_PAD, rect.width - EDGE_PAD));
+    const y =
+      stickMode === 'fixed'
+        ? Math.max(0, rect.height - FIXED_ANCHOR_FROM_BOTTOM)
+        : Math.min(Math.max(e.clientY - rect.top, EDGE_PAD), Math.max(EDGE_PAD, rect.height - EDGE_PAD));
 
     originRef.current = { x: rect.left + x, y: rect.top + y };
     setOrigin({ x, y });
@@ -103,6 +124,7 @@ export function CombatStick({
     } catch {
       // Pointer capture is optional on older mobile browsers
     }
+    if (pressStrength) triggerTactile(pressStrength);
     onFireStart();
     update(e.clientX, e.clientY);
   };
@@ -139,9 +161,25 @@ export function CombatStick({
       onContextMenu={(e) => e.preventDefault()}
       data-testid="aim-pad"
     >
-      {!origin && (
+      {!origin && stickMode === 'floating' && (
         <div className="sx-rest sx-rest-aim" aria-hidden="true">
           <span className="sx-rest-dot" style={{ backgroundColor: accentColor }} />
+        </div>
+      )}
+      {!origin && stickMode === 'fixed' && (
+        <div
+          className="sx-base sx-base-aim sx-base-anchored"
+          data-testid="fixed-aim-base"
+          aria-hidden="true"
+          style={{
+            left: '50%',
+            top: `max(0px, calc(100% - ${FIXED_ANCHOR_FROM_BOTTOM}px))`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <span className="sx-knob-dot" style={{ backgroundColor: accentColor, opacity: 0.55 }} />
         </div>
       )}
       {origin && (

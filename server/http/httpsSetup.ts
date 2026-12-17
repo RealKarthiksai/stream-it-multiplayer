@@ -28,7 +28,8 @@ export interface HttpsSetup {
   port: number | null;
   readonly certBundle: TlsCertBundle | null;
   readonly certError: string | null;
-  ensureSanForIps: (ips: readonly string[]) => void;
+  /** Queued in the background: cert work runs in child processes, never on the event loop. */
+  ensureSanForIps: (ips: readonly string[]) => Promise<void>;
 }
 
 export async function startHttps(options: HttpsSetupOptions): Promise<HttpsSetup> {
@@ -39,25 +40,32 @@ export async function startHttps(options: HttpsSetupOptions): Promise<HttpsSetup
   let certBundle: TlsCertBundle | null = null;
   let certError: string | null = null;
 
-  const ensureSanForIps = (ips: readonly string[]): void => {
-    if (!certManager || !httpsServer) return;
-    try {
-      const next = certManager.ensureCerts(ips);
-      certBundle = next.bundle;
-      if (next.updated) {
-        httpsServer.setSecureContext({
-          key: certBundle.serverKeyPem,
-          cert: certBundle.chainPem,
-        });
-        logger.log('TLS_CERT_UPDATED', 'Updated local TLS SAN certificate for LAN IPs', {
-          sanIps: certBundle.sanIps,
-          fingerprint256: certBundle.caFingerprint256,
-        });
+  /** One cert run at a time: two IP changes must not race on the same key files. */
+  let sanUpdateChain: Promise<void> = Promise.resolve();
+  const ensureSanForIps = (ips: readonly string[]): Promise<void> => {
+    if (!certManager) return Promise.resolve();
+    const manager = certManager;
+    sanUpdateChain = sanUpdateChain.then(async () => {
+      if (!httpsServer) return;
+      try {
+        const next = await manager.ensureCerts(ips);
+        certBundle = next.bundle;
+        if (next.updated) {
+          httpsServer.setSecureContext({
+            key: certBundle.serverKeyPem,
+            cert: certBundle.chainPem,
+          });
+          logger.log('TLS_CERT_UPDATED', 'Updated local TLS SAN certificate for LAN IPs', {
+            sanIps: certBundle.sanIps,
+            fingerprint256: certBundle.caFingerprint256,
+          });
+        }
+      } catch (err) {
+        certError = err instanceof Error ? err.message : String(err);
+        logger.log('TLS_CERT_WARN', `Failed updating LAN SAN cert: ${certError}`);
       }
-    } catch (err) {
-      certError = err instanceof Error ? err.message : String(err);
-      logger.log('TLS_CERT_WARN', `Failed updating LAN SAN cert: ${certError}`);
-    }
+    });
+    return sanUpdateChain;
   };
 
   if (options.enabled) {
@@ -72,7 +80,7 @@ export async function startHttps(options: HttpsSetupOptions): Promise<HttpsSetup
         undefined,
         (code, message) => logger.log(code, message)
       );
-      const initialCerts = certManager.ensureCerts(initialIps);
+      const initialCerts = await certManager.ensureCerts(initialIps);
       certBundle = initialCerts.bundle;
 
       httpsServer = https.createServer(

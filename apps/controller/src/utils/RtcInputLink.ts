@@ -82,6 +82,20 @@ export class RtcInputLink {
     }
   }
 
+  /**
+   * Restarts the negotiation soon without growing the backoff. The server uses this
+   * when an offer raced the join handshake: retrying at once is cheap and correct.
+   */
+  retrySoon(delayMs = 300): void {
+    if (!this.pc) return;
+    this.clearTimer();
+    this.setTimer(() => {
+      if (!this.pc) return;
+      this.stop();
+      this.start();
+    }, delayMs);
+  }
+
   stop(): void {
     this.clearTimer();
     const { pc, dc } = this;

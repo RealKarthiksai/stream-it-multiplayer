@@ -12,7 +12,7 @@ export function FloatingStick({
   mirrored: boolean;
 }) {
   const style: CSSProperties = {
-    '--ghost-x': mirrored ? '70%' : '18.75%',
+    '--ghost-x': mirrored ? '81.25%' : '18.75%',
   } as CSSProperties;
   return (
     <div className="movement-zone" style={style}>

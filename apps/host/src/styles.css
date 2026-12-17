@@ -2096,7 +2096,6 @@ button, input, select { font-family: var(--pocket-font-ui); }
     var(--pocket-shell);
 }
 .pa-mesh-dots, .vp-shader-bg { display: none !important; }
-.vp-border-beam { display: none !important; }
 .vp-tilted-card { transition: transform var(--pocket-motion-normal) var(--pocket-ease); }
 .pa-topbar {
   border: 1px solid var(--pocket-line);
@@ -2271,4 +2270,841 @@ button, input, select { font-family: var(--pocket-font-ui); }
 .lg-ko {
   background: #ff3b6b;
   border-radius: 50%;
+}
+
+
+/* ============================================================================
+   SWORD DUEL — HOST MOTION TELEMETRY (STAGE 1)
+   ============================================================================ */
+.host-motion-telemetry {
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: radial-gradient(circle at top, #182234 0%, #0d131f 75%);
+  color: #eef4ff;
+  border-radius: 16px;
+  box-sizing: border-box;
+}
+
+.host-motion-telemetry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.host-motion-telemetry-title {
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #f2c94c;
+  font-size: 16px;
+}
+
+.host-motion-telemetry-sub,
+.host-motion-telemetry-ping {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: #b7c8e6;
+}
+
+.host-motion-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.host-motion-player {
+  padding: 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.host-motion-player.live {
+  border-color: rgba(60, 229, 130, 0.55);
+}
+
+.host-motion-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.host-motion-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.host-motion-name {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.host-motion-status {
+  margin-left: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #d6e4ff;
+}
+
+.host-motion-label {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #8fa6cc;
+}
+
+.host-motion-value,
+.host-motion-mono {
+  font-family: var(--font-mono, monospace);
+  color: #f4f8ff;
+  font-size: 13px;
+}
+
+.host-motion-gesture-value {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.08);
+  color: #dce7fa;
+}
+
+.host-motion-gesture-value.hit {
+  background: #f2c94c;
+  color: #14171f;
+}
+
+.host-motion-empty,
+.host-motion-empty-global {
+  color: #a9bddf;
+  font-size: 13px;
+}
+
+/* ============================================================================
+   SWORD DUEL — VIRTUAL SWORD CANVAS (STAGE 2)
+   ============================================================================ */
+.sword-duel-stage {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  background: #0a1120;
+}
+
+.sword-duel-viewport {
+  position: relative;
+  flex: 1 0 440px;
+  min-height: 440px;
+  width: 100%;
+  overflow: hidden;
+}
+
+.sword-duel-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 440px;
+  background: radial-gradient(circle at 50% 35%, #14233b 0%, #0a1120 70%);
+}
+
+.sword-duel-canvas-host {
+  position: absolute;
+  inset: 0;
+}
+
+.sword-duel-webgl-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  color: #ffb4a2;
+  font-size: 14px;
+}
+
+.sword-duel-hud {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: min(360px, calc(100% - 28px));
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: 12px;
+  background: rgba(8, 15, 28, 0.78);
+  border: 1px solid rgba(125, 211, 252, 0.25);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  color: #eef4ff;
+  pointer-events: auto;
+}
+
+.sword-duel-hud-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sword-duel-hud-title {
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: #f2c94c;
+}
+
+.sword-duel-source {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #b7c8e6;
+}
+
+.sword-duel-source.motion {
+  background: rgba(60, 229, 130, 0.2);
+  color: #86efac;
+}
+
+.sword-duel-toggle {
+  margin-left: auto;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(125, 211, 252, 0.4);
+  background: rgba(34, 211, 238, 0.12);
+  color: #cffafe;
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.sword-duel-toggle:hover {
+  background: rgba(34, 211, 238, 0.25);
+}
+
+.sword-duel-players {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sword-duel-player-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: #dbe7fa;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sword-duel-player-chip.active {
+  border-color: var(--chip-color, #22d3ee);
+  background: rgba(34, 211, 238, 0.16);
+  color: #ffffff;
+}
+
+.sword-duel-player-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.sword-duel-hud-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+}
+
+.sword-duel-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sword-duel-stat > span {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: #8fa6cc;
+}
+
+.sword-duel-stat > strong {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: #f4f8ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sword-duel-gesture.active {
+  color: #f2c94c;
+}
+
+.sword-duel-hud-help {
+  font-size: 10px;
+  color: #9fb4d6;
+  line-height: 1.35;
+}
+
+.sword-duel-telemetry {
+  flex: 0 0 auto;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.sword-duel-telemetry .host-motion-telemetry {
+  height: auto;
+  min-height: 0;
+  border-radius: 0;
+}
+
+/* --- Sword Duel Stage 3 combat HUD --- */
+.sword-duel-physics {
+  font-family: var(--font-mono, monospace);
+  font-size: 9px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.16);
+  color: #fde68a;
+}
+
+.sword-duel-physics.ready {
+  background: rgba(60, 229, 130, 0.18);
+  color: #86efac;
+}
+
+.sword-duel-physics.error {
+  background: rgba(248, 113, 113, 0.22);
+  color: #fecaca;
+}
+
+.sword-duel-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sword-duel-bar-row {
+  display: grid;
+  grid-template-columns: 70px 1fr 32px;
+  align-items: center;
+  gap: 7px;
+}
+
+.sword-duel-bar-label {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: #9fb4d6;
+}
+
+.sword-duel-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.sword-duel-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 90ms linear;
+}
+
+.sword-duel-bar-fill.hp.player {
+  background: linear-gradient(90deg, #22c55e, #86efac);
+}
+
+.sword-duel-bar-fill.hp.opponent {
+  background: linear-gradient(90deg, #ef4444, #fca5a5);
+}
+
+.sword-duel-bar-fill.stamina {
+  background: linear-gradient(90deg, #eab308, #fde68a);
+}
+
+.sword-duel-bar-fill.stamina.rival {
+  opacity: 0.65;
+}
+
+.sword-duel-bar-value {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  color: #f4f8ff;
+  text-align: right;
+}
+
+.sword-duel-weapons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sword-duel-weapon-name {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  font-weight: 700;
+  color: #f2c94c;
+}
+
+.sword-duel-floor-count {
+  font-family: var(--font-mono, monospace);
+  font-size: 9px;
+  color: #9fb4d6;
+  margin-right: auto;
+}
+
+.sword-duel-weapons .sword-duel-toggle {
+  margin-left: 0;
+}
+
+.sword-duel-impact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(125, 211, 252, 0.18);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  color: #dbe7fa;
+}
+
+.sword-duel-impact > strong {
+  color: #e8fbff;
+}
+
+.sword-duel-impact > span {
+  color: #9fb4d6;
+  font-size: 9px;
+}
+
+.sword-duel-impact.heavy {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(248, 113, 113, 0.14);
+}
+
+.sword-duel-impact.light {
+  border-color: rgba(250, 204, 21, 0.45);
+}
+
+.sword-duel-floater {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(8, 15, 28, 0.82);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  color: #fef3c7;
+  font-family: var(--font-mono, monospace);
+  white-space: nowrap;
+  animation: sword-floater-rise 1.15s ease-out forwards;
+  z-index: 4;
+}
+
+.sword-duel-floater strong {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.sword-duel-floater span {
+  font-size: 9px;
+  color: #cbd5e1;
+}
+
+.sword-duel-floater.handle {
+  border-color: rgba(148, 163, 184, 0.55);
+  color: #e2e8f0;
+}
+
+.sword-duel-floater.blade {
+  border-color: rgba(248, 113, 113, 0.7);
+  box-shadow: 0 0 18px rgba(248, 113, 113, 0.35);
+}
+
+@keyframes sword-floater-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -70%) scale(0.85);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -190%) scale(1);
+  }
+}
+
+.sword-duel-winner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 14px 26px;
+  border-radius: 14px;
+  background: rgba(8, 15, 28, 0.86);
+  border: 2px solid #f2c94c;
+  color: #fef3c7;
+  font-family: var(--font-mono, monospace);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.sword-duel-winner.opponent {
+  border-color: #f87171;
+  color: #fecaca;
+}
+
+.sword-duel-wrap,
+.sword-duel-hud {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* --- Sword Duel Stage 4: guard, parry, clash + AI HUD --- */
+.sword-duel-ai {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sword-duel-ai-label {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: #9fb4d6;
+  margin-right: auto;
+}
+
+.sword-duel-ai-btn {
+  font-family: var(--font-mono, monospace);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.sword-duel-ai-btn:hover {
+  border-color: rgba(125, 211, 252, 0.55);
+  color: #f8fafc;
+}
+
+.sword-duel-ai-btn.active {
+  background: rgba(34, 211, 238, 0.2);
+  border-color: rgba(34, 211, 238, 0.8);
+  color: #e8fbff;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.25);
+}
+
+.sword-duel-bar-fill.posture.rival {
+  background: linear-gradient(90deg, #8b5cf6, #c4b5fd);
+}
+
+.sword-duel-callout {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  padding: 6px 18px;
+  border-radius: 10px;
+  background: rgba(8, 15, 28, 0.78);
+  border: 2px solid rgba(250, 204, 21, 0.75);
+  color: #fef3c7;
+  font-family: var(--font-mono, monospace);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-shadow: 0 0 14px rgba(250, 204, 21, 0.45);
+  z-index: 5;
+  animation: sword-callout-pop 0.22s ease-out;
+}
+
+.sword-duel-callout.parried {
+  border-color: #fde68a;
+  color: #fffbeb;
+  text-shadow: 0 0 18px rgba(253, 230, 138, 0.8);
+}
+
+.sword-duel-callout.blocked {
+  border-color: #7dd3fc;
+  color: #e0f2fe;
+  text-shadow: 0 0 14px rgba(125, 211, 252, 0.6);
+}
+
+.sword-duel-callout.clash {
+  border-color: #38bdf8;
+  color: #f0f9ff;
+  text-shadow: 0 0 18px rgba(56, 189, 248, 0.8);
+}
+
+.sword-duel-callout.staggered {
+  border-color: #f87171;
+  color: #fee2e2;
+  text-shadow: 0 0 16px rgba(248, 113, 113, 0.7);
+}
+
+@keyframes sword-callout-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.8);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+}
+
+/* --- Sword Duel Stage 5: arena, animation, audio, tutorial + outcome --- */
+.sword-duel-mute,
+.sword-duel-replay {
+  margin-left: 0;
+}
+
+.sword-duel-tutorial {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: min(300px, calc(100% - 28px));
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 12px;
+  background: rgba(8, 15, 28, 0.82);
+  border: 1px solid rgba(242, 201, 76, 0.42);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  color: #eef4ff;
+  font-family: var(--font-mono, monospace);
+  z-index: 4;
+  pointer-events: auto;
+}
+
+.sword-duel-tutorial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sword-duel-tutorial-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #f2c94c;
+}
+
+.sword-duel-tutorial-skip {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-family: var(--font-mono, monospace);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.sword-duel-tutorial-skip:hover {
+  border-color: rgba(242, 201, 76, 0.6);
+  color: #fef3c7;
+}
+
+.sword-duel-tutorial-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sword-duel-tutorial-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  color: #8fa6cc;
+}
+
+.sword-duel-tutorial-step.active {
+  color: #fef3c7;
+  font-weight: 700;
+}
+
+.sword-duel-tutorial-step.done {
+  color: #86efac;
+}
+
+.sword-duel-tutorial-mark {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  font-size: 9px;
+}
+
+.sword-duel-tutorial-step.active .sword-duel-tutorial-mark {
+  border-color: #f2c94c;
+  background: rgba(242, 201, 76, 0.2);
+  color: #fef3c7;
+}
+
+.sword-duel-tutorial-step.done .sword-duel-tutorial-mark {
+  border-color: #22c55e;
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+}
+
+.sword-duel-tutorial-hint {
+  font-size: 9px;
+  line-height: 1.4;
+  color: #9fb4d6;
+}
+
+.sword-duel-outcome {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(420px, calc(100% - 32px));
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  border-radius: 16px;
+  background: rgba(6, 12, 24, 0.92);
+  border: 2px solid #f2c94c;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65), 0 0 34px rgba(242, 201, 76, 0.18);
+  backdrop-filter: blur(10px);
+  font-family: var(--font-mono, monospace);
+  color: #fef3c7;
+  z-index: 7;
+  pointer-events: auto;
+  text-align: center;
+}
+
+.sword-duel-outcome.opponent {
+  border-color: #f87171;
+  color: #fecaca;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65), 0 0 34px rgba(248, 113, 113, 0.18);
+}
+
+.sword-duel-outcome-kicker {
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: #9fb4d6;
+}
+
+.sword-duel-outcome-title {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 18px rgba(242, 201, 76, 0.35);
+}
+
+.sword-duel-outcome.opponent .sword-duel-outcome-title {
+  text-shadow: 0 0 18px rgba(248, 113, 113, 0.35);
+}
+
+.sword-duel-outcome-stats {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.sword-duel-outcome-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 6px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sword-duel-outcome-stat > span {
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: #9fb4d6;
+}
+
+.sword-duel-outcome-stat > strong {
+  font-size: 14px;
+  color: #f4f8ff;
+}
+
+.sword-duel-outcome-rematch {
+  padding: 9px 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 201, 76, 0.85);
+  background: rgba(242, 201, 76, 0.18);
+  color: #fef3c7;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+.sword-duel-outcome-rematch:hover {
+  background: rgba(242, 201, 76, 0.32);
+}
+
+.sword-duel-outcome-ai {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sword-duel-outcome-ai .sword-duel-ai-label {
+  margin-right: 0;
 }

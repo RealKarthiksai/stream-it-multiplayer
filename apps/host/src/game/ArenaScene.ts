@@ -78,13 +78,22 @@ interface WeaponCrateVisual {
 
 interface ProjectileVisual {
   container: Phaser.GameObjects.Container;
+  halo: Phaser.GameObjects.Arc;
   core: Phaser.GameObjects.Arc;
+  tracer: Phaser.GameObjects.Rectangle | null;
   kind: 'bullet' | 'grenade';
+  radius: number;
   targetX: number;
   targetY: number;
   vx: number;
   vy: number;
 }
+
+/** A snapshot older than this arrived after a stall (tab hidden, long GC). */
+const STALE_SNAPSHOT_MS = 500;
+const MAX_POOLED_SPARKS = 96;
+const MAX_POOLED_TEXTS = 16;
+const MAX_POOLED_PROJECTILES = 64;
 
 function hexToColorNumber(hex: string): number {
   return Number.parseInt(hex.replace('#', ''), 16);
@@ -142,6 +151,21 @@ export class ArenaScene extends Phaser.Scene {
   private readonly powerUpVisuals = new Map<string, PowerUpVisual>();
   private readonly tauntIds = new Set<string>();
   private drawnSuddenDeath = false;
+  private lastSnapshotTick: number | null = null;
+
+  // Reused each snapshot instead of allocating a fresh Set per frame.
+  private readonly activePlayerIds = new Set<string>();
+  private readonly activeProjectileIds = new Set<string>();
+  private readonly activePowerUpIds = new Set<string>();
+  private readonly activeCrateIds = new Set<string>();
+
+  // Object pools: trails, hit sparks and floating labels recycle instead of churning.
+  private readonly sparkPool: Phaser.GameObjects.Rectangle[] = [];
+  private readonly textPool: Phaser.GameObjects.Text[] = [];
+  private readonly projectilePool: Record<'bullet' | 'grenade', ProjectileVisual[]> = {
+    bullet: [],
+    grenade: [],
+  };
 
   constructor() {
     super('ArenaScene');
@@ -154,22 +178,29 @@ export class ArenaScene extends Phaser.Scene {
     this.drawArenaBackdrop();
     this.sceneCreated = true;
 
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.sceneCreated = false;
-      this.visuals.clear();
-      this.projectileVisuals.clear();
-      this.powerUpVisuals.clear();
-    });
-    this.events.once(Phaser.Scenes.Events.DESTROY, () => {
-      this.sceneCreated = false;
-      this.visuals.clear();
-      this.projectileVisuals.clear();
-      this.powerUpVisuals.clear();
-    });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.resetSceneState());
+    this.events.once(Phaser.Scenes.Events.DESTROY, () => this.resetSceneState());
 
     if (this.latestSnapshot) {
       this.applySnapshot(this.latestSnapshot);
     }
+  }
+
+  /** Drops every tracked id, visual and pooled object, so a new scene starts clean. */
+  private resetSceneState(): void {
+    this.sceneCreated = false;
+    this.visuals.clear();
+    this.projectileVisuals.clear();
+    this.powerUpVisuals.clear();
+    this.weaponCrateVisuals.clear();
+    this.shockwaveIds.clear();
+    this.tauntIds.clear();
+    this.doodleProps.length = 0;
+    this.sparkPool.length = 0;
+    this.textPool.length = 0;
+    this.projectilePool.bullet.length = 0;
+    this.projectilePool.grenade.length = 0;
+    this.lastSnapshotTick = null;
   }
 
   private drawArenaBackdrop(): void {
@@ -223,7 +254,7 @@ export class ArenaScene extends Phaser.Scene {
     // Stamped corner LCD telemetry badge
     this.arenaStampText = this.add
       .text(ARENA_PADDING + 14, ARENA_PADDING + 10, 'PULSEBIT // 1200x720', {
-        fontFamily: '"IBM Plex Mono", monospace',
+        fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         fontSize: '11px',
         fontStyle: 'bold',
         color: '#FFFFFF',
@@ -314,10 +345,16 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private redrawRing(ringInset: number, suddenDeath: boolean): void {
-    if (!this.ringGraphics || (this.drawnRingInset === ringInset && this.drawnSuddenDeath === suddenDeath)) {
+    // Quantised to 2 px: a ring that shrinks every tick does not repaint every frame.
+    const quantizedInset = Math.round(ringInset / 2) * 2;
+    if (
+      !this.ringGraphics ||
+      (this.drawnRingInset === quantizedInset && this.drawnSuddenDeath === suddenDeath)
+    ) {
       return;
     }
-    this.drawnRingInset = ringInset;
+    this.drawnRingInset = quantizedInset;
+    ringInset = quantizedInset;
     this.drawnSuddenDeath = suddenDeath;
     const g = this.ringGraphics;
     g.clear();
@@ -344,11 +381,33 @@ export class ArenaScene extends Phaser.Scene {
     g.strokeRect(safeX, safeY, safeW, safeH);
   }
 
+  private acquireSpark(): Phaser.GameObjects.Rectangle {
+    const spark =
+      this.sparkPool.pop() ??
+      this.add.rectangle(0, 0, 7, 7, 0xffffff, 1).setDepth(15);
+    spark.setVisible(true);
+    spark.setAlpha(1);
+    spark.setScale(1);
+    spark.setAngle(0);
+    return spark;
+  }
+
+  private releaseSpark(spark: Phaser.GameObjects.Rectangle): void {
+    this.tweens.killTweensOf(spark);
+    spark.setVisible(false);
+    if (this.sparkPool.length < MAX_POOLED_SPARKS) this.sparkPool.push(spark);
+    else spark.destroy();
+  }
+
   private spawnBurst(x: number, y: number, colorNum: number, count = 8): void {
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
       const dist = 24 + Math.random() * 28;
-      const spark = this.add.rectangle(x, y, 7, 7, colorNum, 1).setDepth(15);
+      const spark = this.acquireSpark();
+      spark.setPosition(x, y);
+      spark.setFillStyle(colorNum, 1);
+      spark.setAlpha(1);
+      spark.setScale(1);
       this.tweens.add({
         targets: spark,
         x: x + Math.cos(angle) * dist,
@@ -357,14 +416,41 @@ export class ArenaScene extends Phaser.Scene {
         scale: 0.2,
         angle: 90,
         duration: 280,
-        onComplete: () => spark.destroy(),
+        onComplete: () => this.releaseSpark(spark),
       });
     }
   }
 
+  /** Trail stamps reuse the spark pool: no Rectangle and no Tween allocation per stamp. */
+  private spawnTrail(x: number, y: number, colorNum: number): void {
+    const stamp = this.acquireSpark();
+    stamp.setPosition(x, y);
+    stamp.setSize(10, 10);
+    stamp.setFillStyle(colorNum, 0.75);
+    this.tweens.add({
+      targets: stamp,
+      alpha: 0,
+      scale: 0.25,
+      angle: 45,
+      duration: 240,
+      onComplete: () => {
+        stamp.setSize(7, 7);
+        this.releaseSpark(stamp);
+      },
+    });
+  }
+
   applySnapshot(snapshot: GameSnapshot): void {
+    const now = performance.now();
+    // Snapshots queued while the tab was hidden must not burst sound, shake and particles.
+    const silent = this.lastSnapshotTime > 0 && now - this.lastSnapshotTime > STALE_SNAPSHOT_MS;
+    // A lower tick means a rematch: reset the per-player diff trackers.
+    if (this.lastSnapshotTick !== null && snapshot.tick < this.lastSnapshotTick) {
+      this.resetMatchTrackers();
+    }
+    this.lastSnapshotTick = snapshot.tick;
     this.latestSnapshot = snapshot;
-    this.lastSnapshotTime = performance.now();
+    this.lastSnapshotTime = now;
     if (!this.sceneCreated || !this.scene?.isActive()) return;
     this.redrawSpawnPads(snapshot.arena.maxPlayers);
     this.redrawObstacles(snapshot.gameId, snapshot.obstacles);
@@ -373,16 +459,31 @@ export class ArenaScene extends Phaser.Scene {
     if (this.arenaStampText && this.arenaStampText.text !== snapshot.arenaLabel) {
       this.arenaStampText.setText(snapshot.arenaLabel);
     }
-    this.syncVisuals(snapshot);
+    this.syncVisuals(snapshot, silent);
     this.syncProjectiles(snapshot);
     this.syncWeaponCrates(snapshot);
-    this.syncShockwaves(snapshot);
+    this.syncShockwaves(snapshot, silent);
     this.syncPowerUps(snapshot);
     this.syncTaunts(snapshot);
   }
 
-  private syncVisuals(snapshot: GameSnapshot): void {
-    const activeIds = new Set<string>();
+  private resetMatchTrackers(): void {
+    for (const visual of this.visuals.values()) {
+      visual.lastHp = -1;
+      visual.lastScore = 0;
+      visual.lastShieldCharges = 0;
+      visual.lastShieldHp = 0;
+      visual.lastRapidMs = 0;
+      visual.lastDamageBoostMs = 0;
+      visual.lastFireCooldown = 0;
+    }
+    this.shockwaveIds.clear();
+    this.tauntIds.clear();
+  }
+
+  private syncVisuals(snapshot: GameSnapshot, silent = false): void {
+    const activeIds = this.activePlayerIds;
+    activeIds.clear();
     const isJetpack = snapshot.gameId === 'jetpack-rumble';
 
     for (const player of snapshot.players) {
@@ -394,7 +495,9 @@ export class ArenaScene extends Phaser.Scene {
       }
 
       const damageTaken = Math.max(0, visual.lastHp - player.hp);
-      if (visual.alive && !player.alive) {
+      if (silent) {
+        // Still record the state, but skip the effects of a snapshot we only just caught up on.
+      } else if (visual.alive && !player.alive) {
         hostSfx.knockout();
         this.spawnBurst(visual.container.x, visual.container.y, visual.colorNum, 12);
         this.floatText(
@@ -427,16 +530,18 @@ export class ArenaScene extends Phaser.Scene {
         if (player.weapon && player.weapon !== visual.weapon) {
           visual.weapon = player.weapon;
           this.drawDoodleGun(visual.gun, player.weapon);
-          hostSfx.pickup();
-          this.floatText(
-            visual.container.x,
-            visual.container.y - (PLAYER_RADIUS + 96),
-            `${JETPACK_WEAPONS[player.weapon]?.short ?? 'AR'} ONLINE`,
-            JETPACK_WEAPONS[player.weapon]?.colorHex ?? '#FFE14D'
-          );
+          if (!silent) {
+            hostSfx.pickup();
+            this.floatText(
+              visual.container.x,
+              visual.container.y - (PLAYER_RADIUS + 96),
+              `${JETPACK_WEAPONS[player.weapon]?.short ?? 'AR'} ONLINE`,
+              JETPACK_WEAPONS[player.weapon]?.colorHex ?? '#FFE14D'
+            );
+          }
         }
         const cooldown = player.fireCooldownMs ?? 0;
-        if (cooldown > visual.lastFireCooldown + 40) {
+        if (!silent && cooldown > visual.lastFireCooldown + 40) {
           visual.muzzle.setAlpha(1).setVisible(true);
           this.tweens.add({ targets: visual.muzzle, alpha: 0, duration: 90 });
           hostSfx.shot(player.weapon ?? 'assault');
@@ -445,7 +550,7 @@ export class ArenaScene extends Phaser.Scene {
       }
 
       const scoreDelta = player.score - visual.lastScore;
-      if (scoreDelta >= 2) {
+      if (!silent && scoreDelta >= 2) {
         this.floatText(
           visual.container.x,
           visual.container.y - (PLAYER_RADIUS + 44),
@@ -455,7 +560,7 @@ export class ArenaScene extends Phaser.Scene {
       }
       visual.lastScore = player.score;
 
-      if (visual.lastShieldCharges > (player.shieldCharges ?? 0) && player.alive) {
+      if (!silent && visual.lastShieldCharges > (player.shieldCharges ?? 0) && player.alive) {
         this.spawnBurst(visual.container.x, visual.container.y, 0x00c8f8, 7);
         this.floatText(
           visual.container.x,
@@ -468,7 +573,7 @@ export class ArenaScene extends Phaser.Scene {
 
       // Pickup buffs: absorb bar flaring, rapid / overcharge kick-in flashes
       const shieldHp = player.shieldHp ?? 0;
-      if (shieldHp > visual.lastShieldHp + 0.5) {
+      if (!silent && shieldHp > visual.lastShieldHp + 0.5) {
         hostSfx.pickup();
         this.floatText(
           visual.container.x,
@@ -479,7 +584,7 @@ export class ArenaScene extends Phaser.Scene {
       }
       visual.lastShieldHp = shieldHp;
 
-      if ((player.rapidMs ?? 0) > visual.lastRapidMs + 400) {
+      if (!silent && (player.rapidMs ?? 0) > visual.lastRapidMs + 400) {
         hostSfx.pickup();
         this.floatText(
           visual.container.x,
@@ -490,7 +595,7 @@ export class ArenaScene extends Phaser.Scene {
       }
       visual.lastRapidMs = player.rapidMs ?? 0;
 
-      if ((player.damageBoostMs ?? 0) > visual.lastDamageBoostMs + 400) {
+      if (!silent && (player.damageBoostMs ?? 0) > visual.lastDamageBoostMs + 400) {
         hostSfx.pickup();
         this.floatText(
           visual.container.x,
@@ -547,71 +652,109 @@ export class ArenaScene extends Phaser.Scene {
     }
   }
 
+  private buildProjectileVisual(
+    kind: 'bullet' | 'grenade',
+    radius: number,
+    colorNum: number
+  ): ProjectileVisual {
+    const isGrenade = kind === 'grenade';
+    const container = this.add.container(0, 0).setDepth(12);
+    const halo = this.add.circle(0, 0, radius + (isGrenade ? 7 : 3), colorNum, 0.32);
+    const core = this.add.circle(0, 0, radius, 0xffffff, 1);
+    core.setStrokeStyle(isGrenade ? 3 : 1.5, colorNum, 1);
+    const tracer = isGrenade
+      ? null
+      : this.add.rectangle(-radius * 2.2, 0, radius * 3.4, radius * 1.2, colorNum, 0.6);
+    container.add(tracer ? [tracer, halo, core] : [halo, core]);
+    return { container, halo, core, tracer, kind, radius, targetX: 0, targetY: 0, vx: 0, vy: 0 };
+  }
+
+  private acquireProjectile(
+    kind: 'bullet' | 'grenade',
+    radius: number,
+    colorHex: string
+  ): ProjectileVisual {
+    const colorNum = hexToColorNumber(colorHex);
+    const pool = this.projectilePool[kind];
+    const pv = pool.pop() ?? this.buildProjectileVisual(kind, radius, colorNum);
+    pv.radius = radius;
+    pv.halo.setRadius(radius + (kind === 'grenade' ? 7 : 3));
+    pv.halo.setFillStyle(colorNum, 0.32);
+    pv.core.setRadius(radius);
+    pv.core.setStrokeStyle(kind === 'grenade' ? 3 : 1.5, colorNum, 1);
+    if (pv.tracer) {
+      pv.tracer.setSize(radius * 3.4, radius * 1.2);
+      pv.tracer.setPosition(-radius * 2.2, 0);
+      pv.tracer.setFillStyle(colorNum, 0.6);
+    }
+    pv.container.setVisible(true);
+    pv.container.setAlpha(1);
+    pv.container.setScale(1);
+    return pv;
+  }
+
+  private releaseProjectile(pv: ProjectileVisual): void {
+    pv.container.setVisible(false);
+    const pool = this.projectilePool[pv.kind];
+    if (pool.length < MAX_POOLED_PROJECTILES) pool.push(pv);
+    else pv.container.destroy(true);
+  }
+
   private syncProjectiles(snapshot: GameSnapshot): void {
-    const activeProjIds = new Set<string>();
+    const activeProjIds = this.activeProjectileIds;
+    activeProjIds.clear();
 
     for (const proj of snapshot.projectiles) {
       activeProjIds.add(proj.id);
+      const kind = proj.kind === 'grenade' ? 'grenade' : 'bullet';
       let pv = this.projectileVisuals.get(proj.id);
       if (!pv) {
-        const colorNum = hexToColorNumber(proj.colorHex);
-        const isGrenade = proj.kind === 'grenade';
-        const container = this.add.container(proj.x, proj.y).setDepth(12);
-        const halo = this.add.circle(0, 0, proj.radius + (isGrenade ? 7 : 3), colorNum, 0.32);
-        const core = this.add.circle(0, 0, proj.radius, 0xffffff, 1);
-        core.setStrokeStyle(isGrenade ? 3 : 1.5, colorNum, 1);
-        container.add([halo, core]);
-        if (!isGrenade) {
-          const tracer = this.add.rectangle(
-            -proj.radius * 2.2,
-            0,
-            proj.radius * 3.4,
-            proj.radius * 1.2,
-            colorNum,
-            0.6
-          );
-          container.add(tracer);
-        }
-        container.setRotation(Math.atan2(proj.vy, proj.vx));
-        pv = {
-          container,
-          core,
-          kind: isGrenade ? 'grenade' : 'bullet',
-          targetX: proj.x,
-          targetY: proj.y,
-          vx: proj.vx,
-          vy: proj.vy,
-        };
+        pv = this.acquireProjectile(kind, proj.radius, proj.colorHex);
+        pv.container.setPosition(proj.x, proj.y);
+        pv.container.setRotation(Math.atan2(proj.vy, proj.vx));
         this.projectileVisuals.set(proj.id, pv);
-      } else {
-        pv.targetX = proj.x;
-        pv.targetY = proj.y;
-        pv.vx = proj.vx;
-        pv.vy = proj.vy;
+      } else if (pv.kind !== kind || pv.radius !== proj.radius) {
+        // A replaced visual must not keep the old size or shape.
+        this.releaseProjectile(pv);
+        pv = this.acquireProjectile(kind, proj.radius, proj.colorHex);
+        pv.container.setPosition(proj.x, proj.y);
+        this.projectileVisuals.set(proj.id, pv);
       }
+      pv.targetX = proj.x;
+      pv.targetY = proj.y;
+      pv.vx = proj.vx;
+      pv.vy = proj.vy;
     }
 
     for (const [projId, pv] of this.projectileVisuals.entries()) {
-      if (!activeProjIds.has(projId)) {
-        this.spawnBurst(pv.container.x, pv.container.y, 0xff6400, 4);
-        pv.container.destroy(true);
-        this.projectileVisuals.delete(projId);
-      }
+      if (activeProjIds.has(projId)) continue;
+      this.spawnBurst(pv.container.x, pv.container.y, 0xff6400, 4);
+      this.releaseProjectile(pv);
+      this.projectileVisuals.delete(projId);
     }
   }
 
+  /** Floating labels come from a pool: each Text owns a canvas texture, so reuse it. */
   private floatText(x: number, y: number, text: string, color: string): void {
-    const label = this.add
-      .text(x, y, text, {
-        fontFamily: '"Plus Jakarta Sans", sans-serif',
-        fontSize: '15px',
-        fontStyle: 'bold',
-        color,
-        stroke: '#141518',
-        strokeThickness: 3,
-      })
-      .setOrigin(0.5, 0.5)
-      .setDepth(18);
+    const label =
+      this.textPool.pop() ??
+      this.add
+        .text(0, 0, '', {
+          fontFamily: '"Nunito Sans", system-ui, sans-serif',
+          fontSize: '15px',
+          fontStyle: 'bold',
+          color,
+          stroke: '#141518',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5, 0.5)
+        .setDepth(18);
+
+    label.setText(text);
+    label.setColor(color);
+    label.setPosition(x, y);
+    label.setAlpha(1);
+    label.setVisible(true);
 
     this.tweens.add({
       targets: label,
@@ -619,12 +762,18 @@ export class ArenaScene extends Phaser.Scene {
       alpha: 0,
       duration: 1100,
       ease: 'Cubic.easeOut',
-      onComplete: () => label.destroy(),
+      onComplete: () => {
+        this.tweens.killTweensOf(label);
+        label.setVisible(false);
+        if (this.textPool.length < MAX_POOLED_TEXTS) this.textPool.push(label);
+        else label.destroy();
+      },
     });
   }
 
   private syncPowerUps(snapshot: GameSnapshot): void {
-    const seen = new Set<string>();
+    const seen = this.activePowerUpIds;
+    seen.clear();
 
     for (const powerUp of snapshot.powerUps ?? []) {
       seen.add(powerUp.id);
@@ -639,7 +788,7 @@ export class ArenaScene extends Phaser.Scene {
       gem.setAngle(45);
       const label = this.add
         .text(0, 0, POWER_UP_LABELS[powerUp.kind], {
-          fontFamily: '"IBM Plex Mono", monospace',
+          fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           fontSize: '9px',
           fontStyle: 'bold',
           color: '#141518',
@@ -674,7 +823,7 @@ export class ArenaScene extends Phaser.Scene {
           playerVisual.container.y - (PLAYER_RADIUS + 52),
           TAUNT_GLYPHS[taunt.code],
           {
-            fontFamily: '"Plus Jakarta Sans", sans-serif',
+            fontFamily: '"Nunito Sans", system-ui, sans-serif',
             fontSize: taunt.code === 'gg' ? '18px' : '26px',
             fontStyle: 'bold',
             color: taunt.colorHex,
@@ -699,7 +848,7 @@ export class ArenaScene extends Phaser.Scene {
     }
   }
 
-  private syncShockwaves(snapshot: GameSnapshot): void {
+  private syncShockwaves(snapshot: GameSnapshot, silent = false): void {
     for (const wave of snapshot.shockwaves ?? []) {
       if (this.shockwaveIds.has(wave.id)) continue;
       this.shockwaveIds.add(wave.id);
@@ -708,8 +857,10 @@ export class ArenaScene extends Phaser.Scene {
       const radius = Math.max(16, wave.maxRadius);
 
       // Explosions shove the whole camera, scaled by blast size
-      this.cameras.main.shake(150, Math.min(0.012, radius / 12000));
-      hostSfx.explosion(radius / 90);
+      if (!silent) {
+        this.cameras.main.shake(150, Math.min(0.012, radius / 12000));
+        hostSfx.explosion(radius / 90);
+      }
 
       const ring = this.add.circle(wave.x, wave.y, radius, colorNum, 0).setDepth(11);
       ring.setStrokeStyle(5, colorNum, 0.9);
@@ -816,7 +967,8 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private syncWeaponCrates(snapshot: GameSnapshot): void {
-    const seen = new Set<string>();
+    const seen = this.activeCrateIds;
+    seen.clear();
 
     for (const crate of snapshot.weaponCrates ?? []) {
       seen.add(crate.id);
@@ -832,7 +984,7 @@ export class ArenaScene extends Phaser.Scene {
       const latch = this.add.rectangle(0, -10, 12, 5, 0xf2eae1, 1);
       const label = this.add
         .text(0, 0, spec.short, {
-          fontFamily: '"IBM Plex Mono", monospace',
+          fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           fontSize: '10px',
           fontStyle: 'bold',
           color: '#F2EAE1',
@@ -902,7 +1054,7 @@ export class ArenaScene extends Phaser.Scene {
 
     const initialLabel = `${player.name} [${player.score}]`;
     const nameText = this.add.text(0, -(PLAYER_RADIUS + 22), initialLabel, {
-      fontFamily: '"Plus Jakarta Sans", sans-serif',
+      fontFamily: '"Nunito Sans", system-ui, sans-serif',
       fontSize: '12px',
       fontStyle: 'bold',
       color: '#FFFFFF',
@@ -916,7 +1068,7 @@ export class ArenaScene extends Phaser.Scene {
     const hpFill = this.add.rectangle(0, -(PLAYER_RADIUS + 7), tagW, 4, 0x3ce582, 1);
 
     const offlineBadge = this.add.text(0, PLAYER_RADIUS + 16, 'OFFLINE', {
-      fontFamily: '"IBM Plex Mono", monospace',
+      fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       fontSize: '10px',
       fontStyle: 'bold',
       color: '#FFFFFF',
@@ -927,7 +1079,7 @@ export class ArenaScene extends Phaser.Scene {
     offlineBadge.setVisible(!player.connected);
 
     const respawnBadge = this.add.text(0, PLAYER_RADIUS + 16, 'RESP', {
-      fontFamily: '"IBM Plex Mono", monospace',
+      fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       fontSize: '10px',
       fontStyle: 'bold',
       color: '#141518',
@@ -1069,7 +1221,9 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   override update(_time: number, deltaMs: number): void {
-    const dt = Math.min(0.05, deltaMs / 1000);
+    // Clamped: a tab that was hidden returns one huge delta, which must not burst timers.
+    const clampedDeltaMs = Math.max(0, Math.min(50, deltaMs));
+    const dt = clampedDeltaMs / 1000;
     const sinceSnap = Math.min(0.04, Math.max(0, (performance.now() - this.lastSnapshotTime) / 1000));
     const lerpAlpha = 1 - Math.exp(-32 * dt);
 
@@ -1105,26 +1259,10 @@ export class ArenaScene extends Phaser.Scene {
 
       const speed = Math.hypot(visual.vx, visual.vy);
       if (speed > 20 && visual.connected && visual.alive) {
-        visual.trailTimer += deltaMs;
+        visual.trailTimer += clampedDeltaMs;
         if (visual.trailTimer >= 65) {
           visual.trailTimer = 0;
-          const stamp = this.add.rectangle(
-            visual.container.x,
-            visual.container.y,
-            10,
-            10,
-            visual.colorNum,
-            0.75
-          );
-          stamp.setDepth(4);
-          this.tweens.add({
-            targets: stamp,
-            alpha: 0,
-            scale: 0.25,
-            angle: 45,
-            duration: 240,
-            onComplete: () => stamp.destroy(),
-          });
+          this.spawnTrail(visual.container.x, visual.container.y, visual.colorNum);
         }
       }
     }
@@ -1138,11 +1276,13 @@ export class ArenaScene extends Phaser.Scene {
       powerUpVisual.halo.setScale(1 + 0.14 * Math.sin(this.boilElapsed * 4.2));
     }
 
+    // Delta-based smoothing: the same feel at 60, 120 or 144 Hz.
+    const projectileAlpha = 1 - Math.exp(-32 * dt);
     for (const pv of this.projectileVisuals.values()) {
       const predX = pv.targetX + pv.vx * sinceSnap;
       const predY = pv.targetY + pv.vy * sinceSnap;
-      pv.container.x = Phaser.Math.Linear(pv.container.x, predX, 0.65);
-      pv.container.y = Phaser.Math.Linear(pv.container.y, predY, 0.65);
+      pv.container.x = Phaser.Math.Linear(pv.container.x, predX, projectileAlpha);
+      pv.container.y = Phaser.Math.Linear(pv.container.y, predY, projectileAlpha);
       if (pv.kind === 'bullet') {
         pv.container.setRotation(Math.atan2(pv.vy, pv.vx));
       } else {

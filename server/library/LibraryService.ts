@@ -119,6 +119,21 @@ export class LibraryService {
     });
   }
 
+  /** Idle state for a room that has no library game (another room may be running one). */
+  getStateForRoom(roomCode: string): LibraryState {
+    if (!this.session || this.session.roomCode === roomCode) return this.getState();
+    return {
+      phase: 'idle',
+      libraryId: null,
+      roomCode: null,
+      restarts: 0,
+      pads: null,
+      keyboard: { status: 'off', error: null },
+      focus: null,
+      lastExit: null,
+    };
+  }
+
   getState(): LibraryState {
     const { session } = this;
     if (!session) {

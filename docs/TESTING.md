@@ -305,11 +305,10 @@ Related files: `games/manifest.json`, `games/pixelwheels/mapping.json`,
   the phone's top bar (`PadExtraButtons.tsx`, `pro-gamepad.json`).
   Expected: each reaches the game (for example BACK opens Pixel Wheels' menu) and is
   released when the finger lifts.
-- [ ] **TLS warning for uncovered IPs.** Start the server on a PC with Tailscale or another
-  100.64/10 adapter, or pick such an IP in the lobby's adapter list
+- [ ] **TLS coverage for overlay/VPN IPs.** Start the server on a PC with Tailscale or another
+  100.64/10 (CGNAT) adapter, or pick such an IP in the lobby's adapter list
   (`server/networking/tlsCertManager.ts`).
-  Expected: the log shows `TLS_IP_NOT_COVERED` once per address, naming the IP and the
-  allowed private ranges.
+  Expected: no `TLS_IP_NOT_COVERED` warning; the leaf certificate SAN includes that address.
 - [ ] **Host console styles removed.** Open `/host` and go through the landing page, the
   game cards, the lobby and the arena (`apps/host/src/styles.css`). Expected: no visual
   change (only selectors of the deleted ConsoleLauncher, ConsoleOverlay and

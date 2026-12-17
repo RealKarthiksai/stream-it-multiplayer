@@ -15,12 +15,12 @@ describe('LocalTlsCertManager', () => {
     }
   });
 
-  it('creates a persistent Root CA + multi-SAN server cert and hot-expands SAN IPs without rotating the CA', () => {
+  it('creates a persistent Root CA + multi-SAN server cert and hot-expands SAN IPs without rotating the CA', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pulse-tls-'));
     tempDirs.push(dir);
 
     const manager = new LocalTlsCertManager(dir);
-    const first = manager.ensureCerts(['192.168.29.158']);
+    const first = await manager.ensureCerts(['192.168.29.158']);
 
     expect(first.updated).toBe(true);
     expect(first.bundle.sanIps).toContain('127.0.0.1');
@@ -37,12 +37,12 @@ describe('LocalTlsCertManager', () => {
     expect(leafCert.checkHost('localhost')).toBe('localhost');
 
     // Second call with identical IPs uses cached files with zero regeneration
-    const second = manager.ensureCerts(['192.168.29.158']);
+    const second = await manager.ensureCerts(['192.168.29.158']);
     expect(second.updated).toBe(false);
     expect(second.bundle.caFingerprint256).toBe(first.bundle.caFingerprint256);
 
     // Switching Wi-Fi/hotspot IP adds new SAN IP while preserving the same trusted Root CA
-    const third = manager.ensureCerts(['10.231.48.32']);
+    const third = await manager.ensureCerts(['10.231.48.32']);
     expect(third.updated).toBe(true);
     expect(third.bundle.caFingerprint256).toBe(first.bundle.caFingerprint256);
 

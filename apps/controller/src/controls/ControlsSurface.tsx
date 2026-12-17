@@ -17,10 +17,20 @@ import {
 import { canPressAbility, hitTestButton, shouldSwitchButton, type HitButtonPosition } from './hitTest.js';
 import { classifyGesture, directionFromFlick, shouldArmCharge } from './gestures.js';
 import { applyStickResponse } from './stickMath.js';
-import { triggerTactile } from './tactile.js';
+import { triggerTactile } from '../utils/tactile.js';
 import { TouchInputSource } from './InputSource.js';
 
 type PointerKind = 'stick' | 'button';
+
+/** Fixed stick anchor matching FloatingStick's CSS ghost (18.75% / mirrored 81.25%). */
+function fixedStickCenter(
+  width: number,
+  height: number,
+  scale: number,
+  mirror: boolean,
+): { x: number; y: number } {
+  return { x: width * (mirror ? 0.8125 : 0.1875), y: height - 130 * scale };
+}
 
 interface ActivePointer {
   kind: PointerKind;
@@ -46,11 +56,17 @@ export function ControlsSurface({
   onSlotUp,
   onGesture,
   onPause,
+  stickMode = 'floating',
+  deadzone,
+  sensitivity = 1,
 }: {
   profile: ControllerProfileData;
   disabled: boolean;
   mirror: boolean;
   sizeSetting: number;
+  stickMode?: 'fixed' | 'floating';
+  deadzone?: number;
+  sensitivity?: number;
   abilityStates: Partial<Record<AbilityStatePayload['slot'], AbilityStatePayload>>;
   hp?: number;
   meter?: number;
@@ -100,7 +116,16 @@ export function ControlsSurface({
     if (mirror) positions = mirrorActionPositions(positions, rect.width, insets);
     setLayout({ width: rect.width, height: rect.height, scale, positions });
     setPortrait(rect.height > rect.width);
-  }, [mirror, sizeSetting]);
+    if (stickMode === 'fixed' && baseRef.current) {
+      const center = fixedStickCenter(rect.width, rect.height, scale, mirror);
+      baseRef.current.style.left = `${center.x}px`;
+      baseRef.current.style.top = `${center.y - 120 * scale}px`;
+      baseRef.current.classList.add('active');
+    } else if (stickMode !== 'fixed' && baseRef.current) {
+      baseRef.current.style.left = '';
+      baseRef.current.style.top = '';
+    }
+  }, [mirror, sizeSetting, stickMode]);
 
   useEffect(() => {
     updateLayout();
@@ -158,7 +183,9 @@ export function ControlsSurface({
     if (!rect) return;
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
-    if (event.width > 48 || event.height > 48) return;
+    // Some mobile browsers report a wide contact ellipse for a normal thumb; only a
+    // true palm-sized contact (>=100 px) should be ignored.
+    if (event.width > 100 || event.height > 100) return;
     if (x < 16 || x > rect.width - 16) return;
     if (x > rect.width * 0.42 && x < rect.width * 0.58) return;
 
@@ -174,18 +201,21 @@ export function ControlsSurface({
         bottom: parseInset('--safe-bottom'),
         left: parseInset('--safe-left'),
       };
-      const base = computeFloatingStickBase(
-        { x, y },
-        rect.width,
-        rect.height,
-        layout.scale,
-        insets,
-        mirror,
-      );
+      const base =
+        stickMode === 'fixed'
+          ? fixedStickCenter(rect.width, rect.height, layout.scale, mirror)
+          : computeFloatingStickBase(
+              { x, y },
+              rect.width,
+              rect.height,
+              layout.scale,
+              insets,
+              mirror,
+            );
       stickOriginRef.current = base;
       if (baseRef.current) {
         baseRef.current.style.left = `${base.x}px`;
-        baseRef.current.style.top = `${base.y}px`;
+        baseRef.current.style.top = `${base.y - 120 * layout.scale}px`;
         baseRef.current.classList.add('active');
       }
       pointersRef.current.set(event.pointerId, {
@@ -241,13 +271,16 @@ export function ControlsSurface({
       const normalized = applyStickResponse(
         knobX / radius,
         knobY / radius,
-        profile.stick.deadzone,
+        deadzone ?? profile.stick.deadzone,
         1,
         profile.stick.snap8,
       );
+      const sens = Math.max(0.5, Math.min(2, sensitivity));
+      const outMag = Math.hypot(normalized.lx, normalized.ly) * sens;
+      const outScale = outMag > 1 ? 1 / Math.hypot(normalized.lx, normalized.ly) : sens;
       touchInputSourceRef.current.emitIntent({
-        lx: normalized.lx,
-        ly: normalized.ly,
+        lx: normalized.lx * outScale,
+        ly: normalized.ly * outScale,
         rx: 0,
         ry: 0,
         buttons: 0,
@@ -334,7 +367,7 @@ export function ControlsSurface({
       <FloatingStick
         baseRef={baseRef}
         knobRef={knobRef}
-        active={pointersRef.current.size > 0}
+        active={stickMode === 'fixed' || pointersRef.current.size > 0}
         mirrored={mirror}
       />
       <ActionCluster

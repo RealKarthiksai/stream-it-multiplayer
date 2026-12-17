@@ -88,6 +88,9 @@ export function registerLibraryHandlers(sc: SocketContext, library: LibraryRunti
         .filter((game) => game.integration_type === 'external-process')
         .map(({ id, name, installed }) => ({ id, name, installed })),
     });
+    // A host that reloaded or reclaimed the room needs the running game's state now,
+    // not only after the next transition.
+    socket.emit('library:state', library.service.getStateForRoom(payload.roomCode));
   });
 
   on('host:library_stop', HostRoomActionSchema, async (payload, ack) => {

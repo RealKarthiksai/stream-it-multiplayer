@@ -163,8 +163,147 @@ body,
   display: none;
 }
 
+/* The join form must never clip its fields: scroll instead, even when a keyboard opens. */
+.controller-shell[data-screen='join'] {
+  min-height: 100dvh;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
 [data-screen='join'] .ctrl-card {
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+/* Leave room under the last field so it can scroll clear of the docked keypad. */
+[data-screen='join'] .field-group {
+  scroll-margin-bottom: 200px;
+}
+
+/* ---------- Join screen keypad ---------- */
+.join-keypad {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 -6px -6px;
+  padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
+  background: rgba(9, 12, 20, 0.96);
+  border: 1px solid rgba(245, 197, 66, 0.28);
+  border-radius: 8px;
+  backdrop-filter: blur(10px);
+}
+
+.jk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--gold);
+}
+
+.jk-title {
+  opacity: 0.9;
+}
+
+.jk-count {
+  opacity: 0.65;
+}
+
+.jk-grid {
+  display: grid;
+  gap: 4px;
+}
+
+.jk-grid-code {
+  grid-template-columns: repeat(6, 1fr);
+}
+
+.jk-row {
+  display: flex;
+  gap: 4px;
+}
+
+.jk-key {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 2px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  color: var(--ivory);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  touch-action: manipulation;
+}
+
+.jk-key:active {
+  background: rgba(255, 255, 255, 0.22);
+  transform: translateY(1px);
+}
+
+.jk-key-wide {
+  flex: 0 0 auto;
+  min-width: 22%;
+  padding: 0 12px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.jk-key-primary {
+  border-color: rgba(245, 197, 66, 0.6);
+  color: var(--gold);
+}
+
+.jk-key-fn {
+  flex: 0 0 auto;
+  min-width: 56px;
+  font-size: 16px;
+}
+
+.jk-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.jk-toggle {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 5px 9px;
+  background: transparent;
+  border: 1px solid rgba(245, 197, 66, 0.3);
+  border-radius: 4px;
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+@media (max-height: 460px) {
+  .jk-key {
+    min-height: 28px;
+    font-size: 12px;
+  }
+  .join-keypad {
+    gap: 3px;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  }
 }
 
 .join-rig-legend {
@@ -299,6 +438,60 @@ body,
   background: rgba(200, 29, 37, 0.24);
   border-color: rgba(245, 239, 224, 0.28);
   color: var(--ivory);
+}
+
+/* Haptic status pill and its in-gesture test button. */
+.haptic-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.haptic-pill {
+  font-family: var(--font-hud);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line, rgba(245, 239, 224, 0.28));
+  color: var(--ivory, #f5efe0);
+  white-space: nowrap;
+}
+
+.haptic-ready {
+  border-color: rgba(60, 229, 130, 0.7);
+  color: #3ce582;
+}
+
+.haptic-ios {
+  border-color: rgba(0, 200, 248, 0.7);
+  color: #00c8f8;
+}
+
+.haptic-blocked {
+  border-color: rgba(255, 100, 0, 0.75);
+  color: #ff8a2b;
+}
+
+.fullscreen-tip {
+  margin: 0 0 10px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--ivory, #f5efe0);
+  opacity: 0.85;
+}
+
+.haptic-test-btn {
+  font-size: 13px;
+  padding: 7px 12px;
+  background: transparent;
+  border-color: var(--line, rgba(245, 239, 224, 0.32));
+  color: var(--ivory, #f5efe0);
 }
 
 .ctrl-btn-compact {
@@ -533,10 +726,7 @@ body,
 
 .movement-zone {
   position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 42%;
-  height: 75%;
+  inset: 0;
   pointer-events: none;
 }
 
@@ -1425,6 +1615,21 @@ button, input, select { font-family: var(--pocket-font-ui); }
   width: 48%;
 }
 
+/* Left-handed layout: movement moves to the right thumb, aim to the left. */
+.sx-left-handed .sx-zone-move {
+  left: auto;
+  right: 0;
+}
+
+.sx-left-handed .sx-zone-aim {
+  right: auto;
+  left: 0;
+}
+
+.sx-left-handed .sx-stick-hint {
+  text-align: right;
+}
+
 .sx-base {
   position: absolute;
   width: 118px;
@@ -2006,4 +2211,156 @@ button, input, select { font-family: var(--pocket-font-ui); }
 
 .ctrl-guide strong {
   color: #ffd166;
+}
+
+
+/* === Stage 1 Motion Sword Controller === */
+.motion-shell {
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 16px;
+  box-sizing: border-box;
+  background: radial-gradient(circle at top, #172033 0%, #0b101b 80%);
+  color: #f3f7ff;
+  overflow-y: auto;
+}
+
+.motion-card {
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 18px;
+  background: rgba(18, 26, 42, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.motion-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.motion-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+}
+
+.motion-pawn {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.motion-status {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.motion-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f2c94c;
+}
+
+.motion-status-dot.live {
+  background: #3ce582;
+}
+
+.motion-calibration-row,
+.motion-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.motion-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-weight: 700;
+  color: #f4f8ff;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+
+.motion-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.motion-btn-primary {
+  background: #22d3ee;
+  color: #09131e;
+}
+
+.motion-btn-attack {
+  flex: 1;
+  min-height: 64px;
+  background: linear-gradient(135deg, #ff5c35, #ff8a2b);
+  color: #ffffff;
+  font-size: 16px;
+}
+
+.motion-btn-guard {
+  flex: 1;
+  min-height: 64px;
+  background: linear-gradient(135deg, #3b7cff, #22d3ee);
+  color: #08121f;
+  font-size: 16px;
+}
+
+.motion-calib-state {
+  margin-left: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: #a9bddf;
+}
+
+.motion-hud {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(7, 11, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.motion-hud-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.motion-hud-label {
+  color: #8fa6cc;
+}
+
+.motion-hud-value {
+  color: #eef4ff;
+}
+
+.motion-hud-sub {
+  color: #8fa6cc;
+  font-size: 11px;
 }
