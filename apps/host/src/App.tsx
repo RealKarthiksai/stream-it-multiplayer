@@ -32,6 +32,7 @@ import { LobbyPanel } from './components/LobbyPanel.js';
 import { PlayerRoster } from './components/PlayerRoster.js';
 import { useHostSocket } from './hooks/useHostSocket.js';
 import { HostMotionTelemetry } from './components/HostMotionTelemetry.js';
+import { TvDisplayPanel } from './components/TvDisplayPanel.js';
 
 type CatalogFilter = 'all' | 'big-tier' | 'classic-arena';
 
@@ -123,6 +124,15 @@ export function App() {
   const confettiFiredRef = useRef<string | null>(null);
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
   const [soundMuted, setSoundMuted] = useState(false);
+  const [showTvModal, setShowTvModal] = useState(false);
+
+  const getCanvas = useCallback((): HTMLCanvasElement | null => {
+    const arenaCanvas = document.querySelector<HTMLCanvasElement>('.arena-canvas-frame canvas');
+    if (arenaCanvas) return arenaCanvas;
+    const candidate = document.querySelector<HTMLCanvasElement>('canvas');
+    if (candidate && !candidate.closest('#arena-stage-parked')) return candidate;
+    return null;
+  }, []);
 
   const toggleSound = useCallback(() => {
     setSoundMuted((prev) => {
@@ -236,6 +246,8 @@ export function App() {
         rematchCountdown={rematchCountdown}
         setRematchCountdown={setRematchCountdown}
         setShowQrModal={setShowQrModal}
+        showTvModal={showTvModal}
+        setShowTvModal={setShowTvModal}
         createNewRoom={createNewRoom}
         handleConsoleLaunch={handleConsoleLaunch}
         handleConsoleQuickMenu={handleConsoleQuickMenu}
@@ -487,6 +499,44 @@ export function App() {
               </Suspense>
             )}
 
+            {phase === 'playing' && consoleState.quickMenuOpen && (
+              <div
+                className="quick-menu-overlay"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Game paused"
+                data-testid="quick-menu-overlay"
+              >
+                <div className="quick-menu-card">
+                  <div className="quick-menu-kicker">
+                    QUICK MENU // {room?.gameName?.toUpperCase() ?? 'ARENA'}
+                  </div>
+                  <h2 className="quick-menu-title">MATCH PAUSED</h2>
+                  <p className="quick-menu-sub">
+                    Press ESC or choose Resume to jump back into the match.
+                  </p>
+                  <div className="quick-menu-actions">
+                    <button
+                      type="button"
+                      className="pa-btn pa-btn-ceramic"
+                      onClick={() => handleConsoleQuickMenu(false)}
+                      data-testid="quick-menu-resume-btn"
+                    >
+                      RESUME MATCH
+                    </button>
+                    <button
+                      type="button"
+                      className="pa-btn pa-btn-glass"
+                      onClick={() => handleConsoleReturnHome('library')}
+                      data-testid="quick-menu-lobby-btn"
+                    >
+                      RETURN TO LOBBY
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {phase === 'ended' && (
               <div className="ended-overlay">
                 <motion.div
@@ -575,6 +625,15 @@ export function App() {
             )}
           </div>
         </div>
+      )}
+
+      {showTvModal && (
+        <TvDisplayPanel
+          gameId={room?.gameId ?? selectedGameId}
+          getCanvas={getCanvas}
+          roomCode={room?.roomCode ?? null}
+          onClose={() => setShowTvModal(false)}
+        />
       )}
     </div>
   );

@@ -20,7 +20,7 @@ const DEFAULT_OPTIONS: Required<GestureRecognizerOptions> = {
 
 export class GestureRecognizer {
   private options: Required<GestureRecognizerOptions>;
-  private lastGestureMs = 0;
+  private lastGestureMs = -Infinity;
   private lastGesture: GestureKind = 'none';
 
   constructor(options: GestureRecognizerOptions = {}) {
@@ -28,7 +28,7 @@ export class GestureRecognizer {
   }
 
   reset(): void {
-    this.lastGestureMs = 0;
+    this.lastGestureMs = -Infinity;
     this.lastGesture = 'none';
   }
 
@@ -44,7 +44,7 @@ export class GestureRecognizer {
     const withinCooldown = nowMs - this.lastGestureMs < this.options.cooldownMs;
 
     if (withinCooldown) {
-      return this.lastGesture;
+      return 'none';
     }
 
     const result = this.detectGesture(av, acc, angularVelocity, acceleration);
@@ -65,29 +65,28 @@ export class GestureRecognizer {
     angularVelocity: { x: number; y: number; z: number },
     acceleration: { x: number; y: number; z: number }
   ): GestureKind {
-    // Guard: strong negative Z acceleration (device pushed toward user) overrides other gestures.
-    // This can fire during high-angular-velocity situations if the device is being thrust back.
+    // Check swings (angular velocity) before guard so strong swings aren't hijacked by negative Z accel.
+    if (av >= this.options.swingThresholdRadPerSec) {
+      const ax = Math.abs(angularVelocity.x);
+      const ay = Math.abs(angularVelocity.y);
+      const az = Math.abs(angularVelocity.z);
+
+      if (ax >= ay && ax >= az) {
+        return angularVelocity.x > 0 ? 'slash-up' : 'slash-down';
+      }
+      if (ay >= ax && ay >= az) {
+        return angularVelocity.y > 0 ? 'slash-right' : 'slash-left';
+      }
+      return 'thrust';
+    }
+
+    // Guard: strong negative Z linear acceleration while not swinging.
     if (acceleration.z < this.options.guardThreshold) {
       return 'guard';
     }
 
-    if (av < this.options.swingThresholdRadPerSec && acc < this.options.accelThreshold) {
-      return 'none';
-    }
-
-    // Determine primary axis of motion from angular velocity.
-    const ax = Math.abs(angularVelocity.x);
-    const ay = Math.abs(angularVelocity.y);
-    const az = Math.abs(angularVelocity.z);
-
-    if (ax >= ay && ax >= az) {
-      return angularVelocity.x > 0 ? 'slash-up' : 'slash-down';
-    }
-    if (ay >= ax && ay >= az) {
-      return angularVelocity.y > 0 ? 'slash-right' : 'slash-left';
-    }
-    // Thrust: mostly z-axis rotation with forward acceleration (now guaranteed non-guard).
-    if (az >= ax && az >= ay) {
+    // Linear forward thrust without strong rotation.
+    if (acc >= this.options.accelThreshold && acceleration.z > Math.abs(this.options.guardThreshold)) {
       return 'thrust';
     }
 

@@ -16,10 +16,18 @@ import { TelemetryStore } from './telemetry/TelemetryStore.js';
 import { listenWithFallback as listenHttpWithFallback } from './http/createHttpServer.js';
 import { startHttps } from './http/httpsSetup.js';
 import { registerApiRoutes, registerClientRoutes } from './http/routes.js';
+import { createSessionControlRouter } from './http/sessionControlRoutes.js';
 import { SqliteRoomStore } from './rooms/SqliteRoomStore.js';
 import { MemoryRoomStore } from './rooms/MemoryRoomStore.js';
 import { SessionManager } from './sessions/SessionManager.js';
+import { SessionControlService } from './sessionControl/SessionControlService.js';
+import { SessionMetrics } from './sessionControl/SessionMetrics.js';
+import { TurnCredentialService } from './sessionControl/TurnCredentialService.js';
 import { createOriginGuard, parseAllowedOrigins } from './security/originPolicy.js';
+import {
+  attachSessionSignaling,
+  type SessionSignalingHandle,
+} from './signaling/sessionSignaling.js';
 import { startSimulationLoop } from './game/simulationLoop.js';
 import { createServerContext, createSocketContext } from './sockets/context.js';
 import { registerHostHandlers } from './sockets/hostHandlers.js';
@@ -92,6 +100,9 @@ export interface RunningGameServer {
   host: string;
   roomManager: RoomManager;
   sessionManager: SessionManager;
+  sessionMetrics: SessionMetrics;
+  sessionControlService: SessionControlService;
+  turnCredentialService: TurnCredentialService;
   logger: ServerLogger;
   close: () => Promise<void>;
 }
@@ -195,6 +206,20 @@ export async function createGameServer(
   }
 
   const iceServers = configuredIceServers();
+  const sessionMetrics = new SessionMetrics({ silent: options.silentLogs ?? false });
+  const turnCredentialService = new TurnCredentialService();
+  let sessionSignaling: SessionSignalingHandle | null = null;
+  const sessionControlService = new SessionControlService({
+    metrics: sessionMetrics,
+    onSessionExpired: (expired) => {
+      sessionSignaling?.disconnectExpiredSockets(expired.socketIds);
+    },
+  });
+  sessionSignaling = attachSessionSignaling(io as unknown as SocketIOServer, {
+    service: sessionControlService,
+    metrics: sessionMetrics,
+  });
+
   registerApiRoutes(app, {
     host,
     port: actualPort,
@@ -206,6 +231,25 @@ export async function createGameServer(
     sessionManager,
     iceServers,
   });
+  app.use(
+    '/api/sessions',
+    createSessionControlRouter({
+      service: sessionControlService,
+      metrics: sessionMetrics,
+      turnCredentialService,
+      onDeviceRevoked: (socketId) => {
+        sessionSignaling?.disconnectSocket(socketId, 'TOKEN_REVOKED', 'Device access revoked');
+      },
+      onParticipantLeft: (_sessionId, _deviceId, socketId) => {
+        if (socketId) {
+          sessionSignaling?.disconnectSocket(socketId);
+        }
+      },
+      onSessionClosed: (sessionId, closedAt, socketIds) => {
+        sessionSignaling?.closeSessionRoom(sessionId, closedAt, socketIds);
+      },
+    })
+  );
   const viteDevServer = await registerClientRoutes(app, {
     resourcesDir,
     useViteDev: options.useViteDev,
@@ -278,9 +322,13 @@ export async function createGameServer(
     host,
     roomManager,
     sessionManager,
+    sessionMetrics,
+    sessionControlService,
+    turnCredentialService,
     logger,
     close: async () => {
       simulationLoop.stop();
+      sessionControlService.dispose();
       await library?.service.close();
       rtcManager.closeAll();
       for (const room of roomManager.listRooms()) {

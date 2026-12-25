@@ -8,6 +8,7 @@ const DIGITS = '0123456789';
 
 interface JoinKeypadProps {
   activeField: JoinField;
+  codeLabel?: string;
   roomCode: string;
   nickname: string;
   onRoomCode: (value: string) => void;
@@ -37,6 +38,7 @@ export function backspaceKey(value: string): string {
  */
 export function JoinKeypad({
   activeField,
+  codeLabel = 'ROOM CODE',
   roomCode,
   nickname,
   onRoomCode,
@@ -91,7 +93,7 @@ export function JoinKeypad({
       {editingCode ? (
         <>
           <div className="jk-head">
-            <span className="jk-title">ROOM CODE</span>
+            <span className="jk-title">{codeLabel}</span>
             <span className="jk-count">
               {roomCode.length}/{ROOM_CODE_MAX}
             </span>

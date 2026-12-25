@@ -1,0 +1,20 @@
+services:
+  coturn:
+    image: coturn/coturn:4.6.2
+    container_name: pulse-arena-coturn
+    restart: unless-stopped
+    # Host networking is recommended in production to avoid Docker userland-proxy
+    # NAT overhead and large iptables conntrack tables across the UDP relay range.
+    network_mode: host
+    # If you must use Docker bridge networking instead of `network_mode: host`,
+    # remove `network_mode: host` and uncomment the port mappings below:
+    # ports:
+    #   - "3478:3478/udp"
+    #   - "3478:3478/tcp"
+    #   - "5349:5349/tcp"
+    #   - "49152-49252:49152-49252/udp"
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      # Mount your TLS certificate directory containing fullchain.pem and privkey.pem:
+      # - ./certs:/etc/coturn/certs:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]

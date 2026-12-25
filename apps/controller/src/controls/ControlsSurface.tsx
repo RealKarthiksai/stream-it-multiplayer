@@ -127,6 +127,18 @@ export function ControlsSurface({
     }
   }, [mirror, sizeSetting, stickMode]);
 
+  const releaseAll = useCallback(() => {
+    for (const active of pointersRef.current.values()) {
+      if (active.chargeTimer) window.clearTimeout(active.chargeTimer);
+      if (active.slot) onSlotUp(active.slot);
+    }
+    pointersRef.current.clear();
+    touchInputSourceRef.current.release();
+    onGesture(0);
+    if (knobRef.current) knobRef.current.style.transform = 'translate(-50%, -50%)';
+    if (baseRef.current && stickMode !== 'fixed') baseRef.current.classList.remove('active');
+  }, [onGesture, onSlotUp, stickMode]);
+
   useEffect(() => {
     updateLayout();
     const observer = new ResizeObserver(updateLayout);
@@ -141,18 +153,7 @@ export function ControlsSurface({
       document.removeEventListener('visibilitychange', releaseAll);
       releaseAll();
     };
-  }, [updateLayout]);
-
-  const releaseAll = useCallback(() => {
-    for (const active of pointersRef.current.values()) {
-      if (active.chargeTimer) window.clearTimeout(active.chargeTimer);
-      if (active.slot) onSlotUp(active.slot);
-    }
-    pointersRef.current.clear();
-    touchInputSourceRef.current.release();
-    onGesture(0);
-    if (knobRef.current) knobRef.current.style.transform = 'translate(-50%, -50%)';
-  }, [onGesture, onSlotUp, onVectorChange]);
+  }, [updateLayout, releaseAll]);
 
   const clearCharge = (active: ActivePointer) => {
     if (active.chargeTimer) {

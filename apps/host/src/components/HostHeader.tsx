@@ -15,6 +15,8 @@ interface HostHeaderProps {
   rematchCountdown: number | null;
   setRematchCountdown: (value: number | null) => void;
   setShowQrModal: (update: (prev: boolean) => boolean) => void;
+  showTvModal: boolean;
+  setShowTvModal: (update: (prev: boolean) => boolean) => void;
   createNewRoom: (preferredIp?: string, gameId?: GameId, stayInConsole?: boolean) => void;
   handleConsoleLaunch: (gameId?: GameId) => void;
   handleConsoleQuickMenu: (open: boolean) => void;
@@ -33,6 +35,8 @@ export function HostHeader({
   rematchCountdown,
   setRematchCountdown,
   setShowQrModal,
+  showTvModal,
+  setShowTvModal,
   createNewRoom,
   handleConsoleLaunch,
   handleConsoleQuickMenu,
@@ -139,6 +143,15 @@ export function HostHeader({
           data-testid="sound-toggle-btn"
         >
           {soundMuted ? 'MUTE' : 'SFX'}
+        </button>
+
+        <button
+          type="button"
+          className={`pa-btn ${showTvModal ? 'pa-btn-aqua' : 'pa-btn-glass'} pa-btn-xs`}
+          onClick={() => setShowTvModal((prev) => !prev)}
+          data-testid="tv-display-btn"
+        >
+          TV DISPLAY
         </button>
 
         {view === 'landing' ? (

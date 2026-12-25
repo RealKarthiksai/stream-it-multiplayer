@@ -12,7 +12,7 @@ function fmtVec(v: { x: number; y: number; z: number }) {
 }
 
 function fmtOrientation(o: { alpha: number; beta: number; gamma: number }) {
-  return `${((o.alpha * 180) / Math.PI).toFixed(1)}°, ${((o.beta * 180) / Math.PI).toFixed(1)}°, ${((o.gamma * 180) / Math.PI).toFixed(1)}°`;
+  return `${o.alpha.toFixed(1)}°, ${o.beta.toFixed(1)}°, ${o.gamma.toFixed(1)}°`;
 }
 
 const GESTURE_LABELS: Record<string, string> = {
@@ -147,7 +147,7 @@ export function HostMotionTelemetry({
       <div className="host-motion-telemetry-head">
         <span className="host-motion-telemetry-title">MOTION TELEMETRY</span>
         <span className="host-motion-telemetry-sub">
-          Stage 1 • phone gyro → host • {phase}
+          Phone Motion Telemetry • {phase}
         </span>
         {pingByPlayer && Object.keys(pingByPlayer).length > 0 && (
           <span className="host-motion-telemetry-ping">

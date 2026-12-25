@@ -13,6 +13,7 @@ export default defineConfig({
     entries: [
       path.resolve(__dirname, 'apps/host/index.html'),
       path.resolve(__dirname, 'apps/controller/index.html'),
+      path.resolve(__dirname, 'apps/display/index.html'),
     ],
     include: ['react', 'react-dom', 'react-dom/client', 'socket.io-client', 'phaser', 'zod'],
   },
@@ -30,6 +31,7 @@ export default defineConfig({
       input: {
         host: path.resolve(__dirname, 'apps/host/index.html'),
         controller: path.resolve(__dirname, 'apps/controller/index.html'),
+        display: path.resolve(__dirname, 'apps/display/index.html'),
       },
       output: {
         manualChunks(id) {

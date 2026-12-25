@@ -57,15 +57,15 @@ describe('GestureRecognizer', () => {
   it('respects cooldown between gesture commits', () => {
     const g = new GestureRecognizer({ swingThresholdRadPerSec: 2.2, cooldownMs: 200 });
     expect(g.update(BASE_TIME, makeReading(0, 3.0, 0))).toBe('slash-right');
-    expect(g.update(BASE_TIME + 50, makeReading(0, 3.0, 0))).toBe('slash-right');
+    expect(g.update(BASE_TIME + 50, makeReading(0, 3.0, 0))).toBe('none');
     expect(g.update(BASE_TIME + 250, makeReading(3.0, 0, 0))).toBe('slash-up');
   });
 
-  it('holds the last gesture during cooldown even if a stronger one arrives', () => {
+  it('returns none during cooldown even if a stronger gesture arrives', () => {
     const g = new GestureRecognizer({ swingThresholdRadPerSec: 2.2, cooldownMs: 200 });
     g.update(BASE_TIME, makeReading(0, 3.0, 0));
     const during = g.update(BASE_TIME + 100, makeReading(3.0, 0, 0));
-    expect(during).toBe('slash-right');
+    expect(during).toBe('none');
   });
 
   it('resets gesture state', () => {
@@ -75,13 +75,12 @@ describe('GestureRecognizer', () => {
     expect(g.update(BASE_TIME + 1, makeReading(0, 3.0, 0))).toBe('slash-right');
   });
 
-  it('falls back to none when no axis dominates thrust heuristics', () => {
+  it('prioritizes swings over negative Z acceleration guard', () => {
     const g = new GestureRecognizer({ swingThresholdRadPerSec: 2.2, accelThreshold: 10.0, guardThreshold: -5.5 });
-    // Strong Z rotation but very negative Z acceleration triggers guard path first,
-    // so a clear thrust needs Z acceleration higher than guardThreshold.
-    expect(g.update(BASE_TIME, makeReading(0, 0, 3.0, 9.81, 0, -8))).toBe('guard');
+    // Strong Z rotation should not be hijacked by negative Z acceleration.
+    expect(g.update(BASE_TIME, makeReading(0, 0, 3.0, 9.81, 0, -8))).toBe('thrust');
     expect(
-      g.update(BASE_TIME + 250, makeReading(0, 0, 3.0, 9.81, 0, -4))
-    ).toBe('thrust');
+      g.update(BASE_TIME + 250, makeReading(0, 0, 0, 9.81, 0, -8))
+    ).toBe('guard');
   });
 });

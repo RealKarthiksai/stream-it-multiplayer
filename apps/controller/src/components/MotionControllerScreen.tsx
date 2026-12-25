@@ -19,7 +19,7 @@ function fmtOrientation(o: { alpha: number; beta: number; gamma: number }) {
 }
 
 function ov(v: number) {
-  return ((v * 180) / Math.PI).toFixed(1);
+  return v.toFixed(1);
 }
 
 const GESTURE_LABELS: Record<string, string> = {
@@ -136,25 +136,30 @@ export function MotionControllerScreen({
     return motion.ready ? 'MOTION LIVE' : 'AWAITING SENSOR';
   };
 
-  const requestPermission = useCallback(async () => {
+  useEffect(() => {
     if (typeof window === 'undefined') return;
-    const method = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission;
-    if (typeof method === 'function') {
-      try {
-        const result = await method();
-        if (result === 'granted') {
-          motion.enable();
-        }
-      } catch {
-        motion.enable();
-      }
-    } else {
-      motion.enable();
-    }
+    const syncScreenAngle = () => {
+      const angle =
+        window.screen?.orientation?.angle ??
+        (window as unknown as { orientation?: number }).orientation ??
+        0;
+      motion.setScreenAngleDeg(angle);
+    };
+    syncScreenAngle();
+    window.addEventListener('orientationchange', syncScreenAngle);
+    window.screen?.orientation?.addEventListener?.('change', syncScreenAngle);
+    return () => {
+      window.removeEventListener('orientationchange', syncScreenAngle);
+      window.screen?.orientation?.removeEventListener?.('change', syncScreenAngle);
+    };
+  }, [motion.setScreenAngleDeg]);
+
+  const requestPermission = useCallback(async () => {
+    await motion.enable();
   }, [motion.enable]);
 
   const permissionButton = (): React.ReactNode => {
-    if (motion.permissionStatus === 'granted') return null;
+    if (motion.permissionStatus === 'granted' && motion.enabled) return null;
     if (motion.permissionStatus === 'denied') {
       return (
         <div className="motion-permission-denied">
@@ -165,6 +170,12 @@ export function MotionControllerScreen({
         </div>
       );
     }
+    const label =
+      motion.permissionStatus === 'none'
+        ? 'MOTION UNAVAILABLE'
+        : motion.permissionStatus === 'granted'
+          ? 'ENABLE MOTION'
+          : 'REQUEST MOTION PERMISSION';
     return (
       <button
         type="button"
@@ -172,7 +183,7 @@ export function MotionControllerScreen({
         disabled={motion.permissionStatus === 'none'}
         onClick={requestPermission}
       >
-        {motion.permissionStatus === 'none' ? 'MOTION UNAVAILABLE' : 'REQUEST MOTION PERMISSION'}
+        {label}
       </button>
     );
   };

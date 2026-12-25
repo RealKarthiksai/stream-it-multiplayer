@@ -6,7 +6,7 @@
   "display": "fullscreen",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "landscape",
-  "background_color": "#090c14",
+  "background_color": "#f6f2e8",
   "theme_color": "#f6f2e8",
   "icons": [
     {

@@ -1,4 +1,7 @@
+import { degToRad, normalizeQuat, quatFromOrientation } from './MotionCalibration.js';
+
 const emaDefault = 0.32;
+const ANGULAR_VELOCITY_DEADZONE_RAD_S = 0.15;
 
 export interface MotionSensorReading {
   orientation: { x: number; y: number; z: number; w: number };
@@ -13,10 +16,8 @@ export interface MotionControllerOptions {
   emitIntervalMs?: number;
   /** EMA smoothing factor for orientation, angular velocity and acceleration. */
   smoothing?: number;
-}
-
-function degToRad(deg: number): number {
-  return (deg * Math.PI) / 180;
+  /** Whether MotionController applies screen.orientation.angle compensation directly. */
+  compensateScreenOrientation?: boolean;
 }
 
 function rawToOrientation(raw: { alpha: number; beta: number; gamma: number }): { alpha: number; beta: number; gamma: number } {
@@ -27,33 +28,37 @@ function rawToOrientation(raw: { alpha: number; beta: number; gamma: number }): 
   };
 }
 
-function quatFromOrientation(alpha: number, beta: number, gamma: number): { x: number; y: number; z: number; w: number } {
-  const ca = Math.cos(alpha * 0.5);
-  const sa = Math.sin(alpha * 0.5);
-  const cb = Math.cos(beta * 0.5);
-  const sb = Math.sin(beta * 0.5);
-  const cg = Math.cos(gamma * 0.5);
-  const sg = Math.sin(gamma * 0.5);
-
-  return {
-    x: sa * cb * cg - ca * sb * sg,
-    y: ca * sb * cg + sa * cb * sg,
-    z: ca * cb * sg - sa * sb * cg,
-    w: ca * cb * cg + sa * sb * sg,
-  };
+function getScreenAngleDeg(): number {
+  if (typeof window === 'undefined') return 0;
+  return (
+    window.screen?.orientation?.angle ??
+    (window as unknown as { orientation?: number }).orientation ??
+    0
+  );
 }
 
 function smooth(reported: number, previous: number, factor: number): number {
   return previous + (reported - previous) * factor;
 }
 
+function applyDeadzone(value: number, threshold: number): number {
+  return Math.abs(value) < threshold ? 0 : value;
+}
+
 export class MotionController {
   private readonly emitIntervalMs: number;
   private readonly smoothing: number;
+  private readonly compensateScreenOrientation: boolean;
   private orientationEMA: { x: number; y: number; z: number; w: number } | null = null;
   private angularVelocityEMA: { x: number; y: number; z: number } | null = null;
   private accelerationEMA: { x: number; y: number; z: number } | null = null;
   private rawOrientation: { alpha: number; beta: number; gamma: number } = { alpha: 0, beta: 0, gamma: 0 };
+  private rawAngularVelocity: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
+  private rawAcceleration: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
+  private hasOrientationData = false;
+  private hasMotionData = false;
+  private orientationDirty = false;
+  private motionDirty = false;
   private latestReading: MotionSensorReading | null = null;
   private supported = false;
   private pollingTimer: ReturnType<typeof setInterval> | null = null;
@@ -63,14 +68,20 @@ export class MotionController {
   constructor(options: MotionControllerOptions = {}) {
     this.emitIntervalMs = options.emitIntervalMs ?? 16;
     this.smoothing = Math.max(0, Math.min(1, options.smoothing ?? emaDefault));
+    this.compensateScreenOrientation = options.compensateScreenOrientation ?? true;
   }
 
   async enable(): Promise<boolean> {
     if (typeof window === 'undefined') return false;
     if (!window.isSecureContext) return false;
-    if (typeof (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission === 'function') {
-      const method = (DeviceOrientationEvent as unknown as { requestPermission: () => Promise<string> }).requestPermission;
-      const granted = await method().then((p) => p === 'granted').catch(() => false);
+    const orientationRequest = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission;
+    if (typeof orientationRequest === 'function') {
+      const granted = await orientationRequest().then((p) => p === 'granted').catch(() => false);
+      if (!granted) return false;
+    }
+    const motionRequest = (DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission;
+    if (typeof motionRequest === 'function') {
+      const granted = await motionRequest().then((p) => p === 'granted').catch(() => false);
       if (!granted) return false;
     }
     this.supported = this.detectSupport();
@@ -107,32 +118,32 @@ export class MotionController {
     const onDeviceOrientation = (event: DeviceOrientationEvent) => {
       if (event.alpha == null || event.beta == null || event.gamma == null) return;
       this.rawOrientation = { alpha: event.alpha, beta: event.beta, gamma: event.gamma };
-      this.latestReading = this.latestReading ?? this.emptyReading();
-      this.latestReading.rawOrientation = this.rawOrientation;
-      this.latestReading.available = true;
+      this.hasOrientationData = true;
+      this.orientationDirty = true;
     };
 
     const onDeviceMotion = (event: DeviceMotionEvent) => {
-      if (event.rotationRate == null && event.acceleration == null && event.accelerationIncludingGravity == null) return;
-      this.latestReading = this.latestReading ?? this.emptyReading();
-      this.latestReading.available = true;
+      if (event.rotationRate == null && event.acceleration == null) return;
 
       if (event.rotationRate) {
         const rr = event.rotationRate;
-        this.latestReading.angularVelocity = {
-          x: rr.alpha ?? 0,
-          y: rr.beta ?? 0,
-          z: rr.gamma ?? 0,
+        this.rawAngularVelocity = {
+          x: degToRad(rr.beta ?? 0),
+          y: degToRad(rr.gamma ?? 0),
+          z: degToRad(rr.alpha ?? 0),
         };
       }
-      const accelSource = event.acceleration ?? event.accelerationIncludingGravity;
-      if (accelSource) {
-        this.latestReading.acceleration = {
-          x: accelSource.x ?? 0,
-          y: accelSource.y ?? 0,
-          z: accelSource.z ?? 0,
+      if (event.acceleration) {
+        this.rawAcceleration = {
+          x: event.acceleration.x ?? 0,
+          y: event.acceleration.y ?? 0,
+          z: event.acceleration.z ?? 0,
         };
+      } else {
+        this.rawAcceleration = { x: 0, y: 0, z: 0 };
       }
+      this.hasMotionData = true;
+      this.motionDirty = true;
     };
 
     window.addEventListener('deviceorientation', onDeviceOrientation, true);
@@ -169,13 +180,13 @@ export class MotionController {
           addEventListener: (ev: string, cb: (e: unknown) => void) => void;
           removeEventListener: (ev: string, cb: (e: unknown) => void) => void;
         })({ frequency: 100 });
-        sensor.addEventListener('reading', () => {
-          this.latestReading = this.latestReading ?? this.emptyReading();
-          this.latestReading.available = true;
-        });
+        const onReading = () => {
+          this.hasMotionData = true;
+        };
+        sensor.addEventListener('reading', onReading);
         sensor.start();
         return () => {
-          sensor.removeEventListener('reading', () => {});
+          sensor.removeEventListener('reading', onReading);
           sensor.stop();
         };
       } catch {
@@ -209,44 +220,68 @@ export class MotionController {
   }
 
   private flush(): void {
-    if (!this.latestReading) return;
-    const src = this.latestReading;
-    if (!src.available) return;
+    if (!this.hasOrientationData && !this.hasMotionData) return;
 
-    const quat = quatFromOrientation(src.rawOrientation.alpha, src.rawOrientation.beta, src.rawOrientation.gamma);
-    if (this.orientationEMA == null) {
-      this.orientationEMA = { ...quat };
-      this.angularVelocityEMA = { ...src.angularVelocity };
-      this.accelerationEMA = { ...src.acceleration };
-    } else {
-      const f = this.smoothing;
-      const oema = this.orientationEMA;
-      const avema = this.angularVelocityEMA;
-      const aema = this.accelerationEMA;
-      if (oema && avema && aema) {
-        this.orientationEMA = {
-          x: smooth(quat.x, oema.x, f),
-          y: smooth(quat.y, oema.y, f),
-          z: smooth(quat.z, oema.z, f),
-          w: smooth(quat.w, oema.w, f),
-        };
+    const f = this.smoothing;
+
+    if (this.orientationDirty) {
+      const rad = rawToOrientation(this.rawOrientation);
+      const screenAngleRad = this.compensateScreenOrientation ? degToRad(getScreenAngleDeg()) : 0;
+      const quat = quatFromOrientation(rad.alpha, rad.beta, rad.gamma, screenAngleRad);
+      if (this.orientationEMA == null) {
+        this.orientationEMA = normalizeQuat(quat);
+      } else {
+        const oema = this.orientationEMA;
+        const dot = oema.x * quat.x + oema.y * quat.y + oema.z * quat.z + oema.w * quat.w;
+        const aligned = dot < 0
+          ? { x: -quat.x, y: -quat.y, z: -quat.z, w: -quat.w }
+          : quat;
+        this.orientationEMA = normalizeQuat({
+          x: smooth(aligned.x, oema.x, f),
+          y: smooth(aligned.y, oema.y, f),
+          z: smooth(aligned.z, oema.z, f),
+          w: smooth(aligned.w, oema.w, f),
+        });
+      }
+      this.orientationDirty = false;
+    }
+
+    if (this.motionDirty) {
+      if (this.angularVelocityEMA == null) {
+        this.angularVelocityEMA = { ...this.rawAngularVelocity };
+      } else {
+        const avema = this.angularVelocityEMA;
         this.angularVelocityEMA = {
-          x: smooth(src.angularVelocity.x, avema.x, f),
-          y: smooth(src.angularVelocity.y, avema.y, f),
-          z: smooth(src.angularVelocity.z, avema.z, f),
-        };
-        this.accelerationEMA = {
-          x: smooth(src.acceleration.x, aema.x, f),
-          y: smooth(src.acceleration.y, aema.y, f),
-          z: smooth(src.acceleration.z, aema.z, f),
+          x: smooth(this.rawAngularVelocity.x, avema.x, f),
+          y: smooth(this.rawAngularVelocity.y, avema.y, f),
+          z: smooth(this.rawAngularVelocity.z, avema.z, f),
         };
       }
+
+      if (this.accelerationEMA == null) {
+        this.accelerationEMA = { ...this.rawAcceleration };
+      } else {
+        const aema = this.accelerationEMA;
+        this.accelerationEMA = {
+          x: smooth(this.rawAcceleration.x, aema.x, f),
+          y: smooth(this.rawAcceleration.y, aema.y, f),
+          z: smooth(this.rawAcceleration.z, aema.z, f),
+        };
+      }
+      this.motionDirty = false;
     }
+
+    const av = this.angularVelocityEMA ?? { x: 0, y: 0, z: 0 };
+    const filteredAv = {
+      x: applyDeadzone(av.x, ANGULAR_VELOCITY_DEADZONE_RAD_S),
+      y: applyDeadzone(av.y, ANGULAR_VELOCITY_DEADZONE_RAD_S),
+      z: applyDeadzone(av.z, ANGULAR_VELOCITY_DEADZONE_RAD_S),
+    };
 
     const next: MotionSensorReading = {
       orientation: this.orientationEMA ?? { x: 0, y: 0, z: 0, w: 1 },
-      rawOrientation: { ...src.rawOrientation },
-      angularVelocity: this.angularVelocityEMA ?? { x: 0, y: 0, z: 0 },
+      rawOrientation: { ...this.rawOrientation },
+      angularVelocity: filteredAv,
       acceleration: this.accelerationEMA ?? { x: 0, y: 0, z: 0 },
       available: true,
     };
@@ -279,6 +314,13 @@ export class MotionController {
     this.orientationEMA = null;
     this.angularVelocityEMA = null;
     this.accelerationEMA = null;
+    this.rawOrientation = { alpha: 0, beta: 0, gamma: 0 };
+    this.rawAngularVelocity = { x: 0, y: 0, z: 0 };
+    this.rawAcceleration = { x: 0, y: 0, z: 0 };
+    this.hasOrientationData = false;
+    this.hasMotionData = false;
+    this.orientationDirty = false;
+    this.motionDirty = false;
     this.supported = false;
   }
 }

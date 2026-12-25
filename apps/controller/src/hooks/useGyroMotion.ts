@@ -171,13 +171,25 @@ export function useGyroMotion({
         zeroRef.current = { beta: e.beta, gamma: e.gamma };
       }
 
-      const dBeta = e.beta - zeroRef.current.beta;
+      let dBeta = e.beta - zeroRef.current.beta;
+      if (dBeta > 180) dBeta -= 360;
+      if (dBeta < -180) dBeta += 360;
       let dGamma = e.gamma - zeroRef.current.gamma;
       if (dGamma > 90) dGamma -= 180;
       if (dGamma < -90) dGamma += 180;
 
-      const rawDx = normalizeTiltAxis(dGamma);
-      const rawDy = normalizeTiltAxis(dBeta);
+      const screenAngleDeg =
+        window.screen?.orientation?.angle ??
+        (window as unknown as { orientation?: number }).orientation ??
+        0;
+      const screenAngleRad = (screenAngleDeg * Math.PI) / 180;
+      const cos = Math.cos(screenAngleRad);
+      const sin = Math.sin(screenAngleRad);
+      const tiltX = dGamma * cos + dBeta * sin;
+      const tiltY = -dGamma * sin + dBeta * cos;
+
+      const rawDx = normalizeTiltAxis(tiltX);
+      const rawDy = normalizeTiltAxis(tiltY);
 
       const nextDx =
         smoothRef.current.dx + (rawDx - smoothRef.current.dx) * SMOOTHING_ALPHA;
@@ -227,14 +239,23 @@ export function useGyroMotion({
       if (document.hidden) disableGyro();
     };
 
+    const handleOrientationChange = () => {
+      zeroRef.current = null;
+      smoothRef.current = { dx: 0, dy: 0 };
+    };
+
     window.addEventListener('deviceorientation', handleOrientation);
     window.addEventListener('devicemotion', handleMotion);
+    window.addEventListener('orientationchange', handleOrientationChange);
+    window.screen?.orientation?.addEventListener?.('change', handleOrientationChange);
     window.addEventListener('pagehide', disableGyro);
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       window.removeEventListener('deviceorientation', handleOrientation);
       window.removeEventListener('devicemotion', handleMotion);
+      window.removeEventListener('orientationchange', handleOrientationChange);
+      window.screen?.orientation?.removeEventListener?.('change', handleOrientationChange);
       window.removeEventListener('pagehide', disableGyro);
       document.removeEventListener('visibilitychange', handleVisibility);
     };

@@ -56,13 +56,35 @@ describe('MotionCalibration', () => {
       expect(quatEq(q, { x: 0, y: 0, z: 0, w: 1 })).toBe(true);
     });
 
-    it('matches a yaw-only rotation', () => {
+    it('matches W3C Z-X\'-Y\'\' single-axis rotations (alpha->Z, beta->X, gamma->Y)', () => {
       const rad = degToRad(90);
-      const q = quatFromOrientation(0, 0, rad);
-      // Yaw by 90 degrees around Z should give a normalized quaternion whose w = cos(45) and z = sin(45)
-      expect(q.w).toBeCloseTo(Math.cos(rad / 2), 5);
-      expect(q.z).toBeCloseTo(Math.sin(rad / 2), 5);
-      expect(Math.abs(q.x) + Math.abs(q.y)).toBeCloseTo(0, 5);
+
+      const qAlpha = quatFromOrientation(rad, 0, 0);
+      expect(qAlpha.w).toBeCloseTo(Math.cos(rad / 2), 5);
+      expect(qAlpha.z).toBeCloseTo(Math.sin(rad / 2), 5);
+      expect(Math.abs(qAlpha.x) + Math.abs(qAlpha.y)).toBeCloseTo(0, 5);
+
+      const qBeta = quatFromOrientation(0, rad, 0);
+      expect(qBeta.w).toBeCloseTo(Math.cos(rad / 2), 5);
+      expect(qBeta.x).toBeCloseTo(Math.sin(rad / 2), 5);
+      expect(Math.abs(qBeta.y) + Math.abs(qBeta.z)).toBeCloseTo(0, 5);
+
+      const qGamma = quatFromOrientation(0, 0, rad);
+      expect(qGamma.w).toBeCloseTo(Math.cos(rad / 2), 5);
+      expect(qGamma.y).toBeCloseTo(Math.sin(rad / 2), 5);
+      expect(Math.abs(qGamma.x) + Math.abs(qGamma.z)).toBeCloseTo(0, 5);
+    });
+
+    it('composes intrinsic Z-X\'-Y\'\' order as qz(alpha) * qx(beta) * qy(gamma)', () => {
+      const a = degToRad(35);
+      const b = degToRad(40);
+      const g = degToRad(-25);
+      const qz = { x: 0, y: 0, z: Math.sin(a / 2), w: Math.cos(a / 2) };
+      const qx = { x: Math.sin(b / 2), y: 0, z: 0, w: Math.cos(b / 2) };
+      const qy = { x: 0, y: Math.sin(g / 2), z: 0, w: Math.cos(g / 2) };
+      const expected = normalizeQuat(quatMultiply(quatMultiply(qz, qx), qy));
+      const actual = quatFromOrientation(a, b, g);
+      expect(quatEq(actual, expected)).toBe(true);
     });
   });
 
@@ -174,7 +196,7 @@ describe('MotionCalibration', () => {
       expect(out.gesture).toBe('none');
     });
 
-    it('stores screen angle without affecting relative math', () => {
+    it('compensates orientation and motion vectors for screen angle', () => {
       const cal = new MotionCalibration();
       cal.setScreenAngleDeg(90);
       cal.captureNeutral({
@@ -182,6 +204,23 @@ describe('MotionCalibration', () => {
         rawOrientation: { alpha: 0, beta: 0, gamma: 0 },
       });
       expect(cal.isCalibrated()).toBe(true);
+
+      // Pitching around device X in 90 deg landscape corresponds to screen Y rotation.
+      const rad = degToRad(45);
+      const pitchDeviceX = { x: Math.sin(rad / 2), y: 0, z: 0, w: Math.cos(rad / 2) };
+      const out = cal.apply({
+        orientation: pitchDeviceX,
+        rawOrientation: { alpha: 0, beta: 45, gamma: 0 },
+        angularVelocity: { x: 2, y: 0, z: 0 },
+        acceleration: { x: 1, y: 0, z: 0 },
+      });
+      expect(out.orientation.x).toBeCloseTo(0, 5);
+      expect(out.orientation.y).toBeCloseTo(Math.sin(rad / 2), 5);
+      expect(out.orientation.z).toBeCloseTo(0, 5);
+      expect(out.orientation.w).toBeCloseTo(Math.cos(rad / 2), 5);
+      expect(out.angularVelocity.x).toBeCloseTo(0, 5);
+      expect(out.angularVelocity.y).toBeCloseTo(2, 5);
+
       cal.reset();
       expect(cal.isCalibrated()).toBe(false);
     });

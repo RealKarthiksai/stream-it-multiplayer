@@ -426,6 +426,24 @@ export function SwordDuelCanvas({ motionByPlayer, room, snapshot }: SwordDuelCan
   // Refs read inside the animation loop so setup runs only on mount.
   const motionByPlayerRef = useRef(motionByPlayer);
   motionByPlayerRef.current = motionByPlayer;
+  const motionReceivedAtRef = useRef(
+    new Map<string, { packet: HostMotionStatePayload; receivedAt: number }>()
+  );
+  const arrivalNow = Date.now();
+  for (const [playerId, pkt] of motionByPlayer.entries()) {
+    const prev = motionReceivedAtRef.current.get(playerId);
+    if (!prev || prev.packet !== pkt) {
+      motionReceivedAtRef.current.set(playerId, {
+        packet: pkt,
+        receivedAt: pkt.receivedAt ?? arrivalNow,
+      });
+    }
+  }
+  for (const playerId of [...motionReceivedAtRef.current.keys()]) {
+    if (!motionByPlayer.has(playerId)) {
+      motionReceivedAtRef.current.delete(playerId);
+    }
+  }
   const activePlayerIdRef = useRef(activePlayerId);
   activePlayerIdRef.current = activePlayerId;
   const forceFallbackRef = useRef(forceFallback);
@@ -1086,8 +1104,10 @@ export function SwordDuelCanvas({ motionByPlayer, room, snapshot }: SwordDuelCan
       let motionInput: MotionInput | null = null;
       if (!forceFallbackRef.current && activeId) {
         const packet = motionByPlayerRef.current.get(activeId);
+        const receivedAt =
+          packet?.receivedAt ?? motionReceivedAtRef.current.get(activeId)?.receivedAt;
         const wallNow = Date.now();
-        if (packet && wallNow - packet.timestamp < MOTION_STALE_MS) {
+        if (packet && receivedAt !== undefined && wallNow - receivedAt < MOTION_STALE_MS) {
           motionInput = {
             orientation: packet.orientation,
             angularVelocity: packet.angularVelocity,
@@ -1181,25 +1201,6 @@ export function SwordDuelCanvas({ motionByPlayer, room, snapshot }: SwordDuelCan
       );
 
       for (let i = TRAIL_POINTS - 1; i > 0; i--) {
-        const prev = trailPoints[i - 1];
-        const cur = trailPoints[i];
-        if (prev && cur) cur.copy(prev);
-      }
-      const head = trailPoints[0];
-      if (head) head.copy(tipVec);
-
-      for (let i = 0; i < TRAIL_POINTS; i++) {
-        const p = trailPoints[i];
-        if (!p) continue;
-        trailPositions[i * 3] = p.x;
-        trailPositions[i * 3 + 1] = p.y;
-        trailPositions[i * 3 + 2] = p.z;
-      }
-      trailAttr.needsUpdate = true;
-      trail.visible = equipped !== null;
-
-      // Update the wide swing ribbon (base near the hand, tip at the blade end).
-      for (let i = TRAIL_POINTS - 1; i > 0; i--) {
         const prevTip = trailPoints[i - 1];
         const prevBase = trailBasePoints[i - 1];
         const curTip = trailPoints[i];
@@ -1207,9 +1208,9 @@ export function SwordDuelCanvas({ motionByPlayer, room, snapshot }: SwordDuelCan
         if (prevTip && curTip) curTip.copy(prevTip);
         if (prevBase && curBase) curBase.copy(prevBase);
       }
-      const ribbonTip = trailPoints[0];
+      const head = trailPoints[0];
       const ribbonBase = trailBasePoints[0];
-      if (ribbonTip) ribbonTip.copy(tipVec);
+      if (head) head.copy(tipVec);
       if (ribbonBase) {
         ribbonBase.set(
           pose.pivot.x + directionVec.x * 0.22,
@@ -1217,10 +1218,14 @@ export function SwordDuelCanvas({ motionByPlayer, room, snapshot }: SwordDuelCan
           pose.pivot.z + directionVec.z * 0.22
         );
       }
+
       for (let i = 0; i < TRAIL_POINTS; i++) {
         const tip = trailPoints[i];
         const base = trailBasePoints[i];
         if (!tip || !base) continue;
+        trailPositions[i * 3] = tip.x;
+        trailPositions[i * 3 + 1] = tip.y;
+        trailPositions[i * 3 + 2] = tip.z;
         ribbonPositions[i * 6] = base.x;
         ribbonPositions[i * 6 + 1] = base.y;
         ribbonPositions[i * 6 + 2] = base.z;
@@ -1228,6 +1233,8 @@ export function SwordDuelCanvas({ motionByPlayer, room, snapshot }: SwordDuelCan
         ribbonPositions[i * 6 + 4] = tip.y;
         ribbonPositions[i * 6 + 5] = tip.z;
       }
+      trailAttr.needsUpdate = true;
+      trail.visible = equipped !== null;
       ribbonAttr.needsUpdate = true;
       ribbonGeo.computeBoundingSphere();
       ribbonMat.opacity = equipped
@@ -1702,7 +1709,7 @@ export function SwordDuelCanvas({ motionByPlayer, room, snapshot }: SwordDuelCan
 
       <div className="sword-duel-hud" data-testid="sword-duel-hud">
         <div className="sword-duel-hud-head">
-          <span className="sword-duel-hud-title">VIRTUAL SWORD // STAGE 5</span>
+          <span className="sword-duel-hud-title">VIRTUAL SWORD // MOTION ARENA</span>
           <span className={`sword-duel-source ${hud.source}`}>
             {hud.source === 'motion' ? 'PHONE MOTION' : 'KEYBOARD + MOUSE'}
           </span>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { BorderBeam } from '../../../shared/ui/ViralPrimitives.js';
 import type { TlsStatusInfo } from '../hooks/useGyroMotion.js';
-import type { RoomGameInfo } from '../hooks/useControllerSocket.js';
+import type { PairingMode, RoomGameInfo } from '../hooks/useControllerSocket.js';
 import { ConnectionStatus } from './ConnectionStatus.js';
 import { PocketEraLogo } from './Doodles.js';
 import {
@@ -17,8 +17,13 @@ interface JoinScreenProps {
   socketConnected: boolean;
   roomGameInfo: RoomGameInfo | null;
   errorMsg: string | null;
+  pairingMode?: PairingMode;
+  onPairingModeChange?: (mode: PairingMode) => void;
   roomCodeInput: string;
   setRoomCodeInput: (value: string) => void;
+  pairingCodeInput?: string;
+  setPairingCodeInput?: (value: string) => void;
+  targetSessionId?: string;
   nickname: string;
   setNickname: (value: string) => void;
   tlsInfo: TlsStatusInfo | null;
@@ -41,14 +46,24 @@ export function JoinScreen({
   socketConnected,
   roomGameInfo,
   errorMsg,
+  pairingMode = 'room',
+  onPairingModeChange,
   roomCodeInput,
   setRoomCodeInput,
+  pairingCodeInput = '',
+  setPairingCodeInput,
+  targetSessionId = '',
   nickname,
   setNickname,
   tlsInfo,
   joining,
   handleJoinSubmit,
 }: JoinScreenProps) {
+  const isSessionPairing = pairingMode === 'session';
+  const activeCodeValue = isSessionPairing ? pairingCodeInput : roomCodeInput;
+  const setActiveCodeValue = isSessionPairing
+    ? (setPairingCodeInput ?? setRoomCodeInput)
+    : setRoomCodeInput;
   const [activeField, setActiveField] = useState<JoinField | null>(null);
   const [isTouchDevice] = useState(detectTouchDevice);
   const [nativeKeyboard, setNativeKeyboard] = useState(false);
@@ -83,7 +98,7 @@ export function JoinScreen({
       }
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [activeField, roomCodeInput.length, nickname.length]);
+  }, [activeField, activeCodeValue.length, nickname.length]);
 
   const focusNickname = () => {
     setActiveField('nickname');
@@ -117,13 +132,46 @@ export function JoinScreen({
         <BorderBeam colorFrom="#22D3EE" colorTo="#FF5C35" durationSec={6} />
         <div className="join-hero">
           <span className="join-sticker">
-            {roomGameInfo
-              ? `${roomGameInfo.gameName.toUpperCase()} • ${roomGameInfo.maxPlayers}P ROOM`
-              : 'WI-FI PHONE CONTROLLER'}
+            {isSessionPairing
+              ? targetSessionId
+                ? `SESSION ${targetSessionId.slice(0, 12)}`
+                : 'SESSION CONTROLLER PAIRING'
+              : roomGameInfo
+                ? `${roomGameInfo.gameName.toUpperCase()} • ${roomGameInfo.maxPlayers}P ROOM`
+                : 'WI-FI PHONE CONTROLLER'}
           </span>
-          <h1>JOIN MATCH</h1>
-          <p>Enter the room code shown on the host screen to pair your controller.</p>
+          <h1>{isSessionPairing ? 'PAIR CONTROLLER' : 'JOIN MATCH'}</h1>
+          <p>
+            {isSessionPairing
+              ? 'Enter the 6-character pairing code shown on the host TV screen to pair this phone.'
+              : 'Enter the room code shown on the host screen to pair your controller.'}
+          </p>
         </div>
+
+        {onPairingModeChange && (
+          <div className="join-mode-tabs" role="tablist" aria-label="Controller pairing method">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isSessionPairing}
+              className={`join-mode-tab ${!isSessionPairing ? 'active' : ''}`}
+              onClick={() => onPairingModeChange('room')}
+              data-testid="mode-room-btn"
+            >
+              ROOM CODE
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isSessionPairing}
+              className={`join-mode-tab ${isSessionPairing ? 'active' : ''}`}
+              onClick={() => onPairingModeChange('session')}
+              data-testid="mode-session-btn"
+            >
+              PAIRING CODE
+            </button>
+          </div>
+        )}
 
         {errorMsg && (
           <div className="error-box" role="alert" data-testid="join-error">
@@ -132,11 +180,13 @@ export function JoinScreen({
         )}
 
         <div className="field-group" ref={roomCodeRef}>
-          <label htmlFor="room-code-input">ROOM CODE</label>
+          <label htmlFor={isSessionPairing ? 'pairing-code-input' : 'room-code-input'}>
+            {isSessionPairing ? 'PAIRING CODE' : 'ROOM CODE'}
+          </label>
           <input
-            id="room-code-input"
+            id={isSessionPairing ? 'pairing-code-input' : 'room-code-input'}
             className="ctrl-input mono"
-            value={roomCodeInput}
+            value={activeCodeValue}
             maxLength={ROOM_CODE_MAX}
             autoComplete="off"
             autoCapitalize="characters"
@@ -148,7 +198,7 @@ export function JoinScreen({
             onFocus={() => setActiveField('roomCode')}
             onClick={() => setActiveField('roomCode')}
             onChange={(e) =>
-              setRoomCodeInput(e.target.value.toUpperCase().slice(0, ROOM_CODE_MAX))
+              setActiveCodeValue(e.target.value.toUpperCase().slice(0, ROOM_CODE_MAX))
             }
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -156,12 +206,14 @@ export function JoinScreen({
                 focusNickname();
               }
             }}
-            data-testid="room-code-input"
+            data-testid={isSessionPairing ? 'pairing-code-input' : 'room-code-input'}
           />
         </div>
 
         <div className="field-group" ref={nicknameRef}>
-          <label htmlFor="nickname-input">PLAYER NAME</label>
+          <label htmlFor="nickname-input">
+            {isSessionPairing ? 'DEVICE LABEL (OPTIONAL)' : 'PLAYER NAME'}
+          </label>
           <input
             id="nickname-input"
             className="ctrl-input"
@@ -173,7 +225,7 @@ export function JoinScreen({
             spellCheck={false}
             enterKeyHint="done"
             inputMode={customKeypadVisible ? 'none' : 'text'}
-            placeholder="e.g. ALEX, NOVA, KAI"
+            placeholder={isSessionPairing ? 'e.g. ALEX PHONE' : 'e.g. ALEX, NOVA, KAI'}
             onFocus={() => setActiveField('nickname')}
             onClick={() => setActiveField('nickname')}
             onChange={(e) => setNickname(e.target.value.slice(0, NICKNAME_MAX))}
@@ -193,7 +245,7 @@ export function JoinScreen({
 
         <div className="join-rig-legend" aria-hidden="true">
           <span>L3 + R3 STICKS</span>
-          <span>PS5 △ ○ ✕ □</span>
+          <span>A / B / X / Y • GYRO • TOUCH</span>
           <span>HAPTICS ON</span>
         </div>
 
@@ -223,18 +275,23 @@ export function JoinScreen({
         <button
           type="submit"
           className="ctrl-btn ctrl-btn-primary"
-          disabled={joining || !socketConnected}
+          disabled={joining || (!isSessionPairing && !socketConnected)}
           data-testid="join-submit-btn"
         >
-          {joining ? 'PAIRING...' : 'CONNECT CONTROLLER →'}
+          {joining
+            ? 'PAIRING...'
+            : isSessionPairing
+              ? 'PAIR CONTROLLER →'
+              : 'CONNECT CONTROLLER →'}
         </button>
 
         {customKeypadVisible && (
           <JoinKeypad
             activeField={activeField}
-            roomCode={roomCodeInput}
+            codeLabel={isSessionPairing ? 'PAIRING CODE' : 'ROOM CODE'}
+            roomCode={activeCodeValue}
             nickname={nickname}
-            onRoomCode={setRoomCodeInput}
+            onRoomCode={setActiveCodeValue}
             onNickname={setNickname}
             onNext={focusNickname}
             onDone={closeKeypad}

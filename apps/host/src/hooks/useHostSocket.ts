@@ -323,7 +323,10 @@ export function useHostSocket() {
     });
 
     socket.on('motion:state', (motion: HostMotionStatePayload) => {
-      motionByPlayerRef.current.set(motion.playerId, motion);
+      motionByPlayerRef.current.set(motion.playerId, {
+        ...motion,
+        receivedAt: Date.now(),
+      });
       setMotionByPlayerState(new Map(motionByPlayerRef.current));
     });
 
@@ -600,6 +603,7 @@ export interface HostMotionStatePayload {
   playerId: string;
   seq: number;
   timestamp: number;
+  receivedAt?: number;
   latencyMs: number | null;
   orientation: { x: number; y: number; z: number; w: number };
   rawOrientation: { alpha: number; beta: number; gamma: number };

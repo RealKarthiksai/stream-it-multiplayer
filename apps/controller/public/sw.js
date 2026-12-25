@@ -24,7 +24,12 @@ self.addEventListener('activate', (event) => {
 });
 
 function isJoinPath(pathname) {
-  return pathname === '/join' || pathname.startsWith('/join/');
+  return (
+    pathname === '/join' ||
+    pathname.startsWith('/join/') ||
+    pathname === '/controller' ||
+    pathname.startsWith('/controller/')
+  );
 }
 
 self.addEventListener('fetch', (event) => {
@@ -34,10 +39,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   // Phone controller entry point: serve the cached shell when the network is gone,
-  // but never cache room-code deep links under their own URL.
+  // but never cache room-code or session pairing deep links under their own URL.
   if (isJoinPath(url.pathname)) {
     if (request.mode !== 'navigate') {
-      // Assets requested from /join/* go to the network like any other static file.
+      // Assets requested from /join/* or /controller/* go to the network like any other static file.
       return;
     }
     event.respondWith(
@@ -59,9 +64,10 @@ self.addEventListener('fetch', (event) => {
   }
 
   const isShellAsset =
-    url.pathname === '/manifest.webmanifest' ||
-    url.pathname === '/icon.svg' ||
-    url.pathname.startsWith('/controller/');
+    request.mode !== 'navigate' &&
+    (url.pathname === '/manifest.webmanifest' ||
+      url.pathname === '/icon.svg' ||
+      url.pathname.startsWith('/controller/'));
   if (!isShellAsset) return;
 
   event.respondWith(

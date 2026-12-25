@@ -10,6 +10,10 @@ export type GestureKind = 'none' | 'slash-left' | 'slash-right' | 'slash-up' | '
 
 const EPS = 1e-6;
 
+export function degToRad(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
+
 export function normalizeQuat(q: { x: number; y: number; z: number; w: number }): { x: number; y: number; z: number; w: number } {
   const len = Math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
   if (len < EPS) return { x: 0, y: 0, z: 0, w: 1 };
@@ -17,7 +21,17 @@ export function normalizeQuat(q: { x: number; y: number; z: number; w: number })
   return { x: q.x * inv, y: q.y * inv, z: q.z * inv, w: q.w * inv };
 }
 
-export function quatFromOrientation(alpha: number, beta: number, gamma: number): { x: number; y: number; z: number; w: number } {
+/**
+ * Convert W3C DeviceOrientationEvent Euler angles (in radians) using intrinsic Z-X'-Y''
+ * order (`alpha` around Z, `beta` around X', `gamma` around Y'') into a normalized quaternion,
+ * optionally compensating for screen orientation angle (in radians).
+ */
+export function quatFromOrientation(
+  alpha: number,
+  beta: number,
+  gamma: number,
+  screenAngleRad = 0
+): { x: number; y: number; z: number; w: number } {
   const ca = Math.cos(alpha * 0.5);
   const sa = Math.sin(alpha * 0.5);
   const cb = Math.cos(beta * 0.5);
@@ -25,12 +39,26 @@ export function quatFromOrientation(alpha: number, beta: number, gamma: number):
   const cg = Math.cos(gamma * 0.5);
   const sg = Math.sin(gamma * 0.5);
 
-  return {
-    x: sa * cb * cg - ca * sb * sg,
-    y: ca * sb * cg + sa * cb * sg,
-    z: ca * cb * sg - sa * sb * cg,
-    w: ca * cb * cg + sa * sb * sg,
+  const deviceQuat = {
+    x: ca * sb * cg - sa * cb * sg,
+    y: ca * cb * sg + sa * sb * cg,
+    z: sa * cb * cg + ca * sb * sg,
+    w: ca * cb * cg - sa * sb * sg,
   };
+
+  if (screenAngleRad === 0) {
+    return normalizeQuat(deviceQuat);
+  }
+
+  const halfScreen = -screenAngleRad * 0.5;
+  const screenQuat = {
+    x: 0,
+    y: 0,
+    z: Math.sin(halfScreen),
+    w: Math.cos(halfScreen),
+  };
+
+  return normalizeQuat(quatMultiply(deviceQuat, screenQuat));
 }
 
 export function quatInverse(q: { x: number; y: number; z: number; w: number }): { x: number; y: number; z: number; w: number } {
@@ -82,11 +110,35 @@ export class MotionCalibration {
   private screenAngleRad = 0;
 
   setScreenAngleDeg(angleDeg: number): void {
-    this.screenAngleRad = (angleDeg * Math.PI) / 180;
+    this.screenAngleRad = degToRad(angleDeg);
+  }
+
+  private applyScreenAngleToQuat(q: { x: number; y: number; z: number; w: number }): { x: number; y: number; z: number; w: number } {
+    const normalized = normalizeQuat(q);
+    if (this.screenAngleRad === 0) return normalized;
+    const halfScreen = -this.screenAngleRad * 0.5;
+    const screenQuat = {
+      x: 0,
+      y: 0,
+      z: Math.sin(halfScreen),
+      w: Math.cos(halfScreen),
+    };
+    return normalizeQuat(quatMultiply(normalized, screenQuat));
+  }
+
+  private applyScreenAngleToVec(v: { x: number; y: number; z: number }): { x: number; y: number; z: number } {
+    if (this.screenAngleRad === 0) return { ...v };
+    const c = Math.cos(this.screenAngleRad);
+    const s = Math.sin(this.screenAngleRad);
+    return {
+      x: v.x * c - v.y * s,
+      y: v.x * s + v.y * c,
+      z: v.z,
+    };
   }
 
   captureNeutral(reading: { orientation: { x: number; y: number; z: number; w: number }; rawOrientation: { alpha: number; beta: number; gamma: number } }): void {
-    const n = normalizeQuat(reading.orientation);
+    const n = this.applyScreenAngleToQuat(reading.orientation);
     this.neutral = { ...n };
   }
 
@@ -100,7 +152,7 @@ export class MotionCalibration {
 
   apply(reading: { orientation: { x: number; y: number; z: number; w: number }; rawOrientation: { alpha: number; beta: number; gamma: number }; angularVelocity: { x: number; y: number; z: number }; acceleration: { x: number; y: number; z: number } }): CalibratedMotion {
     const raw = reading.rawOrientation;
-    let orient = reading.orientation;
+    let orient = this.applyScreenAngleToQuat(reading.orientation);
 
     if (this.neutral) {
       const rel = quatRelative(this.neutral, orient);
@@ -110,8 +162,8 @@ export class MotionCalibration {
     return {
       orientation: orient,
       rawOrientation: { alpha: raw.alpha, beta: raw.beta, gamma: raw.gamma },
-      angularVelocity: { ...reading.angularVelocity },
-      acceleration: { ...reading.acceleration },
+      angularVelocity: this.applyScreenAngleToVec(reading.angularVelocity),
+      acceleration: this.applyScreenAngleToVec(reading.acceleration),
       gesture: 'none',
     };
   }

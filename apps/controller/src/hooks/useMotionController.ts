@@ -25,6 +25,7 @@ export function useMotionController(
   enable: () => Promise<boolean>;
   calibrate: () => void;
   reset: () => void;
+  setScreenAngleDeg: (angleDeg: number) => void;
 } {
   const [state, setState] = useState<UseMotionControllerState>({
     ready: false,
@@ -43,45 +44,48 @@ export function useMotionController(
   const permissionRef = useRef<'none' | 'granted' | 'denied' | 'unknown'>('unknown');
   const packetSeqRef = useRef(0);
   const lastEmitAtRef = useRef(0);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (!window.isSecureContext) {
-      permissionRef.current = 'none';
-      setState((s) => ({ ...s, permissionStatus: 'none' }));
-      return;
-    }
-    const method = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission;
-    if (typeof method !== 'function') {
-      permissionRef.current = 'granted';
-      setState((s) => ({ ...s, permissionStatus: 'granted' }));
-      return;
-    }
-    method()
-      .then((p) => {
-        if (p === 'granted') {
-          permissionRef.current = 'granted';
-        } else {
-          permissionRef.current = 'denied';
-        }
-        setState((s) => ({ ...s, permissionStatus: permissionRef.current }));
-      })
-      .catch(() => {
-        permissionRef.current = 'denied';
-        setState((s) => ({ ...s, permissionStatus: 'denied' }));
-      });
-  }, []);
+  const socketRef = useRef(socket);
+  socketRef.current = socket;
+  const roomCodeRef = useRef(roomCode);
+  roomCodeRef.current = roomCode;
+  const rttMsRef = useRef(state.rttMs);
+  rttMsRef.current = state.rttMs;
+  const unmountedRef = useRef(false);
 
   const enable = useCallback(async () => {
-    const controller = new MotionController({ emitIntervalMs: 16, smoothing: 0.32 });
+    if (controllerRef.current) {
+      controllerRef.current.destroy();
+      controllerRef.current = null;
+    }
+
+    const controller = new MotionController({
+      emitIntervalMs: 16,
+      smoothing: 0.32,
+      compensateScreenOrientation: false,
+    });
     controllerRef.current = controller;
 
     const ok = await controller.enable();
-    if (!ok) {
-      setState((s) => ({ ...s, ready: false, enabled: false }));
+    if (unmountedRef.current) {
+      controller.destroy();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
       return false;
     }
-    setState((s) => ({ ...s, ready: true, enabled: true }));
+    if (!ok) {
+      controller.destroy();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
+      const nextPerm = typeof window !== 'undefined' && !window.isSecureContext ? 'none' : 'denied';
+      permissionRef.current = nextPerm;
+      setState((s) => ({ ...s, ready: false, enabled: false, permissionStatus: nextPerm }));
+      return false;
+    }
+
+    permissionRef.current = 'granted';
+    setState((s) => ({ ...s, ready: true, enabled: true, permissionStatus: 'granted' }));
 
     controller.subscribe((reading) => {
       const calibrated = calibrationRef.current.apply(reading);
@@ -93,26 +97,58 @@ export function useMotionController(
       });
       calibrated.gesture = gesture as 'none' | 'slash-left' | 'slash-right' | 'slash-up' | 'slash-down' | 'thrust' | 'guard';
       const packet: MotionPacket = {
-      seq: packetSeqRef.current++,
-      orientation: calibrated.orientation,
-      rawOrientation: calibrated.rawOrientation,
-      angularVelocity: calibrated.angularVelocity,
-      acceleration: calibrated.acceleration,
-      gesture: calibrated.gesture,
-      timestamp: Date.now(),
-      latencyMs: state.rttMs ?? 0,
-    };
+        seq: packetSeqRef.current++,
+        orientation: calibrated.orientation,
+        rawOrientation: calibrated.rawOrientation,
+        angularVelocity: calibrated.angularVelocity,
+        acceleration: calibrated.acceleration,
+        gesture: calibrated.gesture,
+        timestamp: now,
+        latencyMs: rttMsRef.current ?? 0,
+      };
       setState((s) => ({ ...s, reading, packet, calibrated: calibrationRef.current.isCalibrated(), gesture }));
-      if (socket && roomCode && now - lastEmitAtRef.current > 16) {
+      const activeSocket = socketRef.current;
+      const activeRoomCode = roomCodeRef.current;
+      if (activeSocket && activeRoomCode && now - lastEmitAtRef.current >= 14) {
         lastEmitAtRef.current = now;
         // Emit with roomCode as the schema requires it
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        socket.emit('player:motion', { roomCode, ...packet } as any);
+        activeSocket.emit('player:motion', { roomCode: activeRoomCode, ...packet } as any);
       }
     });
 
     return true;
-  }, [socket, roomCode, state.rttMs]);
+  }, []);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    if (typeof window !== 'undefined') {
+      if (!window.isSecureContext) {
+        permissionRef.current = 'none';
+        setState((s) => ({ ...s, permissionStatus: 'none' }));
+      } else {
+        const orientationReq = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission;
+        const motionReq = (DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission;
+        const requiresGesture = typeof orientationReq === 'function' || typeof motionReq === 'function';
+        if (!requiresGesture) {
+          permissionRef.current = 'granted';
+          setState((s) => ({ ...s, permissionStatus: 'granted' }));
+          void enable();
+        } else {
+          permissionRef.current = 'unknown';
+          setState((s) => ({ ...s, permissionStatus: 'unknown' }));
+        }
+      }
+    }
+
+    return () => {
+      unmountedRef.current = true;
+      if (controllerRef.current) {
+        controllerRef.current.destroy();
+        controllerRef.current = null;
+      }
+    };
+  }, [enable]);
 
   const calibrate = useCallback(() => {
     const controller = controllerRef.current;
@@ -124,9 +160,25 @@ export function useMotionController(
   }, []);
 
   const reset = useCallback(() => {
+    if (controllerRef.current) {
+      controllerRef.current.destroy();
+      controllerRef.current = null;
+    }
     calibrationRef.current.reset();
     gestureRef.current.reset();
-    setState((s) => ({ ...s, calibrated: false, gesture: 'none' }));
+    setState((s) => ({
+      ...s,
+      ready: false,
+      enabled: false,
+      calibrated: false,
+      reading: null,
+      packet: null,
+      gesture: 'none',
+    }));
+  }, []);
+
+  const setScreenAngleDeg = useCallback((angleDeg: number) => {
+    calibrationRef.current.setScreenAngleDeg(angleDeg);
   }, []);
 
   return {
@@ -134,5 +186,6 @@ export function useMotionController(
     enable,
     calibrate,
     reset,
+    setScreenAngleDeg,
   };
 }

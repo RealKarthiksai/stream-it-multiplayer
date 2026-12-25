@@ -4,6 +4,7 @@ import type { PlayerActionKind } from '../../../shared/events/index.js';
 import { BUTTON_NAMES, encodeFrame, isPressed } from '../../../shared/library/inputFrame.js';
 import { JETPACK_POWER_UP_RULES, JETPACK_WEAPONS } from '../../../shared/game/jetpack.js';
 import type { ControllerProfile, TauntCode } from '../../../shared/types/index.js';
+import { PocketEraLogo } from './components/Doodles.js';
 import { MobileSettingsModal } from './components/MobileSettingsModal.js';
 import { JoinScreen } from './components/JoinScreen.js';
 import { WaitingScreen } from './components/WaitingScreen.js';
@@ -25,12 +26,70 @@ import { MotionControllerScreen } from './components/MotionControllerScreen.js';
 import { useMotionSender } from './hooks/useMotionSender.js';
 import { GamepadInputSource, KeyboardInputSource } from './controls/InputSource.js';
 import { connectionStateFromProbes } from '../../relay/src/signaling.js';
+import { PhoneHostPanel } from './components/PhoneHostPanel.js';
+import {
+  createPhoneModeState,
+  handleVisibilityChange,
+  transitionPhoneMode,
+  type PhoneMode,
+  type PhoneModeState,
+} from './mode/phoneModeMachine.js';
 
 const SUMO_TAUNTS: readonly { code: TauntCode; emoji: string; label: string }[] = [
   { code: 'hype', emoji: '🔥', label: 'HYPE' },
   { code: 'gg', emoji: '🤝', label: 'GG' },
   { code: 'oops', emoji: '💀', label: 'OOPS' },
 ];
+
+function PhoneModeSwitcher({
+  state,
+  gameId,
+  onSwitch,
+}: {
+  state: PhoneModeState | null;
+  gameId: string;
+  onSwitch: (mode: PhoneMode) => void;
+}) {
+  if (!state) return null;
+  const modes: readonly { mode: PhoneMode; testId: string; label: string }[] = [
+    { mode: 'normal_game', testId: 'mode-switch-normal', label: 'Normal' },
+    { mode: 'controller', testId: 'mode-switch-controller', label: 'Controller' },
+    { mode: 'phone_host_controller', testId: 'mode-switch-phone-host', label: 'Phone Host' },
+  ];
+  return (
+    <div className="phone-mode-dock" data-testid="phone-mode-dock">
+      <div
+        className="phone-mode-switcher"
+        data-testid="phone-mode-switcher"
+        data-mode={state.mode}
+        data-status={state.status}
+        data-session-id={state.context.sessionId}
+        data-game-id={state.context.gameId}
+      >
+        {modes.map((entry) => (
+          <button
+            key={entry.mode}
+            type="button"
+            className={`phone-mode-btn ${state.mode === entry.mode ? 'active' : ''}`}
+            aria-pressed={state.mode === entry.mode}
+            onClick={() => onSwitch(entry.mode)}
+            data-testid={entry.testId}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
+      {state.mode === 'phone_host_controller' && (
+        <PhoneHostPanel
+          gameId={gameId}
+          onFallback={(fallback) => {
+            if (fallback === 'normal_game') onSwitch('normal_game');
+          }}
+        />
+      )}
+    </div>
+  );
+}
 
 function formatClock(ms: number): string {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
@@ -45,11 +104,17 @@ export function App() {
     seqRef,
     actionSeqRef,
     activeVectorRef,
+    pairingMode,
+    setPairingMode,
     roomCodeInput,
     setRoomCodeInput,
+    pairingCodeInput,
+    setPairingCodeInput,
+    targetSessionId,
     nickname,
     setNickname,
     socketConnected,
+    signalConnected,
     joined,
     joining,
     iceServers,
@@ -59,6 +124,8 @@ export function App() {
     setPlayer,
     activeRoomCode,
     setActiveRoomCode,
+    sessionPeer,
+    lastTestAck,
     roomPhase,
     setRoomPhase,
     libraryActive,
@@ -68,6 +135,9 @@ export function App() {
     matchClock,
     resetRoomState,
     performJoin,
+    performPairingExchange,
+    sendSessionTestEvent,
+    leaveSessionPairing,
   } = useControllerSocket();
   const motionSender = useMotionSender(socketRef.current, activeRoomCode, socketConnected);
   const fireHoldTimerRef = useRef<number | null>(null);
@@ -87,6 +157,49 @@ export function App() {
   const mobileSettings = useMobileSettings();
   const gameId = roomGameInfo?.gameId ?? null;
   const isJetpack = gameId === 'jetpack-rumble';
+  const modeSessionId = sessionPeer?.sessionId ?? targetSessionId ?? activeRoomCode ?? null;
+  const modeHostIdentity = sessionPeer
+    ? `session:${sessionPeer.sessionId}`
+    : activeRoomCode
+      ? `room:${activeRoomCode}`
+      : null;
+  const modeGameId = roomGameInfo?.gameId ?? sessionPeer?.gameId ?? 'mega-arena';
+  const [phoneModeState, setPhoneModeState] = useState<PhoneModeState | null>(null);
+
+  useEffect(() => {
+    if (!modeSessionId || !modeHostIdentity) return;
+    setPhoneModeState((prev) => {
+      if (
+        prev &&
+        prev.context.sessionId === modeSessionId &&
+        prev.context.gameId === modeGameId &&
+        prev.context.hostIdentity === modeHostIdentity
+      ) {
+        return prev;
+      }
+      return createPhoneModeState({
+        sessionId: modeSessionId,
+        gameId: modeGameId,
+        hostIdentity: modeHostIdentity,
+      });
+    });
+  }, [modeSessionId, modeGameId, modeHostIdentity]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      setPhoneModeState((prev) => (prev ? handleVisibilityChange(prev, document.hidden) : prev));
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  const switchPhoneMode = useCallback((next: PhoneMode) => {
+    setPhoneModeState((prev) => {
+      if (!prev) return prev;
+      const result = transitionPhoneMode(prev, next);
+      return result.ok ? result.state : prev;
+    });
+  }, []);
   // Match the server cadence so held fire is paced by the sim, not by a fixed timer:
   // minigun 58 ms, SMG 70 ms, assault 135 ms, and the rapid buff scales the rest.
   const fireCadenceMs = useMemo(() => {
@@ -393,9 +506,6 @@ export function App() {
 
   useEffect(() => {
     if (roomPhase !== 'playing') return;
-    const keyboardSource = new KeyboardInputSource((frame) => {
-      handleVectorChange(frame.lx, frame.ly);
-    });
     const gamepadSource = new GamepadInputSource((frame) => {
       const buttonRecord = Object.fromEntries(
         BUTTON_NAMES.map((name, index) => [name, ((frame.buttons >> index) & 1) === 1])
@@ -404,10 +514,16 @@ export function App() {
     });
     gamepadSource.start();
     return () => {
-      keyboardSource.stop();
       gamepadSource.stop();
     };
-  }, [emitPadState, handleVectorChange, roomPhase]);
+  }, [emitPadState, roomPhase]);
+
+  useEffect(() => {
+    if (!errorMsg) return;
+    if (roomPhase !== 'playing' && !libraryActive) return;
+    const timer = window.setTimeout(() => setErrorMsg(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [errorMsg, libraryActive, roomPhase, setErrorMsg]);
 
   const stopFireHold = useCallback(() => {
     fireHeldRef.current = false;
@@ -439,6 +555,9 @@ export function App() {
       stopFireHold();
       return;
     }
+    const keyboardSource = new KeyboardInputSource((frame) => {
+      handleVectorChange(frame.lx, frame.ly);
+    });
     const pressedDirs = new Set<string>();
     const syncKeyboardVector = () => {
       let dx = 0;
@@ -448,7 +567,13 @@ export function App() {
       if (pressedDirs.has('ArrowUp') || pressedDirs.has('KeyW')) dy -= 1;
       if (pressedDirs.has('ArrowDown') || pressedDirs.has('KeyS')) dy += 1;
       const mag = Math.hypot(dx, dy);
-      handleVectorChange(mag > 1 ? dx / mag : dx, mag > 1 ? dy / mag : dy);
+      keyboardSource.emitIntent({
+        lx: mag > 1 ? dx / mag : dx,
+        ly: mag > 1 ? dy / mag : dy,
+        rx: 0,
+        ry: 0,
+        buttons: 0,
+      });
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -482,12 +607,26 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      keyboardSource.stop();
       stopFireHold();
     };
   }, [emitAction, handleVectorChange, roomPhase, stopFireHold]);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (pairingMode === 'session') {
+      const code = pairingCodeInput.trim().toUpperCase();
+      if (!code || code.length !== 6) {
+        setErrorMsg('Enter the 6-character pairing code from the host screen.');
+        return;
+      }
+      void performPairingExchange({
+        pairingCode: code,
+        deviceLabel: nickname.trim() || 'Phone Controller',
+      });
+      return;
+    }
+
     const code = roomCodeInput.trim().toUpperCase();
     const name = nickname.trim();
     if (!code || code.length !== 6) {
@@ -528,6 +667,93 @@ export function App() {
     });
   }, [activeRoomCode]);
 
+  if (sessionPeer && (!player || !activeRoomCode)) {
+    return (
+      <div className="controller-shell" data-screen="session-controller">
+        <header className="ctrl-header">
+          <div className="ctrl-brand-row">
+            <PocketEraLogo size={26} />
+            <div className="ctrl-brand">PULSE ARENA</div>
+          </div>
+          <div className="status-pill" data-testid="session-signal-status">
+            <span className={`dot ${signalConnected ? '' : 'offline'}`} />
+            <span>{signalConnected ? 'PAIRED' : 'RECONNECTING'}</span>
+          </div>
+        </header>
+
+        <section className="ctrl-card" data-testid="session-controller-panel">
+          <div className="join-hero">
+            <span className="join-sticker">
+              {sessionPeer.gameId
+                ? `${sessionPeer.gameId.toUpperCase()} • ${sessionPeer.role.toUpperCase()}`
+                : 'SESSION CONTROLLER'}
+            </span>
+            <h1 data-testid="session-device-label">{sessionPeer.deviceLabel}</h1>
+            <p>
+              Connected to session <code>{sessionPeer.sessionId.slice(0, 12)}</code> •{' '}
+              {sessionPeer.hostConnected ? 'Host online' : 'Waiting for host'}
+            </p>
+          </div>
+
+          {errorMsg && (
+            <div className="error-box" role="alert" data-testid="session-controller-error">
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="session-peer-meta">
+            <div>
+              <span>DEVICE ID</span>
+              <strong data-testid="session-device-id">{sessionPeer.deviceId}</strong>
+            </div>
+            <div>
+              <span>SIGNALING</span>
+              <strong>{signalConnected ? '/session-signal connected' : 'reconnecting…'}</strong>
+            </div>
+          </div>
+
+          <div className="session-action-grid">
+            <button
+              type="button"
+              className="ctrl-btn ctrl-btn-primary"
+              disabled={!signalConnected}
+              onClick={() => sendSessionTestEvent('ping')}
+              data-testid="session-test-ping-btn"
+            >
+              PING HOST
+            </button>
+            <button
+              type="button"
+              className="ctrl-btn ctrl-btn-primary"
+              disabled={!signalConnected}
+              onClick={() => sendSessionTestEvent('action')}
+              data-testid="session-test-action-btn"
+            >
+              SEND ACTION
+            </button>
+          </div>
+
+          {lastTestAck && (
+            <div className="session-ack-pill" data-testid="session-test-ack">
+              {lastTestAck}
+            </div>
+          )}
+
+          <PhoneModeSwitcher state={phoneModeState} gameId={modeGameId} onSwitch={switchPhoneMode} />
+
+          <button
+            type="button"
+            className="ctrl-btn ctrl-btn-danger"
+            onClick={leaveSessionPairing}
+            data-testid="session-leave-btn"
+          >
+            LEAVE SESSION
+          </button>
+        </section>
+      </div>
+    );
+  }
+
   if (!player || !activeRoomCode) {
     return (
       <JoinScreen
@@ -535,8 +761,16 @@ export function App() {
         socketConnected={socketConnected}
         roomGameInfo={roomGameInfo}
         errorMsg={errorMsg}
+        pairingMode={pairingMode}
+        onPairingModeChange={(mode) => {
+          setErrorMsg(null);
+          setPairingMode(mode);
+        }}
         roomCodeInput={roomCodeInput}
         setRoomCodeInput={setRoomCodeInput}
+        pairingCodeInput={pairingCodeInput}
+        setPairingCodeInput={setPairingCodeInput}
+        targetSessionId={targetSessionId}
         nickname={nickname}
         setNickname={setNickname}
         tlsInfo={tlsInfo}
@@ -588,6 +822,16 @@ export function App() {
         data-screen="controller"
         data-left-handed={mobileSettings.settings.leftHanded ? 'true' : undefined}
       >
+        {errorMsg && (
+          <div
+            className="ctrl-toast"
+            role="alert"
+            data-testid="controller-error-toast"
+            onClick={() => setErrorMsg(null)}
+          >
+            {errorMsg}
+          </div>
+        )}
         {killFlash && (
           <div className="sx-killflash" data-testid="kill-flash">
             {killFlash}
@@ -656,21 +900,6 @@ export function App() {
                   {gyro.enabled ? 'GYRO ON' : 'GYRO'}
                 </button>
               )}
-              <button
-                type="button"
-                className="sx-exit"
-                onClick={() => {
-                  void phoneGuards.toggleLockdown('landscape');
-                }}
-                data-testid="phone-lock-toggle"
-                title="Lock fullscreen & landscape orientation on mobile"
-              >
-                {phoneGuards.orientationLocked
-                  ? 'LOCKED'
-                  : phoneGuards.isFullscreen
-                    ? 'FULL'
-                    : 'LOCK'}
-              </button>
               <button
                 type="button"
                 className="sx-exit"
@@ -793,7 +1022,18 @@ export function App() {
           </div>
         )}
 
-        {!player.alive && (
+        {errorMsg && (
+        <div
+          className="ctrl-toast"
+          role="alert"
+          data-testid="controller-error-toast"
+          onClick={() => setErrorMsg(null)}
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      {!player.alive && (
           <div className="sx-respawn" data-testid="controller-respawn-banner">
             <span className="sx-respawn-title">
               {player.hp <= 0 ? 'OUT OF LIVES' : 'ELIMINATED'}
@@ -919,6 +1159,8 @@ export function App() {
             </>
           )}
         </div>
+
+        <PhoneModeSwitcher state={phoneModeState} gameId={modeGameId} onSwitch={switchPhoneMode} />
 
         <MobileSettingsModal
           open={settingsOpen}
@@ -1072,6 +1314,8 @@ export function App() {
         </div>
       </div>
 
+      <PhoneModeSwitcher state={phoneModeState} gameId={modeGameId} onSwitch={switchPhoneMode} />
+
       <MobileSettingsModal
         open={settingsOpen}
         settings={mobileSettings.settings}
@@ -1079,6 +1323,17 @@ export function App() {
         onReset={mobileSettings.resetSettings}
         onClose={() => setSettingsOpen(false)}
       />
+
+      {errorMsg && (
+        <div
+          className="ctrl-toast"
+          role="alert"
+          data-testid="controller-error-toast"
+          onClick={() => setErrorMsg(null)}
+        >
+          {errorMsg}
+        </div>
+      )}
 
       {!player.alive && (
         <div className="respawn-banner" data-testid="controller-respawn-banner">

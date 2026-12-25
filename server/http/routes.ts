@@ -237,7 +237,7 @@ export async function registerClientRoutes(
       }
     });
 
-    app.get(['/join', '/join/:roomCode'], async (req, res, next) => {
+    app.get(['/join', '/join/:roomCode', '/controller', '/controller/:sessionId'], async (req, res, next) => {
       try {
         const htmlPath = path.join(resourcesDir, 'apps', 'controller', 'index.html');
         const rawHtml = fs.readFileSync(htmlPath, 'utf-8');
@@ -270,6 +270,17 @@ export async function registerClientRoutes(
       }
     });
 
+    app.get(['/display', '/display/:sessionId'], async (req, res, next) => {
+      try {
+        const htmlPath = path.join(resourcesDir, 'apps', 'display', 'index.html');
+        const rawHtml = fs.readFileSync(htmlPath, 'utf-8');
+        const transformed = await viteDevServer.transformIndexHtml(req.originalUrl, rawHtml);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     return viteDevServer;
   }
 
@@ -277,6 +288,7 @@ export async function registerClientRoutes(
     const distClientDir = path.join(resourcesDir, 'dist', 'client');
     const hostHtmlPath = path.join(distClientDir, 'host', 'index.html');
     const controllerHtmlPath = path.join(distClientDir, 'controller', 'index.html');
+    const displayHtmlPath = path.join(distClientDir, 'display', 'index.html');
 
     if (fs.existsSync(distClientDir)) {
       app.use(express.static(distClientDir, { index: false }));
@@ -287,7 +299,7 @@ export async function registerClientRoutes(
           res.status(404).send('Host build not found. Run npm run build.');
         }
       });
-      app.get(['/join', '/join/:roomCode'], (_req, res) => {
+      app.get(['/join', '/join/:roomCode', '/controller', '/controller/:sessionId'], (_req, res) => {
         if (fs.existsSync(controllerHtmlPath)) {
           res.sendFile(controllerHtmlPath);
         } else {
@@ -308,6 +320,14 @@ export async function registerClientRoutes(
           res.sendFile(controllerHtmlPath);
         } else {
           res.status(404).send('Controller build not found. Run npm run build.');
+        }
+      });
+
+      app.get(['/display', '/display/:sessionId'], (_req, res) => {
+        if (fs.existsSync(displayHtmlPath)) {
+          res.sendFile(displayHtmlPath);
+        } else {
+          res.status(404).send('Display build not found. Run npm run build.');
         }
       });
     }
